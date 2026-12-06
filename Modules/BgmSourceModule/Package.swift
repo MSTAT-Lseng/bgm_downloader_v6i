@@ -1,0 +1,17 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "BgmSourceModule",
+    platforms: [.iOS(.v15)],
+    products: [
+        .library(name: "BgmSourceModule", targets: ["BgmSourceModule"]),
+    ],
+    dependencies: [
+        .package(path: "../BgmCore")
+    ],
+    targets: [
+        .target(name: "BgmSourceModule", dependencies: ["BgmCore"]),
+        .testTarget(name: "BgmSourceModuleTests", dependencies: ["BgmSourceModule"]),
+    ]
+)

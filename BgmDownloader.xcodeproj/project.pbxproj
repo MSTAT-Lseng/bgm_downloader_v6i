@@ -1,0 +1,388 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00AA00000000000000000004 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000001 /* AppDelegate.swift */; };
+		00AA00000000000000000005 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000002 /* SceneDelegate.swift */; };
+		00AA00000000000000000006 /* MainTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000003 /* MainTabBarController.swift */; };
+		00AA00000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000007 /* Assets.xcassets */; };
+		00AA0000000000000000001C /* BgmCore in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000010 /* BgmCore */; };
+		00AA0000000000000000001D /* BgmCalendar in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000011 /* BgmCalendar */; };
+		00AA0000000000000000001E /* BgmSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000012 /* BgmSearch */; };
+		00AA0000000000000000001F /* BgmFavorite in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000013 /* BgmFavorite */; };
+		00AA00000000000000000020 /* BgmSourceModule in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000014 /* BgmSourceModule */; };
+		00AA00000000000000000021 /* BgmSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000015 /* BgmSettings */; };
+	/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		00AA00000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		00AA00000000000000000002 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		00AA00000000000000000003 /* MainTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabBarController.swift; sourceTree = "<group>"; };
+		00AA00000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		00AA00000000000000000009 /* BgmDownloader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BgmDownloader.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000016 /* BgmCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000017 /* BgmCalendar.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmCalendar.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000018 /* BgmSearch.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSearch.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000019 /* BgmFavorite.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmFavorite.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA0000000000000000001A /* BgmSourceModule.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSourceModule.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA0000000000000000001B /* BgmSettings.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSettings.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+	/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		00AA00000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00AA0000000000000000001C /* BgmCore in Frameworks */,
+				00AA0000000000000000001D /* BgmCalendar in Frameworks */,
+				00AA0000000000000000001E /* BgmSearch in Frameworks */,
+				00AA0000000000000000001F /* BgmFavorite in Frameworks */,
+				00AA00000000000000000020 /* BgmSourceModule in Frameworks */,
+				00AA00000000000000000021 /* BgmSettings in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+	/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		00AA00000000000000000025 /*  */ = {
+			isa = PBXGroup;
+			children = (
+				00AA00000000000000000026 /* BgmDownloader */,
+				00AA00000000000000000027 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		00AA00000000000000000027 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				00AA00000000000000000009 /* BgmDownloader.app */,
+				00AA00000000000000000016 /* BgmCore.framework */,
+				00AA00000000000000000017 /* BgmCalendar.framework */,
+				00AA00000000000000000018 /* BgmSearch.framework */,
+				00AA00000000000000000019 /* BgmFavorite.framework */,
+				00AA0000000000000000001A /* BgmSourceModule.framework */,
+				00AA0000000000000000001B /* BgmSettings.framework */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		00AA00000000000000000026 /* BgmDownloader */ = {
+			isa = PBXGroup;
+			children = (
+				00AA00000000000000000001 /* AppDelegate.swift */,
+				00AA00000000000000000002 /* SceneDelegate.swift */,
+				00AA00000000000000000003 /* MainTabBarController.swift */,
+				00AA00000000000000000007 /* Assets.xcassets */,
+			);
+			path = BgmDownloader;
+			sourceTree = "<group>";
+		};
+	/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		00AA00000000000000000028 /* BgmDownloader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00AA00000000000000000031 /* Build configuration list for PBXNativeTarget "BgmDownloader" */;
+			buildPhases = (
+				00AA00000000000000000023 /* Sources */,
+				00AA00000000000000000022 /* Frameworks */,
+				00AA00000000000000000024 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				00AA00000000000000000029 /* PBXTargetDependency */,
+				00AA0000000000000000002A /* PBXTargetDependency */,
+				00AA0000000000000000002B /* PBXTargetDependency */,
+				00AA0000000000000000002C /* PBXTargetDependency */,
+				00AA0000000000000000002D /* PBXTargetDependency */,
+				00AA0000000000000000002E /* PBXTargetDependency */,
+			);
+			name = BgmDownloader;
+			packageProductDependencies = (
+				00AA00000000000000000010 /* BgmCore */,
+				00AA00000000000000000011 /* BgmCalendar */,
+				00AA00000000000000000012 /* BgmSearch */,
+				00AA00000000000000000013 /* BgmFavorite */,
+				00AA00000000000000000014 /* BgmSourceModule */,
+				00AA00000000000000000015 /* BgmSettings */,
+			);
+			productName = BgmDownloader;
+			productReference = 00AA00000000000000000009 /* BgmDownloader.app */;
+			productType = "com.apple.product-type.application";
+		};
+	/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		00AA0000000000000000002F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					00AA00000000000000000028 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = 00AA00000000000000000030 /* Build configuration list for PBXProject "BgmDownloader" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 00AA00000000000000000025;
+			packageReferences = (
+				00AA0000000000000000000A /* XCLocalSwiftPackageReference "Modules/BgmCore" */,
+				00AA0000000000000000000B /* XCLocalSwiftPackageReference "Modules/BgmCalendar" */,
+				00AA0000000000000000000C /* XCLocalSwiftPackageReference "Modules/BgmSearch" */,
+				00AA0000000000000000000D /* XCLocalSwiftPackageReference "Modules/BgmFavorite" */,
+				00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */,
+				00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */,
+			);
+			productRefGroup = 00AA00000000000000000027 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				00AA00000000000000000028 /* BgmDownloader */,
+			);
+		};
+	/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		00AA00000000000000000024 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00AA00000000000000000008 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+	/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		00AA00000000000000000023 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00AA00000000000000000004 /* AppDelegate.swift in Sources */,
+				00AA00000000000000000005 /* SceneDelegate.swift in Sources */,
+				00AA00000000000000000006 /* MainTabBarController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+	/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		00AA00000000000000000029 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000010 /* BgmCore */;
+		};
+		00AA0000000000000000002A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000011 /* BgmCalendar */;
+		};
+		00AA0000000000000000002B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000012 /* BgmSearch */;
+		};
+		00AA0000000000000000002C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000013 /* BgmFavorite */;
+		};
+		00AA0000000000000000002D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000014 /* BgmSourceModule */;
+		};
+		00AA0000000000000000002E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000015 /* BgmSettings */;
+		};
+	/* End PBXTargetDependency section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		00AA0000000000000000000A /* XCLocalSwiftPackageReference "Modules/BgmCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmCore;
+		};
+		00AA0000000000000000000B /* XCLocalSwiftPackageReference "Modules/BgmCalendar" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmCalendar;
+		};
+		00AA0000000000000000000C /* XCLocalSwiftPackageReference "Modules/BgmSearch" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmSearch;
+		};
+		00AA0000000000000000000D /* XCLocalSwiftPackageReference "Modules/BgmFavorite" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmFavorite;
+		};
+		00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmSourceModule;
+		};
+		00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmSettings;
+		};
+	/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		00AA00000000000000000010 /* BgmCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000A /* XCLocalSwiftPackageReference "Modules/BgmCore" */;
+			productName = BgmCore;
+		};
+		00AA00000000000000000011 /* BgmCalendar */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000B /* XCLocalSwiftPackageReference "Modules/BgmCalendar" */;
+			productName = BgmCalendar;
+		};
+		00AA00000000000000000012 /* BgmSearch */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000C /* XCLocalSwiftPackageReference "Modules/BgmSearch" */;
+			productName = BgmSearch;
+		};
+		00AA00000000000000000013 /* BgmFavorite */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000D /* XCLocalSwiftPackageReference "Modules/BgmFavorite" */;
+			productName = BgmFavorite;
+		};
+		00AA00000000000000000014 /* BgmSourceModule */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */;
+			productName = BgmSourceModule;
+		};
+		00AA00000000000000000015 /* BgmSettings */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */;
+			productName = BgmSettings;
+		};
+	/* End XCSwiftPackageProductDependency section */
+
+/* Begin XCBuildConfiguration section */
+		00AA00000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)",);
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		00AA00000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		00AA00000000000000000034 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "番剧下载";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = m20.bgm.downloader.v5;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		00AA00000000000000000035 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "番剧下载";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = m20.bgm.downloader.v5;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+	/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		00AA00000000000000000030 /* Build configuration list for PBXProject "BgmDownloader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00AA00000000000000000032 /* Debug */,
+				00AA00000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00AA00000000000000000031 /* Build configuration list for PBXNativeTarget "BgmDownloader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00AA00000000000000000034 /* Debug */,
+				00AA00000000000000000035 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	/* End XCConfigurationList section */
+	};
+	rootObject = 00AA0000000000000000002F /* Project object */;
+}
