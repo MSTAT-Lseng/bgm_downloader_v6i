@@ -177,3 +177,58 @@ public struct CalendarDay: Codable, Equatable, Sendable {
         self.items = items
     }
 }
+
+public extension CalendarWeekday {
+    /// Chinese weekday title for display, falling back to a local mapping when `cn` is empty.
+    var displayTitle: String {
+        let trimmed = cn.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        switch id {
+        case 1: return "星期一"
+        case 2: return "星期二"
+        case 3: return "星期三"
+        case 4: return "星期四"
+        case 5: return "星期五"
+        case 6: return "星期六"
+        case 7: return "星期日"
+        default: return en
+        }
+    }
+}
+
+public extension CalendarSubject {
+    /// Chinese title when available, otherwise the original title.
+    var displayTitle: String {
+        let trimmed = nameCn.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? name : trimmed
+    }
+
+    /// Preferred cover image URL for card display, upgraded to HTTPS when needed.
+    var preferredCoverURL: URL? {
+        let candidates = [
+            images?.common,
+            images?.large,
+            images?.medium,
+            images?.small,
+            images?.grid,
+        ]
+
+        for candidate in candidates {
+            guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  var components = URLComponents(string: raw)
+            else {
+                continue
+            }
+            if components.scheme?.lowercased() == "http" {
+                components.scheme = "https"
+            }
+            if let url = components.url {
+                return url
+            }
+        }
+        return nil
+    }
+}

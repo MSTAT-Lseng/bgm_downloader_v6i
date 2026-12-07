@@ -1,29 +1,29 @@
+import BgmCalendar
 import UIKit
 
 /// Root tab bar controller: calendar / favorites / sources / settings.
-/// Each tab currently shows a placeholder and will be replaced with its
-/// module entry point once the module is implemented.
+/// Tabs without an implemented module show a placeholder until ready.
 final class MainTabBarController: UITabBarController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
         viewControllers = [
             makeTab(
+                rootViewController: CalendarViewController(),
                 title: "日历",
-                icon: "calendar",
-                message: "按日期查看番剧更新，功能待实现。"
+                icon: "calendar"
             ),
-            makeTab(
+            makePlaceholderTab(
                 title: "收藏",
                 icon: "star",
                 message: "收藏与管理的番剧，功能待实现。"
             ),
-            makeTab(
+            makePlaceholderTab(
                 title: "源",
                 icon: "globe",
                 message: "管理搜索数据源，功能待实现。"
             ),
-            makeTab(
+            makePlaceholderTab(
                 title: "设置",
                 icon: "gearshape",
                 message: "应用设置，功能待实现。"
@@ -31,14 +31,22 @@ final class MainTabBarController: UITabBarController {
         ]
     }
 
-    private func makeTab(title: String, icon: String, message: String) -> UINavigationController {
-        let placeholder = PlaceholderViewController(title: title, message: message)
-        let navigation = UINavigationController(rootViewController: placeholder)
+    private func makeTab(
+        rootViewController: UIViewController,
+        title: String,
+        icon: String
+    ) -> UINavigationController {
+        let navigation = UINavigationController(rootViewController: rootViewController)
         navigation.tabBarItem = UITabBarItem(
             title: title,
             image: UIImage(systemName: icon),
             selectedImage: UIImage(systemName: icon)
         )
         return navigation
+    }
+
+    private func makePlaceholderTab(title: String, icon: String, message: String) -> UINavigationController {
+        let placeholder = PlaceholderViewController(title: title, message: message)
+        return makeTab(rootViewController: placeholder, title: title, icon: icon)
     }
 }

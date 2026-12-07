@@ -112,6 +112,87 @@ final class BgmCalendarTests: XCTestCase {
         }
     }
 
+    func testOrderingStartsFromCurrentWeekday() {
+        let days = (1...7).map { id in
+            CalendarDay(
+                weekday: CalendarWeekday(en: "D\(id)", cn: "星期\(id)", ja: "", id: id),
+                items: []
+            )
+        }
+
+        let fromThursday = CalendarOrdering.orderedDays(days, startingWeekday: 4)
+        XCTAssertEqual(fromThursday.map(\.weekday.id), [4, 5, 6, 7, 1, 2, 3])
+
+        let fromSunday = CalendarOrdering.orderedDays(days, startingWeekday: 7)
+        XCTAssertEqual(fromSunday.map(\.weekday.id), [7, 1, 2, 3, 4, 5, 6])
+
+        let fromMonday = CalendarOrdering.orderedDays(days, startingWeekday: 1)
+        XCTAssertEqual(fromMonday.map(\.weekday.id), [1, 2, 3, 4, 5, 6, 7])
+    }
+
+    func testBangumiWeekdayConversionFromDate() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        // 2026-12-07 is Monday; 2026-12-10 is Thursday; 2026-12-13 is Sunday.
+        let monday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        let thursday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 10)))
+        let sunday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 13)))
+
+        XCTAssertEqual(CalendarOrdering.bangumiWeekday(for: monday, calendar: calendar), 1)
+        XCTAssertEqual(CalendarOrdering.bangumiWeekday(for: thursday, calendar: calendar), 4)
+        XCTAssertEqual(CalendarOrdering.bangumiWeekday(for: sunday, calendar: calendar), 7)
+    }
+
+    func testSubjectDisplayTitleAndCoverURL() {
+        let withChineseAndHTTP = CalendarSubject(
+            id: 1,
+            url: "https://bgm.tv/subject/1",
+            type: 2,
+            name: "Original Name",
+            nameCn: "中文标题",
+            summary: "",
+            airDate: "2026-01-01",
+            airWeekday: 4,
+            images: CalendarImages(
+                large: "http://lain.bgm.tv/pic/cover/l/1.jpg",
+                common: "http://lain.bgm.tv/pic/cover/c/1.jpg",
+                medium: nil,
+                small: nil,
+                grid: nil
+            ),
+            eps: nil,
+            epsCount: nil,
+            rating: nil,
+            rank: nil,
+            collection: nil
+        )
+        XCTAssertEqual(withChineseAndHTTP.displayTitle, "中文标题")
+        XCTAssertEqual(
+            withChineseAndHTTP.preferredCoverURL?.absoluteString,
+            "https://lain.bgm.tv/pic/cover/c/1.jpg"
+        )
+
+        let fallbackTitleAndNoCover = CalendarSubject(
+            id: 2,
+            url: "https://bgm.tv/subject/2",
+            type: 2,
+            name: "Original Name",
+            nameCn: "",
+            summary: "",
+            airDate: "2026-01-01",
+            airWeekday: 4,
+            images: nil,
+            eps: nil,
+            epsCount: nil,
+            rating: nil,
+            rank: nil,
+            collection: nil
+        )
+        XCTAssertEqual(fallbackTitleAndNoCover.displayTitle, "Original Name")
+        XCTAssertNil(fallbackTitleAndNoCover.preferredCoverURL)
+    }
+
     private static func httpResponse(statusCode: Int) -> HTTPURLResponse {
         HTTPURLResponse(
             url: URL(string: "https://api.bgm.tv/calendar")!,

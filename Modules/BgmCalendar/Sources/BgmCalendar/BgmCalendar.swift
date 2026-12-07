@@ -1,5 +1,5 @@
 // BgmCalendar
-// Bangumi calendar module: daily broadcast data layer.
+// Bangumi calendar module: daily broadcast data layer and UI.
 
 import Foundation
 

@@ -2,28 +2,40 @@
 
 ## Status
 
-Data layer implemented. No UI yet.
+Data layer and calendar tab UI implemented; wired into `MainTabBarController`.
 
 ## Responsibility
 
 Bangumi calendar feature. Fetches and models the daily broadcast schedule
-(`GET /calendar`, operation `getCalendar`) as returned by the Bangumi API.
+(`GET /calendar`, operation `getCalendar`) from the Bangumi API and renders the
+weekly broadcast grid starting from the current system weekday.
 
 ## Structure
 
 - `Modules/BgmCalendar/Package.swift` — Swift package manifest (iOS 15+).
-- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarModels.swift` — response models.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarModels.swift` — response models and display helpers (`displayTitle`, `preferredCoverURL`).
 - `Modules/BgmCalendar/Sources/BgmCalendar/CalendarClient.swift` — network client.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarOrdering.swift` — weekday ordering starting from the system weekday.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarViewController.swift` — entry UIViewController for the calendar tab.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarWeekdayHeaderView.swift` — section header showing the weekday title.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarSubjectCell.swift` — 3-column anime card cell (cover image, title, rating, watching count).
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarImageLoader.swift` — in-memory cover image loader.
 - `Modules/BgmCalendar/Sources/BgmCalendar/BgmCalendar.swift` — module version constant.
-- `Modules/BgmCalendar/Tests/BgmCalendarTests/` — decoding and client tests.
+- `Modules/BgmCalendar/Tests/BgmCalendarTests/` — decoding, client, ordering, and display helper tests.
 
 ## Dependencies
 
 - `BgmCore`
 - Foundation (including `URLSession`)
+- UIKit (for the calendar view controller and collection views)
 
 ## Public API
 
+- `CalendarViewController` — entry view controller for the calendar tab; displays
+  weekday sections ordered from today with a 3-column card grid (cover image,
+  title, rating score, watching count).
+- `CalendarOrdering` — converts `Date` to Bangumi weekday (`1` = Monday … `7` = Sunday)
+  and rotates `[CalendarDay]` to start from the current weekday.
 - `CalendarClient` — fetches the calendar.
   - `fetchCalendar() async throws -> [CalendarDay]` — `GET /calendar`; no parameters
     and no authentication required.
@@ -32,9 +44,10 @@ Bangumi calendar feature. Fetches and models the daily broadcast schedule
   - Throws `CalendarClientError` for non-200 HTTP responses and invalid responses.
 - Models (all `Codable`, `Equatable`, `Sendable`):
   - `CalendarDay` — `weekday` + `items`.
-  - `CalendarWeekday` — `en`, `cn`, `ja`, `id` (1 = Monday … 7 = Sunday).
+  - `CalendarWeekday` — `en`, `cn`, `ja`, `id` (1 = Monday … 7 = Sunday), plus `displayTitle`.
   - `CalendarSubject` — subject fields from `Legacy_SubjectSmall`; snake_case
-    API keys map to camelCase (`nameCn`, `airDate`, `airWeekday`, `epsCount`).
+    API keys map to camelCase (`nameCn`, `airDate`, `airWeekday`, `epsCount`), plus
+    `displayTitle` and `preferredCoverURL` (upgrades `http` cover URLs to `https`).
   - `CalendarImages` — cover URLs; the API returns `null` for subjects without a cover.
   - `CalendarRating` — `total`, `count` (score → number of votes), `score`.
   - `CalendarCollection` — `wish`, `collect`, `doing`, `onHold`, `dropped`;
@@ -46,8 +59,10 @@ Bangumi calendar feature. Fetches and models the daily broadcast schedule
 - The Bangumi API requires a descriptive User-Agent containing an app name and,
   for distributed apps, a version. Pass a custom `userAgent` when customizing
   the client.
-- The app's `MainTabBarController` still shows a placeholder for the calendar
-  tab; wiring the module into the App target is out of scope for this module.
+- Cover image URLs returned by `GET /calendar` may use `http://`; `preferredCoverURL`
+  upgrades them to `https://` to comply with App Transport Security.
+- Card tap navigation is left as a `// TODO:` placeholder until a subject detail
+  screen exists.
 
 ## Validation
 
