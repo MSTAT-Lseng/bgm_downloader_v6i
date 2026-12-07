@@ -27,6 +27,7 @@ App target  ->  feature modules  ->  BgmCore
 | --- | --- | --- |
 | BgmCore | Shared foundation types/utilities | [BgmCore.md](BgmCore.md) |
 | BgmCalendar | Bangumi calendar | [BgmCalendar.md](BgmCalendar.md) |
+| BgmSubjectDetail | Subject detail data layer | [BgmSubjectDetail.md](BgmSubjectDetail.md) |
 | BgmSearch | Bangumi search | [BgmSearch.md](BgmSearch.md) |
 | BgmFavorite | Bangumi favorites | [BgmFavorite.md](BgmFavorite.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |

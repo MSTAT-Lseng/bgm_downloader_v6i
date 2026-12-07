@@ -31,6 +31,7 @@ BgmDownloader/App/         AppDelegate, SceneDelegate, root tab bar
 BgmDownloader/Resources/   Assets.xcassets (AppIcon)
 Modules/BgmCore/           Shared foundation (no business logic)
 Modules/BgmCalendar/       番剧日历
+Modules/BgmSubjectDetail/  番剧详情数据层
 Modules/BgmSearch/         搜索番剧
 Modules/BgmFavorite/       番剧收藏
 Modules/BgmSourceModule/   搜索源模块
