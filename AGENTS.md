@@ -21,6 +21,7 @@ This file is the short, entry-level guide for AI agents. Keep it under 200 lines
 6. Prefer syntax-level validation. Do not build/run the app or tests unless the user explicitly agrees.
 7. After code changes, check whether related docs need updating; only add genuinely important facts to docs to avoid doc spam.
 8. Never commit to git unless the user explicitly confirms committing the current changes.
+9. Write git commit messages in English.
 
 ## Layout
 
