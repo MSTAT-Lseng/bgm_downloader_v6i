@@ -6,8 +6,9 @@ The app is a native iOS application written in Swift with UIKit. The Xcode
 project contains a single App target (`BgmDownloader`). Every feature is a
 local Swift Package under `Modules/`.
 
-The current repository is a skeleton: no business behavior is implemented.
-Placeholders use `// TODO:` comments.
+The BgmCalendar module is implemented (data layer + UI) and wired into the app
+as the calendar tab. Other feature modules are still skeletons with `// TODO:`
+placeholders.
 
 ## Dependency direction
 
@@ -34,9 +35,11 @@ App target  ->  feature modules  ->  BgmCore
 
 ## App composition
 
-`MainTabBarController` is the root view controller. It currently has no tabs.
-Each feature module will expose its own entry point; the App target wires those
-entry points into tabs when the modules are implemented.
+`MainTabBarController` is the root view controller with four tabs: calendar,
+favorites, sources, and settings. The calendar tab is backed by the implemented
+`CalendarViewController`; the other three tabs show placeholder screens until
+their modules are implemented. Each feature module exposes its own entry point,
+which the App target wires into the corresponding tab.
 
 ## Validation policy
 
