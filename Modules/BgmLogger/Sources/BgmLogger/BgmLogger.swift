@@ -1,9 +1,9 @@
 // BgmLogger
-// 基础日志模块：提供日志级别与控制台输出。
+// Basic logging module: severity levels and console output.
 
 import Foundation
 
-/// 日志级别，按严重程度递增排列。
+/// Log levels, ordered by increasing severity.
 public enum LogLevel: Int, Comparable {
     case debug = 0
     case info = 1
@@ -14,7 +14,7 @@ public enum LogLevel: Int, Comparable {
         lhs.rawValue < rhs.rawValue
     }
 
-    /// 日志前缀，用于控制台输出。
+    /// Log prefix used in console output.
     public var prefix: String {
         switch self {
         case .debug:   return "[DEBUG]"
@@ -25,44 +25,44 @@ public enum LogLevel: Int, Comparable {
     }
 }
 
-/// 基础日志器，将消息输出到控制台。
+/// Basic logger that writes messages to the console.
 ///
-/// 用法：
+/// Usage:
 /// ```swift
 /// let logger = BgmLogger()
-/// logger.info("应用启动")
-/// logger.error("请求失败", error: someError)
+/// logger.info("App started")
+/// logger.error("Request failed", error: someError)
 /// ```
 public struct BgmLogger {
-    /// 最低输出级别，低于该级别的消息将被忽略。默认为 `.debug`。
+    /// Minimum output level; messages below this level are ignored. Defaults to `.debug`.
     public var minimumLevel: LogLevel
 
     public init(minimumLevel: LogLevel = .debug) {
         self.minimumLevel = minimumLevel
     }
 
-    /// 输出调试日志。
+    /// Logs a debug message.
     public func debug(_ message: String,
                       file: StaticString = #filePath,
                       line: UInt = #line) {
         log(.debug, message, file: file, line: line)
     }
 
-    /// 输出信息日志。
+    /// Logs an info message.
     public func info(_ message: String,
                      file: StaticString = #filePath,
                      line: UInt = #line) {
         log(.info, message, file: file, line: line)
     }
 
-    /// 输出警告日志。
+    /// Logs a warning message.
     public func warning(_ message: String,
                         file: StaticString = #filePath,
                         line: UInt = #line) {
         log(.warning, message, file: file, line: line)
     }
 
-    /// 输出错误日志，可附带错误对象。
+    /// Logs an error message, optionally with an error object.
     public func error(_ message: String,
                       error: Error? = nil,
                       file: StaticString = #filePath,
@@ -74,7 +74,7 @@ public struct BgmLogger {
         log(.error, text, file: file, line: line)
     }
 
-    /// 按级别输出日志；低于 `minimumLevel` 时忽略。
+    /// Logs a message at the given level; ignores messages below `minimumLevel`.
     public func log(_ level: LogLevel,
                     _ message: String,
                     file: StaticString = #filePath,

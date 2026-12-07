@@ -1,7 +1,8 @@
 import UIKit
 
-/// 根 TabBar 控制器：日历 / 收藏 / 源 / 设置。
-/// 当前各页为占位界面，模块实现后替换为模块入口。
+/// Root tab bar controller: calendar / favorites / sources / settings.
+/// Each tab currently shows a placeholder and will be replaced with its
+/// module entry point once the module is implemented.
 final class MainTabBarController: UITabBarController {
 
     override func viewDidLoad() {

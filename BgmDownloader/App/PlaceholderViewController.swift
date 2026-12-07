@@ -1,6 +1,7 @@
 import UIKit
 
-/// 占位页：展示模块名称与说明，各模块实现后替换为真实界面。
+/// Placeholder screen: shows a module name and description, to be replaced
+/// with the real interface once each module is implemented.
 final class PlaceholderViewController: UIViewController {
 
     private let titleText: String
