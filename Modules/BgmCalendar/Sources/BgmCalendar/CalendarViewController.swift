@@ -20,7 +20,9 @@ public final class CalendarViewController: UIViewController {
 
     private var days: [CalendarDay] = []
     private var loadTask: Task<Void, Never>?
+    private var prefetchTasks: [IndexPath: Task<Void, Never>] = [:]
     private var lastLayoutWidth: CGFloat = 0
+    private var coverTargetSize: CGSize = .zero
 
     private let flowLayout: UICollectionViewFlowLayout = {
         let layout = UICollectionViewFlowLayout()
@@ -42,6 +44,7 @@ public final class CalendarViewController: UIViewController {
         view.backgroundColor = .systemBackground
         view.alwaysBounceVertical = true
         view.dataSource = self
+        view.prefetchDataSource = self
         view.delegate = self
         view.register(
             CalendarSubjectCell.self,
@@ -124,6 +127,7 @@ public final class CalendarViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        prefetchTasks.values.forEach { $0.cancel() }
     }
 
     public override func viewDidLoad() {
@@ -178,10 +182,24 @@ public final class CalendarViewController: UIViewController {
             + Self.interItemSpacing * (Self.columnCount - 1)
         let itemWidth = floor((width - totalHorizontalPadding) / Self.columnCount)
         let itemHeight = CalendarSubjectCell.cardHeight(forWidth: itemWidth)
+        coverTargetSize = CGSize(
+            width: itemWidth,
+            height: ceil(itemWidth * CalendarSubjectCell.coverAspectRatio)
+        )
 
         flowLayout.itemSize = CGSize(width: itemWidth, height: itemHeight)
         flowLayout.headerReferenceSize = CGSize(width: width, height: Self.headerHeight)
         flowLayout.invalidateLayout()
+    }
+
+    private var currentDisplayScale: CGFloat {
+        let scale = traitCollection.displayScale
+        return scale > 0 ? scale : UIScreen.main.scale
+    }
+
+    private func cancelAllPrefetches() {
+        prefetchTasks.values.forEach { $0.cancel() }
+        prefetchTasks.removeAll()
     }
 
     @objc
@@ -214,6 +232,7 @@ public final class CalendarViewController: UIViewController {
                     startingFrom: self.dateProvider(),
                     calendar: self.calendar
                 )
+                self.cancelAllPrefetches()
                 self.days = ordered
                 self.collectionView.reloadData()
                 self.activityIndicator.stopAnimating()
@@ -258,7 +277,12 @@ extension CalendarViewController: UICollectionViewDataSource {
             return UICollectionViewCell()
         }
         let subject = days[indexPath.section].items[indexPath.item]
-        cell.configure(with: subject, imageLoader: imageLoader)
+        cell.configure(
+            with: subject,
+            imageLoader: imageLoader,
+            targetSize: coverTargetSize,
+            displayScale: currentDisplayScale
+        )
         return cell
     }
 
@@ -278,6 +302,51 @@ extension CalendarViewController: UICollectionViewDataSource {
         }
         header.configure(title: days[indexPath.section].weekday.displayTitle)
         return header
+    }
+}
+
+extension CalendarViewController: UICollectionViewDataSourcePrefetching {
+    public func collectionView(
+        _ collectionView: UICollectionView,
+        prefetchItemsAt indexPaths: [IndexPath]
+    ) {
+        let targetSize = coverTargetSize
+        let scale = currentDisplayScale
+
+        for indexPath in indexPaths {
+            guard prefetchTasks[indexPath] == nil,
+                  indexPath.section < days.count,
+                  indexPath.item < days[indexPath.section].items.count,
+                  let url = days[indexPath.section].items[indexPath.item].preferredCoverURL
+            else {
+                continue
+            }
+
+            if imageLoader.cachedImage(for: url, targetSize: targetSize, scale: scale) != nil {
+                continue
+            }
+
+            prefetchTasks[indexPath] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = await self.imageLoader.loadImage(
+                    from: url,
+                    targetSize: targetSize,
+                    scale: scale,
+                    priority: .utility
+                )
+                guard !Task.isCancelled else { return }
+                self.prefetchTasks.removeValue(forKey: indexPath)
+            }
+        }
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView,
+        cancelPrefetchingForItemsAt indexPaths: [IndexPath]
+    ) {
+        for indexPath in indexPaths {
+            prefetchTasks.removeValue(forKey: indexPath)?.cancel()
+        }
     }
 }
 

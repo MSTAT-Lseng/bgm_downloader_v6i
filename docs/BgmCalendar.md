@@ -18,8 +18,8 @@ weekly broadcast grid starting from the current system weekday.
 - `Modules/BgmCalendar/Sources/BgmCalendar/CalendarOrdering.swift` — weekday ordering starting from the system weekday.
 - `Modules/BgmCalendar/Sources/BgmCalendar/CalendarViewController.swift` — entry UIViewController for the calendar tab.
 - `Modules/BgmCalendar/Sources/BgmCalendar/CalendarWeekdayHeaderView.swift` — section header showing the weekday title.
-- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarSubjectCell.swift` — 3-column anime card cell (cover image, title, rating, watching count).
-- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarImageLoader.swift` — in-memory cover image loader.
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarSubjectCell.swift` — 3-column anime card cell (placeholder icon, cover image with fade-in reveal, title, rating, watching count).
+- `Modules/BgmCalendar/Sources/BgmCalendar/CalendarImageLoader.swift` — cover image loader with ImageIO downsampling, off-main-thread decoding, memory/disk caching, and in-flight deduplication.
 - `Modules/BgmCalendar/Sources/BgmCalendar/BgmCalendar.swift` — module version constant.
 - `Modules/BgmCalendar/Tests/BgmCalendarTests/` — decoding, client, ordering, and display helper tests.
 
