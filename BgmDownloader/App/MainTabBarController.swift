@@ -1,4 +1,5 @@
 import BgmCalendar
+import BgmSubjectDetail
 import UIKit
 
 /// Root tab bar controller: calendar / favorites / sources / settings.
@@ -8,11 +9,7 @@ final class MainTabBarController: UITabBarController {
     override func viewDidLoad() {
         super.viewDidLoad()
         viewControllers = [
-            makeTab(
-                rootViewController: CalendarViewController(),
-                title: "日历",
-                icon: "calendar"
-            ),
+            makeCalendarTab(),
             makePlaceholderTab(
                 title: "收藏",
                 icon: "star",
@@ -29,6 +26,32 @@ final class MainTabBarController: UITabBarController {
                 message: "应用设置，功能待实现。"
             ),
         ]
+    }
+
+    private func makeCalendarTab() -> UINavigationController {
+        weak var calendarNavigation: UINavigationController?
+        let calendarViewController = CalendarViewController { subject in
+            let preview = SubjectDetailPreview(
+                title: subject.displayTitle,
+                coverURL: subject.preferredCoverURL,
+                airDate: subject.airDate,
+                ratingScore: subject.rating?.score,
+                ratingTotal: subject.rating?.total,
+                rank: subject.rank
+            )
+            let detailViewController = SubjectDetailViewController(
+                subjectID: subject.id,
+                preview: preview
+            )
+            calendarNavigation?.pushViewController(detailViewController, animated: true)
+        }
+        let navigation = makeTab(
+            rootViewController: calendarViewController,
+            title: "日历",
+            icon: "calendar"
+        )
+        calendarNavigation = navigation
+        return navigation
     }
 
     private func makeTab(

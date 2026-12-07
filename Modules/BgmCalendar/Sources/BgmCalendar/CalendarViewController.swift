@@ -17,6 +17,7 @@ public final class CalendarViewController: UIViewController {
     private let imageLoader: CalendarImageLoader
     private let calendar: Calendar
     private let dateProvider: () -> Date
+    private let onSelectSubject: ((CalendarSubject) -> Void)?
 
     private var days: [CalendarDay] = []
     private var loadTask: Task<Void, Never>?
@@ -110,14 +111,17 @@ public final class CalendarViewController: UIViewController {
     public init(
         client: CalendarClient = CalendarClient(),
         calendar: Calendar = .current,
-        dateProvider: @escaping () -> Date = Date.init
+        dateProvider: @escaping () -> Date = Date.init,
+        onSelectSubject: ((CalendarSubject) -> Void)? = nil
     ) {
         self.client = client
         self.imageLoader = .shared
         self.calendar = calendar
         self.dateProvider = dateProvider
+        self.onSelectSubject = onSelectSubject
         super.init(nibName: nil, bundle: nil)
         self.title = "日历"
+        self.navigationItem.backButtonDisplayMode = .minimal
     }
 
     @available(*, unavailable)
@@ -355,7 +359,13 @@ extension CalendarViewController: UICollectionViewDelegate {
         _ collectionView: UICollectionView,
         didSelectItemAt indexPath: IndexPath
     ) {
-        // TODO: Handle subject selection when the subject detail screen is implemented.
+        collectionView.deselectItem(at: indexPath, animated: true)
+        guard indexPath.section < days.count,
+              indexPath.item < days[indexPath.section].items.count
+        else {
+            return
+        }
+        onSelectSubject?(days[indexPath.section].items[indexPath.item])
     }
 }
 #endif

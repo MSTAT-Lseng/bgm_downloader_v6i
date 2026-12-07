@@ -6,9 +6,10 @@ The app is a native iOS application written in Swift with UIKit. The Xcode
 project contains a single App target (`BgmDownloader`). Every feature is a
 local Swift Package under `Modules/`.
 
-The BgmCalendar module is implemented (data layer + UI) and wired into the app
-as the calendar tab. Other feature modules are still skeletons with `// TODO:`
-placeholders.
+The BgmCalendar and BgmSubjectDetail modules are implemented (data layer + UI):
+`BgmCalendar` is wired as the calendar tab and tapping a card pushes
+`SubjectDetailViewController` via the App target. Other feature modules are
+still skeletons with `// TODO:` placeholders.
 
 ## Dependency direction
 
@@ -27,7 +28,7 @@ App target  ->  feature modules  ->  BgmCore
 | --- | --- | --- |
 | BgmCore | Shared foundation types/utilities | [BgmCore.md](BgmCore.md) |
 | BgmCalendar | Bangumi calendar | [BgmCalendar.md](BgmCalendar.md) |
-| BgmSubjectDetail | Subject detail data layer | [BgmSubjectDetail.md](BgmSubjectDetail.md) |
+| BgmSubjectDetail | Subject detail | [BgmSubjectDetail.md](BgmSubjectDetail.md) |
 | BgmSearch | Bangumi search | [BgmSearch.md](BgmSearch.md) |
 | BgmFavorite | Bangumi favorites | [BgmFavorite.md](BgmFavorite.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |

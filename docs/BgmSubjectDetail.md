@@ -2,19 +2,24 @@
 
 ## Status
 
-Data layer implemented (models + network client). No UI; wired into no tab yet.
+Data layer and UI implemented; pushed from the calendar tab in `MainTabBarController`.
 
 ## Responsibility
 
 Fetches and parses full Bangumi subject details from
 `GET /v0/subjects/{subject_id}` (operation `getSubjectById`, schema `Subject`)
-based on <https://bangumi.github.io/api/#/>.
+based on <https://bangumi.github.io/api/#/>, and renders the subject detail screen.
 
 ## Structure
 
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, metadata, tab bar, expandable summary, tag chips, and floating watch button).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectRatingStarsView.swift` — 5-star rating bar mapping 0–10 scores to full, half, and empty stars.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 5-tab bar (`概览`, `吐槽`, `角色`, `关联`, `制作人员`) with animated underline indicator.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTagFlowView.swift` — self-sizing wrapping flow layout for outlined tag chips.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCoverImageLoader.swift` — cover image loader with ImageIO downsampling, off-main-thread decoding, caching, and deduplication.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/BgmSubjectDetail.swift` — module version constant.
 - `Modules/BgmSubjectDetail/Tests/BgmSubjectDetailTests/` — decoding, client, and error-handling tests.
 
@@ -22,8 +27,13 @@ based on <https://bangumi.github.io/api/#/>.
 
 - `BgmCore`
 - Foundation (including `URLSession`)
+- UIKit (for the detail view controller and subviews)
 
 ## Public API
+
+- `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
+  - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, and optional placeholder action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
+- `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`, `rank`) shown while `fetchSubject(id:)` loads.
 
 - `SubjectDetailClient` — fetches subject details.
   - `fetchSubject(id: Int) async throws -> SubjectDetail` — `GET /v0/subjects/{id}`;
@@ -63,8 +73,8 @@ based on <https://bangumi.github.io/api/#/>.
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Detail-page UI and calendar card navigation are left as `// TODO:` until a
-  detail screen exists (outside the confirmed data-layer scope).
+- Tabs other than `概览` (`吐槽`, `角色`, `关联`, `制作人员`) show placeholder views with `// TODO:` until their corresponding API endpoints are implemented.
+- Action buttons (`未追`, top-right `...`, bottom-right `开始观看`) forward to optional callbacks with `// TODO:` placeholders pending backing modules.
 
 ## Validation
 

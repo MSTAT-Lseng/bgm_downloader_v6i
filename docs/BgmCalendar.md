@@ -33,7 +33,8 @@ weekly broadcast grid starting from the current system weekday.
 
 - `CalendarViewController` — entry view controller for the calendar tab; displays
   weekday sections ordered from today with a 3-column card grid (cover image,
-  title, rating score, watching count).
+  title, rating score, watching count) and exposes an optional `onSelectSubject`
+  callback for card taps.
 - `CalendarOrdering` — converts `Date` to Bangumi weekday (`1` = Monday … `7` = Sunday)
   and rotates `[CalendarDay]` to start from the current weekday.
 - `CalendarClient` — fetches the calendar.
@@ -61,8 +62,8 @@ weekly broadcast grid starting from the current system weekday.
   the client.
 - Cover image URLs returned by `GET /calendar` may use `http://`; `preferredCoverURL`
   upgrades them to `https://` to comply with App Transport Security.
-- Card tap navigation is left as a `// TODO:` placeholder until a subject detail
-  screen exists.
+- Card taps emit `CalendarSubject` through `onSelectSubject`; the App target
+  handles navigation to keep `BgmCalendar` decoupled from other feature modules.
 
 ## Validation
 
