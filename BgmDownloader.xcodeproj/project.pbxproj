@@ -10,6 +10,7 @@
 		00AA00000000000000000004 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000001 /* AppDelegate.swift */; };
 		00AA00000000000000000005 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000002 /* SceneDelegate.swift */; };
 		00AA00000000000000000006 /* MainTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000003 /* MainTabBarController.swift */; };
+		00AA00000000000000000039 /* PlaceholderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AA0000000000000000003A /* PlaceholderViewController.swift */; };
 		00AA00000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 00AA00000000000000000007 /* Assets.xcassets */; };
 		00AA0000000000000000001C /* BgmCore in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000010 /* BgmCore */; };
 		00AA0000000000000000001D /* BgmCalendar in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000011 /* BgmCalendar */; };
@@ -23,7 +24,9 @@
 		00AA00000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		00AA00000000000000000002 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		00AA00000000000000000003 /* MainTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabBarController.swift; sourceTree = "<group>"; };
+		00AA0000000000000000003A /* PlaceholderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceholderViewController.swift; sourceTree = "<group>"; };
 		00AA00000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		00AA0000000000000000003B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		00AA00000000000000000009 /* BgmDownloader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BgmDownloader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA00000000000000000016 /* BgmCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA00000000000000000017 /* BgmCalendar.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmCalendar.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -73,6 +76,7 @@
 				00AA00000000000000000001 /* AppDelegate.swift */,
 				00AA00000000000000000002 /* SceneDelegate.swift */,
 				00AA00000000000000000003 /* MainTabBarController.swift */,
+				00AA0000000000000000003A /* PlaceholderViewController.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -81,6 +85,7 @@
 			isa = PBXGroup;
 			children = (
 				00AA00000000000000000007 /* Assets.xcassets */,
+				00AA0000000000000000003B /* Info.plist */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -192,6 +197,7 @@
 				00AA00000000000000000004 /* AppDelegate.swift in Sources */,
 				00AA00000000000000000005 /* SceneDelegate.swift in Sources */,
 				00AA00000000000000000006 /* MainTabBarController.swift in Sources */,
+				00AA00000000000000000039 /* PlaceholderViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -281,11 +287,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 8XWT8U93YH;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "番剧下载";
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BgmDownloader/Resources/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -307,11 +310,8 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 8XWT8U93YH;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "番剧下载";
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = BgmDownloader/Resources/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
