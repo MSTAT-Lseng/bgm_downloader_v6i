@@ -205,11 +205,12 @@ public extension CalendarSubject {
         return trimmed.isEmpty ? name : trimmed
     }
 
-    /// Preferred cover image URL for card display, upgraded to HTTPS when needed.
+    /// Preferred cover image URL for card display, preferring the highest-resolution
+    /// variant and upgrading to HTTPS when needed.
     var preferredCoverURL: URL? {
         let candidates = [
-            images?.common,
             images?.large,
+            images?.common,
             images?.medium,
             images?.small,
             images?.grid,

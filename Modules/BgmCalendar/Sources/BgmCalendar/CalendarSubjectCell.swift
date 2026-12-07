@@ -125,7 +125,7 @@ final class CalendarSubjectCell: UICollectionViewCell {
     }
 
     private func setupViews() {
-        contentView.backgroundColor = .secondarySystemBackground
+        contentView.backgroundColor = .clear
         contentView.layer.cornerRadius = Self.cardCornerRadius
         contentView.layer.masksToBounds = true
 
