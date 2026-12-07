@@ -40,6 +40,8 @@ Scripts/                   Helper scripts (empty for now)
 
 ## Module rules
 
+- Confirm with the user before adding or deleting any module.
+- Always explicitly tell the user which modules are being modified.
 - A module may depend only on `BgmCore` and Foundation/UIKit unless the user approves more.
 - Keep module public API in its `Sources/<Module>/` files; App code only composes modules.
 - Tests are placeholders until behavior exists.
