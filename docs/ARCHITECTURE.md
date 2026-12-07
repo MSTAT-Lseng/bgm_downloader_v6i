@@ -30,6 +30,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmFavorite | Bangumi favorites | [BgmFavorite.md](BgmFavorite.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |
 | BgmSettings | App settings | [BgmSettings.md](BgmSettings.md) |
+| BgmLogger | Logging (levels + console output) | [BgmLogger.md](BgmLogger.md) |
 
 ## App composition
 
