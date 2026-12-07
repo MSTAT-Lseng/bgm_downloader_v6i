@@ -1,9 +1,9 @@
 // BgmCalendar
-// Bangumi calendar feature.
-// TODO: Add module implementation.
+// Bangumi calendar module: daily broadcast data layer.
 
 import Foundation
 
 public enum BgmCalendar {
-    // TODO: Add public API.
+    /// Current module version, used to build the User-Agent.
+    public static let version = "1.0"
 }

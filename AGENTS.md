@@ -16,7 +16,7 @@ This file is the short, entry-level guide for AI agents. Keep it under 200 lines
 1. Build like Lego: implement one module at a time, keep modules independent.
 2. Do NOT invent features, APIs, UI, or data beyond what the user explicitly requested. Prefer `// TODO:` placeholders over guessing.
 3. If anything is unclear, ask the user before implementing. Do not assume.
-4. Language: code comments and README.md in Chinese; all other docs in English. UI strings in Chinese.
+4. Language: user-facing UI strings in Chinese; everything else in code (comments, identifiers such as variable names, etc.) in English. README.md in Chinese; all other docs in English.
 5. AGENTS.md must stay concise (<200 lines). Put module-specific notes in `docs/` only when important.
 6. Prefer syntax-level validation. Do not build/run the app or tests unless the user explicitly agrees.
 7. After code changes, check whether related docs need updating; only add genuinely important facts to docs to avoid doc spam.
