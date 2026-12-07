@@ -1,6 +1,6 @@
 // BgmSubjectDetail
-// Detail view controller presenting a subject's cover, metadata, tab bar,
-// expandable summary, tag chips, and floating watch action button.
+// Detail view controller presenting a subject's cover, title, metadata, inline action buttons,
+// tab bar, expandable summary, and tag chips.
 
 #if canImport(UIKit)
 import UIKit
@@ -12,22 +12,19 @@ public struct SubjectDetailPreview: Equatable, Sendable {
     public let airDate: String?
     public let ratingScore: Double?
     public let ratingTotal: Int?
-    public let rank: Int?
 
     public init(
         title: String? = nil,
         coverURL: URL? = nil,
         airDate: String? = nil,
         ratingScore: Double? = nil,
-        ratingTotal: Int? = nil,
-        rank: Int? = nil
+        ratingTotal: Int? = nil
     ) {
         self.title = title
         self.coverURL = coverURL
         self.airDate = airDate
         self.ratingScore = ratingScore
         self.ratingTotal = ratingTotal
-        self.rank = rank
     }
 }
 
@@ -35,16 +32,19 @@ public struct SubjectDetailPreview: Equatable, Sendable {
 public final class SubjectDetailViewController: UIViewController {
     private static let horizontalInset: CGFloat = 16
     private static let coverAspectRatio: CGFloat = 1.4
-    private static let coverWidthRatio: CGFloat = 0.41
-    private static let coverMinWidth: CGFloat = 120
-    private static let coverMaxWidth: CGFloat = 220
-    private static let coverCornerRadius: CGFloat = 14
+    private static let coverWidthRatio: CGFloat = 0.31
+    private static let coverMinWidth: CGFloat = 96
+    private static let coverMaxWidth: CGFloat = 160
+    private static let coverCornerRadius: CGFloat = 12
     private static let coverRevealDuration: TimeInterval = 0.22
     private static let collapsedSummaryLineLimit = 6
     private static let summaryFont = UIFont.systemFont(ofSize: 15, weight: .regular)
     private static let summaryLineSpacing: CGFloat = 5
-    private static let fabCornerRadius: CGFloat = 16
-    private static let fabBottomClearance: CGFloat = 88
+    private static let summaryFadeOutDuration: TimeInterval = 0.12
+    private static let summaryFadeInDuration: TimeInterval = 0.16
+    private static let actionButtonHeight: CGFloat = 44
+    private static let watchToFavoriteWidthRatio: CGFloat = 1.35
+    private static let bottomContentPadding: CGFloat = 24
 
     private static let coverPlaceholderIcon: UIImage? = {
         let config = UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
@@ -72,6 +72,7 @@ public final class SubjectDetailViewController: UIViewController {
     private var currentCoverURL: URL?
     private var normalizedSummary = ""
     private var isSummaryExpanded = false
+    private var summaryTransitionToken = UUID()
     private var lastSummaryMeasuredWidth: CGFloat = 0
     private var loadTask: Task<Void, Never>?
     private var coverImageTask: Task<Void, Never>?
@@ -133,10 +134,10 @@ public final class SubjectDetailViewController: UIViewController {
 
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 26, weight: .medium)
+        label.font = .systemFont(ofSize: 19, weight: .semibold)
         label.textColor = .label
-        label.numberOfLines = 0
-        label.translatesAutoresizingMaskIntoConstraints = false
+        label.numberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
         return label
     }()
 
@@ -176,7 +177,7 @@ public final class SubjectDetailViewController: UIViewController {
     private let airDateCaptionLabel = SubjectDetailViewController.makeMetadataCaptionLabel(text: "放送开始:")
     private let airDateValueLabel: UILabel = {
         let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 21, weight: .semibold)
+        label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
         label.textColor = .tintColor
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.78
@@ -186,7 +187,7 @@ public final class SubjectDetailViewController: UIViewController {
     private let ratingCaptionLabel = SubjectDetailViewController.makeMetadataCaptionLabel(text: "评分:")
     private let ratingValueLabel: UILabel = {
         let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 19, weight: .semibold)
+        label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
         label.textColor = .tintColor
         label.setContentHuggingPriority(.required, for: .horizontal)
         label.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -194,33 +195,54 @@ public final class SubjectDetailViewController: UIViewController {
     }()
     private let ratingStarsView = SubjectRatingStarsView()
 
-    private let rankCaptionLabel = SubjectDetailViewController.makeMetadataCaptionLabel(text: "Bangumi Ranked:")
-    private let rankValueLabel: UILabel = {
-        let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 21, weight: .semibold)
-        label.textColor = .tintColor
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.78
-        return label
+    private lazy var watchButton: UIButton = {
+        var config = UIButton.Configuration.filled()
+        config.cornerStyle = .large
+        config.image = UIImage(
+            systemName: "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        config.imagePadding = 8
+        config.titleLineBreakMode = .byTruncatingTail
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        var titleAttributes = AttributeContainer()
+        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        config.attributedTitle = AttributedString("开始观看", attributes: titleAttributes)
+
+        let button = UIButton(configuration: config)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(handleWatchTapped), for: .touchUpInside)
+        return button
     }()
 
     private lazy var favoriteButton: UIButton = {
-        var config = UIButton.Configuration.filled()
-        config.cornerStyle = .capsule
+        var config = UIButton.Configuration.tinted()
+        config.cornerStyle = .large
         config.image = UIImage(
             systemName: "heart",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         )
         config.imagePadding = 6
-        config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 26, bottom: 10, trailing: 28)
+        config.titleLineBreakMode = .byTruncatingTail
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
         var titleAttributes = AttributeContainer()
         titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        config.attributedTitle = AttributedString("未追", attributes: titleAttributes)
+        config.attributedTitle = AttributedString("收藏番剧", attributes: titleAttributes)
 
         let button = UIButton(configuration: config)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(handleFavoriteTapped), for: .touchUpInside)
         return button
+    }()
+
+    private lazy var actionButtonsStackView: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [watchButton, favoriteButton])
+        stack.axis = .horizontal
+        stack.alignment = .fill
+        stack.distribution = .fill
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
     }()
 
     // MARK: - Tabs & Content
@@ -289,17 +311,20 @@ public final class SubjectDetailViewController: UIViewController {
         return label
     }()
 
+    private lazy var tagsStackView: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [tagsHeaderLabel, tagFlowView, emptyTagsLabel])
+        stack.axis = .vertical
+        stack.spacing = 12
+        return stack
+    }()
+
     private lazy var overviewStackView: UIStackView = {
         let summaryStack = UIStackView(arrangedSubviews: [summaryHeaderLabel, summaryLabel, expandSummaryRow])
         summaryStack.axis = .vertical
         summaryStack.spacing = 10
         summaryStack.setCustomSpacing(4, after: summaryLabel)
 
-        let tagsStack = UIStackView(arrangedSubviews: [tagsHeaderLabel, tagFlowView, emptyTagsLabel])
-        tagsStack.axis = .vertical
-        tagsStack.spacing = 12
-
-        let stack = UIStackView(arrangedSubviews: [summaryStack, tagsStack])
+        let stack = UIStackView(arrangedSubviews: [summaryStack, tagsStackView])
         stack.axis = .vertical
         stack.spacing = 24
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -414,49 +439,6 @@ public final class SubjectDetailViewController: UIViewController {
         return stack
     }()
 
-    // MARK: - Floating Action Button
-
-    private let watchButtonShadowContainer: UIView = {
-        let view = UIView()
-        view.backgroundColor = .clear
-        view.layer.shadowColor = UIColor.black.cgColor
-        view.layer.shadowRadius = 10
-        view.layer.shadowOffset = CGSize(width: 0, height: 4)
-        view.layer.shadowOpacity = 0.16
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
-
-    private let watchButtonBackingView: UIView = {
-        let view = UIView()
-        view.backgroundColor = .systemBackground
-        view.layer.cornerRadius = SubjectDetailViewController.fabCornerRadius
-        view.layer.cornerCurve = .continuous
-        view.clipsToBounds = true
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
-
-    private lazy var watchButton: UIButton = {
-        var config = UIButton.Configuration.tinted()
-        config.cornerStyle = .fixed
-        config.background.cornerRadius = SubjectDetailViewController.fabCornerRadius
-        config.image = UIImage(
-            systemName: "play.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        )
-        config.imagePadding = 10
-        config.contentInsets = NSDirectionalEdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 22)
-        var titleAttributes = AttributeContainer()
-        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        config.attributedTitle = AttributedString("开始观看", attributes: titleAttributes)
-
-        let button = UIButton(configuration: config)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.addTarget(self, action: #selector(handleWatchTapped), for: .touchUpInside)
-        return button
-    }()
-
     // MARK: - Lifecycle
 
     public init(
@@ -493,7 +475,6 @@ public final class SubjectDetailViewController: UIViewController {
         view.backgroundColor = .systemBackground
         configureNavigationBar()
         setupViews()
-        updateFloatingButtonShadowAppearance()
         applyInitialPreviewIfAvailable()
         loadSubjectDetail()
     }
@@ -505,16 +486,7 @@ public final class SubjectDetailViewController: UIViewController {
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        updateFloatingButtonShadowPath()
         updateSummaryExpansionControlIfNeeded()
-    }
-
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else {
-            return
-        }
-        updateFloatingButtonShadowAppearance()
     }
 
     // MARK: - Setup
@@ -544,7 +516,6 @@ public final class SubjectDetailViewController: UIViewController {
 
     private func setupViews() {
         view.addSubview(scrollView)
-        view.addSubview(watchButtonShadowContainer)
         view.addSubview(fullScreenActivityIndicator)
         view.addSubview(fullScreenErrorStackView)
 
@@ -555,8 +526,8 @@ public final class SubjectDetailViewController: UIViewController {
         backdropContainerView.addSubview(backdropGradientView)
 
         contentView.addSubview(backdropContainerView)
-        contentView.addSubview(titleLabel)
         contentView.addSubview(heroRowView)
+        contentView.addSubview(actionButtonsStackView)
         contentView.addSubview(tabBarView)
         contentView.addSubview(tabContentStackView)
 
@@ -571,29 +542,25 @@ public final class SubjectDetailViewController: UIViewController {
 
         let airDateStack = makeStatBlock(caption: airDateCaptionLabel, valueView: airDateValueLabel, spacing: 2)
         let ratingStack = makeStatBlock(caption: ratingCaptionLabel, valueView: ratingRowStack, spacing: 3)
-        let rankStack = makeStatBlock(caption: rankCaptionLabel, valueView: rankValueLabel, spacing: 2)
 
-        let metadataStackView = UIStackView(arrangedSubviews: [airDateStack, ratingStack, rankStack])
-        metadataStackView.axis = .vertical
-        metadataStackView.alignment = .leading
-        metadataStackView.spacing = 12
-        metadataStackView.translatesAutoresizingMaskIntoConstraints = false
+        let infoStackView = UIStackView(arrangedSubviews: [titleLabel, airDateStack, ratingStack])
+        infoStackView.axis = .vertical
+        infoStackView.alignment = .leading
+        infoStackView.spacing = 10
+        infoStackView.setCustomSpacing(10, after: titleLabel)
+        infoStackView.translatesAutoresizingMaskIntoConstraints = false
 
-        heroRowView.addSubview(metadataStackView)
-        heroRowView.addSubview(favoriteButton)
+        heroRowView.addSubview(infoStackView)
 
         tabContentStackView.addArrangedSubview(overviewStackView)
         tabContentStackView.addArrangedSubview(placeholderTabView)
         tabContentStackView.addArrangedSubview(inlineStateContainer)
 
-        watchButtonShadowContainer.addSubview(watchButtonBackingView)
-        watchButtonBackingView.addSubview(watchButton)
-
         tabBarView.onSelectTab = { [weak self] tab in
             self?.updateVisibleTabContent(for: tab)
         }
 
-        let headerTop = titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12)
+        let headerTop = heroRowView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12)
         headerTopConstraint = headerTop
 
         let backdropTop = backdropContainerView.topAnchor.constraint(equalTo: contentView.topAnchor)
@@ -601,7 +568,7 @@ public final class SubjectDetailViewController: UIViewController {
 
         let contentBottom = tabContentStackView.bottomAnchor.constraint(
             equalTo: contentView.bottomAnchor,
-            constant: -Self.fabBottomClearance
+            constant: -Self.bottomContentPadding
         )
         contentBottomConstraint = contentBottom
 
@@ -611,12 +578,15 @@ public final class SubjectDetailViewController: UIViewController {
         )
         coverProportionalWidth.priority = .defaultHigh
 
+        let coverTopEqualsRow = coverContainerView.topAnchor.constraint(
+            equalTo: heroRowView.topAnchor
+        )
+        coverTopEqualsRow.priority = .defaultHigh
+
         let coverBottomEqualsRow = coverContainerView.bottomAnchor.constraint(
             equalTo: heroRowView.bottomAnchor
         )
         coverBottomEqualsRow.priority = .defaultHigh
-
-        let safeGuide = view.safeAreaLayoutGuide
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
@@ -651,14 +621,12 @@ public final class SubjectDetailViewController: UIViewController {
             backdropGradientView.bottomAnchor.constraint(equalTo: backdropContainerView.bottomAnchor),
 
             headerTop,
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalInset),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalInset),
-
-            heroRowView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
             heroRowView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalInset),
             heroRowView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalInset),
 
-            coverContainerView.topAnchor.constraint(equalTo: heroRowView.topAnchor),
+            coverContainerView.topAnchor.constraint(greaterThanOrEqualTo: heroRowView.topAnchor),
+            coverTopEqualsRow,
+            coverContainerView.centerYAnchor.constraint(equalTo: heroRowView.centerYAnchor),
             coverContainerView.leadingAnchor.constraint(equalTo: heroRowView.leadingAnchor),
             coverProportionalWidth,
             coverContainerView.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.coverMinWidth),
@@ -678,18 +646,29 @@ public final class SubjectDetailViewController: UIViewController {
             coverImageView.trailingAnchor.constraint(equalTo: coverContainerView.trailingAnchor),
             coverImageView.bottomAnchor.constraint(equalTo: coverContainerView.bottomAnchor),
 
-            metadataStackView.topAnchor.constraint(equalTo: heroRowView.topAnchor, constant: 2),
-            metadataStackView.leadingAnchor.constraint(equalTo: coverContainerView.trailingAnchor, constant: 16),
-            metadataStackView.trailingAnchor.constraint(equalTo: heroRowView.trailingAnchor),
+            infoStackView.centerYAnchor.constraint(equalTo: coverContainerView.centerYAnchor),
+            infoStackView.topAnchor.constraint(greaterThanOrEqualTo: heroRowView.topAnchor),
+            infoStackView.leadingAnchor.constraint(equalTo: coverContainerView.trailingAnchor, constant: 14),
+            infoStackView.trailingAnchor.constraint(equalTo: heroRowView.trailingAnchor),
+            infoStackView.bottomAnchor.constraint(lessThanOrEqualTo: heroRowView.bottomAnchor),
 
-            favoriteButton.topAnchor.constraint(greaterThanOrEqualTo: metadataStackView.bottomAnchor, constant: 14),
-            favoriteButton.leadingAnchor.constraint(equalTo: coverContainerView.trailingAnchor, constant: 16),
-            favoriteButton.trailingAnchor.constraint(lessThanOrEqualTo: heroRowView.trailingAnchor),
-            favoriteButton.bottomAnchor.constraint(equalTo: heroRowView.bottomAnchor),
-            favoriteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            favoriteButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 124),
+            actionButtonsStackView.topAnchor.constraint(equalTo: heroRowView.bottomAnchor, constant: 16),
+            actionButtonsStackView.leadingAnchor.constraint(
+                equalTo: contentView.leadingAnchor,
+                constant: Self.horizontalInset
+            ),
+            actionButtonsStackView.trailingAnchor.constraint(
+                equalTo: contentView.trailingAnchor,
+                constant: -Self.horizontalInset
+            ),
+            watchButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.actionButtonHeight),
+            favoriteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.actionButtonHeight),
+            watchButton.widthAnchor.constraint(
+                equalTo: favoriteButton.widthAnchor,
+                multiplier: Self.watchToFavoriteWidthRatio
+            ),
 
-            tabBarView.topAnchor.constraint(equalTo: heroRowView.bottomAnchor, constant: 18),
+            tabBarView.topAnchor.constraint(equalTo: actionButtonsStackView.bottomAnchor, constant: 16),
             tabBarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             tabBarView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
 
@@ -703,25 +682,6 @@ public final class SubjectDetailViewController: UIViewController {
                 constant: -Self.horizontalInset
             ),
             contentBottom,
-
-            watchButtonShadowContainer.trailingAnchor.constraint(
-                equalTo: safeGuide.trailingAnchor,
-                constant: -Self.horizontalInset
-            ),
-            watchButtonShadowContainer.bottomAnchor.constraint(
-                equalTo: safeGuide.bottomAnchor,
-                constant: -Self.horizontalInset
-            ),
-
-            watchButtonBackingView.topAnchor.constraint(equalTo: watchButtonShadowContainer.topAnchor),
-            watchButtonBackingView.leadingAnchor.constraint(equalTo: watchButtonShadowContainer.leadingAnchor),
-            watchButtonBackingView.trailingAnchor.constraint(equalTo: watchButtonShadowContainer.trailingAnchor),
-            watchButtonBackingView.bottomAnchor.constraint(equalTo: watchButtonShadowContainer.bottomAnchor),
-
-            watchButton.topAnchor.constraint(equalTo: watchButtonBackingView.topAnchor),
-            watchButton.leadingAnchor.constraint(equalTo: watchButtonBackingView.leadingAnchor),
-            watchButton.trailingAnchor.constraint(equalTo: watchButtonBackingView.trailingAnchor),
-            watchButton.bottomAnchor.constraint(equalTo: watchButtonBackingView.bottomAnchor),
 
             fullScreenActivityIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             fullScreenActivityIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -738,8 +698,8 @@ public final class SubjectDetailViewController: UIViewController {
     private func updateSafeAreaDependentSpacing() {
         let topInset = view.safeAreaInsets.top
         let bottomInset = view.safeAreaInsets.bottom
-        headerTopConstraint?.constant = topInset + 4
-        contentBottomConstraint?.constant = -(bottomInset + Self.fabBottomClearance)
+        headerTopConstraint?.constant = topInset + 8
+        contentBottomConstraint?.constant = -(bottomInset + Self.bottomContentPadding)
         scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(
             top: topInset,
             left: 0,
@@ -748,30 +708,15 @@ public final class SubjectDetailViewController: UIViewController {
         )
     }
 
-    private func updateFloatingButtonShadowAppearance() {
-        watchButtonShadowContainer.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.38 : 0.16
-    }
-
-    private func updateFloatingButtonShadowPath() {
-        let bounds = watchButtonShadowContainer.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        watchButtonShadowContainer.layer.shadowPath = UIBezierPath(
-            roundedRect: bounds,
-            cornerRadius: Self.fabCornerRadius
-        ).cgPath
-    }
-
     // MARK: - Data Loading & Rendering
 
     private func applyInitialPreviewIfAvailable() {
         guard let preview else {
             scrollView.isHidden = true
-            watchButtonShadowContainer.isHidden = true
             return
         }
 
         scrollView.isHidden = false
-        watchButtonShadowContainer.isHidden = false
 
         let trimmedTitle = preview.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         currentTitle = (trimmedTitle?.isEmpty == false) ? trimmedTitle : nil
@@ -781,7 +726,6 @@ public final class SubjectDetailViewController: UIViewController {
             airDate: preview.airDate,
             ratingScore: preview.ratingScore,
             ratingTotal: preview.ratingTotal,
-            rank: preview.rank,
             isLoadingPlaceholder: true
         )
 
@@ -804,7 +748,6 @@ public final class SubjectDetailViewController: UIViewController {
             updateVisibleTabContent(for: tabBarView.selectedTab)
         } else {
             scrollView.isHidden = true
-            watchButtonShadowContainer.isHidden = true
             fullScreenErrorStackView.isHidden = true
             fullScreenActivityIndicator.startAnimating()
         }
@@ -834,7 +777,6 @@ public final class SubjectDetailViewController: UIViewController {
         inlineErrorStackView.isHidden = true
 
         scrollView.isHidden = false
-        watchButtonShadowContainer.isHidden = false
 
         currentTitle = detail.displayTitle
         titleLabel.text = detail.displayTitle
@@ -843,7 +785,6 @@ public final class SubjectDetailViewController: UIViewController {
             airDate: detail.date,
             ratingScore: detail.rating.score,
             ratingTotal: detail.rating.total,
-            rank: detail.rating.rank,
             isLoadingPlaceholder: false
         )
 
@@ -873,7 +814,6 @@ public final class SubjectDetailViewController: UIViewController {
             fullScreenErrorLabel.text = message
             fullScreenErrorStackView.isHidden = false
             scrollView.isHidden = true
-            watchButtonShadowContainer.isHidden = true
         }
     }
 
@@ -881,7 +821,6 @@ public final class SubjectDetailViewController: UIViewController {
         airDate: String?,
         ratingScore: Double?,
         ratingTotal: Int?,
-        rank: Int?,
         isLoadingPlaceholder: Bool
     ) {
         let trimmedDate = airDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -908,14 +847,6 @@ public final class SubjectDetailViewController: UIViewController {
             ratingValueLabel.textColor = .tertiaryLabel
             ratingStarsView.configure(score: nil)
         }
-
-        if let rank, rank > 0 {
-            rankValueLabel.text = "#\(rank)"
-            rankValueLabel.textColor = .tintColor
-        } else {
-            rankValueLabel.text = isLoadingPlaceholder ? "--" : "暂无"
-            rankValueLabel.textColor = .tertiaryLabel
-        }
     }
 
     private func renderSummary(_ rawSummary: String) {
@@ -926,7 +857,11 @@ public final class SubjectDetailViewController: UIViewController {
 
         normalizedSummary = normalized
         isSummaryExpanded = false
+        summaryTransitionToken = UUID()
         lastSummaryMeasuredWidth = 0
+        summaryLabel.alpha = 1
+        expandSummaryRow.alpha = 1
+        tagsStackView.alpha = 1
 
         if normalized.isEmpty {
             summaryLabel.attributedText = nil
@@ -1161,14 +1096,35 @@ public final class SubjectDetailViewController: UIViewController {
     @objc
     private func handleToggleSummaryTapped() {
         isSummaryExpanded.toggle()
-        summaryLabel.numberOfLines = isSummaryExpanded ? 0 : Self.collapsedSummaryLineLimit
-        setExpandSummaryButtonTitle(isSummaryExpanded ? "收起" : "加载更多")
+        let token = UUID()
+        summaryTransitionToken = token
+
         UIView.animate(
-            withDuration: 0.22,
+            withDuration: Self.summaryFadeOutDuration,
             delay: 0,
-            options: [.curveEaseInOut, .allowUserInteraction]
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
         ) {
-            self.view.layoutIfNeeded()
+            self.summaryLabel.alpha = 0
+            self.expandSummaryRow.alpha = 0
+            self.tagsStackView.alpha = 0
+        } completion: { _ in
+            guard self.summaryTransitionToken == token else { return }
+
+            UIView.performWithoutAnimation {
+                self.summaryLabel.numberOfLines = self.isSummaryExpanded ? 0 : Self.collapsedSummaryLineLimit
+                self.setExpandSummaryButtonTitle(self.isSummaryExpanded ? "收起" : "加载更多")
+                self.view.layoutIfNeeded()
+            }
+
+            UIView.animate(
+                withDuration: Self.summaryFadeInDuration,
+                delay: 0,
+                options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction]
+            ) {
+                self.summaryLabel.alpha = 1
+                self.expandSummaryRow.alpha = 1
+                self.tagsStackView.alpha = 1
+            }
         }
     }
 

@@ -36,8 +36,7 @@ final class MainTabBarController: UITabBarController {
                 coverURL: subject.preferredCoverURL,
                 airDate: subject.airDate,
                 ratingScore: subject.rating?.score,
-                ratingTotal: subject.rating?.total,
-                rank: subject.rank
+                ratingTotal: subject.rating?.total
             )
             let detailViewController = SubjectDetailViewController(
                 subjectID: subject.id,

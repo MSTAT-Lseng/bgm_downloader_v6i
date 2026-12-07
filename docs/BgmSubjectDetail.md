@@ -15,7 +15,7 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, metadata, tab bar, expandable summary, tag chips, and floating watch button).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, tab bar, expandable summary, and tag chips).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectRatingStarsView.swift` — 5-star rating bar mapping 0–10 scores to full, half, and empty stars.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 5-tab bar (`概览`, `吐槽`, `角色`, `关联`, `制作人员`) with animated underline indicator.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTagFlowView.swift` — self-sizing wrapping flow layout for outlined tag chips.
@@ -33,7 +33,7 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 
 - `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
   - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, and optional placeholder action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
-- `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`, `rank`) shown while `fetchSubject(id:)` loads.
+- `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`) shown while `fetchSubject(id:)` loads.
 
 - `SubjectDetailClient` — fetches subject details.
   - `fetchSubject(id: Int) async throws -> SubjectDetail` — `GET /v0/subjects/{id}`;
@@ -74,7 +74,7 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
 - Tabs other than `概览` (`吐槽`, `角色`, `关联`, `制作人员`) show placeholder views with `// TODO:` until their corresponding API endpoints are implemented.
-- Action buttons (`未追`, top-right `...`, bottom-right `开始观看`) forward to optional callbacks with `// TODO:` placeholders pending backing modules.
+- Action buttons (`开始观看`, `收藏番剧`, top-right `...`) forward to optional callbacks with `// TODO:` placeholders pending backing modules.
 
 ## Validation
 
