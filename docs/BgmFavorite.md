@@ -2,32 +2,41 @@
 
 ## Status
 
-Local persistence layer implemented (no UI). The favorites tab in the App target
-still shows a placeholder.
+Local persistence layer and UI implemented; wired as the favorites tab and detail favorite editor in `MainTabBarController`.
 
 ## Responsibility
 
 Bangumi favorites feature. Stores the user's own collection records locally on
-the device. It does not call the Bangumi API and does not store display metadata
-such as titles or covers; consumers resolve those from `subjectID`.
+the device and renders both the favorites tab list and the favorite editor sheet.
+The persistence layer does not call the Bangumi API and does not store display
+metadata such as titles or covers; `FavoritesViewController` resolves those
+lazily via an injected `MetadataLoader` closure from the App target.
 
 ## Structure
 
 - `Modules/BgmFavorite/Package.swift` — Swift package manifest (iOS 15+).
-- `Modules/BgmFavorite/Sources/BgmFavorite/BgmFavorite.swift` — module entry point.
-- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteModels.swift` — `FavoriteStatus` and `FavoriteEntry`.
+- `Modules/BgmFavorite/Sources/BgmFavorite/BgmFavorite.swift` — module version constant.
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteModels.swift` — `FavoriteStatus`, `FavoriteFilter`, `FavoriteSubjectMetadata`, and `FavoriteEntry`.
 - `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteStoreError.swift` — store error enum with Chinese display messages.
 - `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteStore.swift` — file-backed `actor` store.
-- `Modules/BgmFavorite/Tests/BgmFavoriteTests/` — store CRUD, validation and model tests.
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoritesViewController.swift` — entry UIViewController for the favorites tab (top status filter bar, single-column list, pull-to-refresh, lazy metadata caching, empty/error states).
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteStatusFilterBarView.swift` — scrollable pill filter bar (`全部`, `想看`, `在看`, `看过`, `搁置`, `抛弃`) with item counts.
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteSubjectCell.swift` — single-column cell with cover thumbnail, title, status badge, personal rating, comment preview, and update date.
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteEditorViewController.swift` — modal sheet editor for setting collection status, personal rating (1–10), optional comment, or removing a favorite.
+- `Modules/BgmFavorite/Sources/BgmFavorite/FavoriteCoverImageLoader.swift` — cover image loader with ImageIO downsampling, off-main-thread decoding, caching, and deduplication.
+- `Modules/BgmFavorite/Tests/BgmFavoriteTests/` — store CRUD, validation, filter, and model tests.
 
 ## Dependencies
 
 - `BgmCore`
 - Foundation
+- UIKit / ImageIO (for UI screens and cover image loading)
 
 ## Public API
 
-- `FavoriteStatus: String, Codable, Equatable, Sendable, CaseIterable` — collection states `wish`, `doing`, `collect`, `onHold` (`"on_hold"`), `dropped`, with `displayName` in Chinese.
+- `FavoriteStatus: String, Codable, Equatable, Sendable, CaseIterable` — collection states `wish`, `doing`, `collect`, `onHold` (`"on_hold"`), `dropped`, with Chinese `displayName`, `symbolName`, and UIKit `accentColor`.
+- `FavoriteFilter: Equatable, Hashable, Sendable` — `.all` or `.status(FavoriteStatus)`, with `allFilters`, Chinese `displayName`, and `filter(_:)`.
+- `FavoriteSubjectMetadata: Equatable, Sendable` — externally resolved display metadata (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`).
 - `FavoriteEntry: Codable, Equatable, Sendable, Identifiable` — `subjectID`, `status`, optional `rating` (1–10) and `comment`, `createdAt`, `updatedAt`; `id` equals `subjectID`.
 - `FavoriteStoreError: Error, Equatable, LocalizedError` — `invalidSubjectID`, `invalidRating`, `loadFailed`, `corruptedFile`, `saveFailed`.
 - `FavoriteStore` (actor):
@@ -37,6 +46,8 @@ such as titles or covers; consumers resolve those from `subjectID`.
   - `favorite(forSubjectID:) throws -> FavoriteEntry?` — query one subject.
   - `addOrUpdateFavorite(subjectID:status:rating:comment:) throws -> FavoriteEntry` — insert or replace mutable fields while preserving `createdAt`.
   - `removeFavorite(subjectID:) throws -> Bool` — delete; returns whether an entry existed.
+- `FavoritesViewController` — entry view controller for the favorites tab; accepts `store`, optional `metadataLoader`, and `onSelectFavorite`, and exposes `reloadFavorites()` and `updateCachedMetadata(_:forSubjectID:)`.
+- `FavoriteEditorViewController` — modal editor sheet; accepts `subjectID`, optional `subjectTitle`, `existingEntry`, `store`, `onDidSave`, and `onDidRemove`.
 
 ## Persistence details
 

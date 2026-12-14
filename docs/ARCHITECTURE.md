@@ -6,11 +6,12 @@ The app is a native iOS application written in Swift with UIKit. The Xcode
 project contains a single App target (`BgmDownloader`). Every feature is a
 local Swift Package under `Modules/`.
 
-The BgmCalendar and BgmSubjectDetail modules are implemented (data layer + UI):
-`BgmCalendar` is wired as the calendar tab and tapping a card pushes
-`SubjectDetailViewController` via the App target. BgmFavorite has a local
-persistence data layer but no UI yet. Other feature modules are still skeletons
-with `// TODO:` placeholders.
+The BgmCalendar, BgmSubjectDetail, and BgmFavorite modules are implemented
+(data layer + UI): `BgmCalendar` and `BgmFavorite` are wired as the calendar
+and favorites tabs, tapping a subject pushes `SubjectDetailViewController` via
+the App target, and the detail screen's favorite button reflects local
+collection state and presents `FavoriteEditorViewController`. Other feature
+modules are still skeletons with `// TODO:` placeholders.
 
 ## Dependency direction
 
@@ -39,10 +40,11 @@ App target  ->  feature modules  ->  BgmCore
 ## App composition
 
 `MainTabBarController` is the root view controller with four tabs: calendar,
-favorites, sources, and settings. The calendar tab is backed by the implemented
-`CalendarViewController`; the other three tabs show placeholder screens until
-their modules are implemented. Each feature module exposes its own entry point,
-which the App target wires into the corresponding tab.
+favorites, sources, and settings. The calendar and favorites tabs are backed by
+`CalendarViewController` and `FavoritesViewController`; the remaining two tabs
+show placeholder screens until their modules are implemented. Each feature
+module exposes its own entry point, which the App target wires into the
+corresponding tab.
 
 ## Validation policy
 

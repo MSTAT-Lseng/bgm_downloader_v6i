@@ -194,4 +194,19 @@ final class BgmFavoriteTests: XCTestCase {
         XCTAssertEqual(decoded, entry)
         XCTAssertEqual(decoded.id, 12)
     }
+
+    func testFavoriteFilterFiltersEntriesAndPreservesOrder() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let entries = [
+            FavoriteEntry(subjectID: 1, status: .doing, createdAt: now, updatedAt: now),
+            FavoriteEntry(subjectID: 2, status: .wish, createdAt: now, updatedAt: now),
+            FavoriteEntry(subjectID: 3, status: .doing, createdAt: now, updatedAt: now),
+        ]
+
+        XCTAssertEqual(FavoriteFilter.all.displayName, "全部")
+        XCTAssertEqual(FavoriteFilter.allFilters.count, 6)
+        XCTAssertEqual(FavoriteFilter.all.filter(entries).map(\.subjectID), [1, 2, 3])
+        XCTAssertEqual(FavoriteFilter.status(.doing).filter(entries).map(\.subjectID), [1, 3])
+        XCTAssertEqual(FavoriteFilter.status(.dropped).filter(entries), [])
+    }
 }

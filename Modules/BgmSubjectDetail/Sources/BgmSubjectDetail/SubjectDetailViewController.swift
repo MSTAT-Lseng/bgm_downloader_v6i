@@ -28,6 +28,54 @@ public struct SubjectDetailPreview: Equatable, Sendable {
     }
 }
 
+/// Visual accent style for the favorite button when a subject is favorited.
+public enum SubjectFavoriteAccent: Equatable, Sendable {
+    case tint
+    case pink
+    case blue
+    case green
+    case orange
+    case gray
+
+    var uiColor: UIColor {
+        switch self {
+        case .tint: return .tintColor
+        case .pink: return .systemPink
+        case .blue: return .systemBlue
+        case .green: return .systemGreen
+        case .orange: return .systemOrange
+        case .gray: return .systemGray
+        }
+    }
+}
+
+/// Display state for the favorite action button on the subject detail screen.
+public struct SubjectFavoriteButtonState: Equatable, Sendable {
+    public let title: String
+    public let isFavorited: Bool
+    public let symbolName: String?
+    public let accent: SubjectFavoriteAccent
+
+    public init(
+        title: String,
+        isFavorited: Bool,
+        symbolName: String? = nil,
+        accent: SubjectFavoriteAccent = .tint
+    ) {
+        self.title = title
+        self.isFavorited = isFavorited
+        self.symbolName = symbolName
+        self.accent = accent
+    }
+
+    public static let notFavorited = SubjectFavoriteButtonState(
+        title: "收藏番剧",
+        isFavorited: false,
+        symbolName: "heart",
+        accent: .tint
+    )
+}
+
 /// Entry view controller displaying full Bangumi subject details.
 public final class SubjectDetailViewController: UIViewController {
     private static let horizontalInset: CGFloat = 16
@@ -55,6 +103,7 @@ public final class SubjectDetailViewController: UIViewController {
     private let preview: SubjectDetailPreview?
     private let client: SubjectDetailClient
     private let imageLoader: SubjectCoverImageLoader
+    private let favoriteStateProvider: (@Sendable () async -> SubjectFavoriteButtonState)?
     private let onFavoriteTapped: ((SubjectDetail?) -> Void)?
     private let onWatchTapped: ((SubjectDetail?) -> Void)?
     private let onMoreTapped: ((SubjectDetail?) -> Void)?
@@ -68,6 +117,7 @@ public final class SubjectDetailViewController: UIViewController {
 
     private var subject: SubjectDetail?
     private var loadState: LoadState = .idle
+    private var favoriteState: SubjectFavoriteButtonState
     private var currentTitle: String?
     private var currentCoverURL: URL?
     private var normalizedSummary = ""
@@ -76,6 +126,7 @@ public final class SubjectDetailViewController: UIViewController {
     private var lastSummaryMeasuredWidth: CGFloat = 0
     private var loadTask: Task<Void, Never>?
     private var coverImageTask: Task<Void, Never>?
+    private var favoriteStateTask: Task<Void, Never>?
 
     private var headerTopConstraint: NSLayoutConstraint?
     private var backdropTopConstraint: NSLayoutConstraint?
@@ -445,6 +496,8 @@ public final class SubjectDetailViewController: UIViewController {
         subjectID: Int,
         preview: SubjectDetailPreview? = nil,
         client: SubjectDetailClient = SubjectDetailClient(),
+        initialFavoriteState: SubjectFavoriteButtonState = .notFavorited,
+        favoriteStateProvider: (@Sendable () async -> SubjectFavoriteButtonState)? = nil,
         onFavoriteTapped: ((SubjectDetail?) -> Void)? = nil,
         onWatchTapped: ((SubjectDetail?) -> Void)? = nil,
         onMoreTapped: ((SubjectDetail?) -> Void)? = nil
@@ -453,6 +506,8 @@ public final class SubjectDetailViewController: UIViewController {
         self.preview = preview
         self.client = client
         self.imageLoader = .shared
+        self.favoriteState = initialFavoriteState
+        self.favoriteStateProvider = favoriteStateProvider
         self.onFavoriteTapped = onFavoriteTapped
         self.onWatchTapped = onWatchTapped
         self.onMoreTapped = onMoreTapped
@@ -468,6 +523,7 @@ public final class SubjectDetailViewController: UIViewController {
     deinit {
         loadTask?.cancel()
         coverImageTask?.cancel()
+        favoriteStateTask?.cancel()
     }
 
     public override func viewDidLoad() {
@@ -475,8 +531,22 @@ public final class SubjectDetailViewController: UIViewController {
         view.backgroundColor = .systemBackground
         configureNavigationBar()
         setupViews()
+        applyFavoriteState(favoriteState)
         applyInitialPreviewIfAvailable()
         loadSubjectDetail()
+        refreshFavoriteState()
+    }
+
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshFavoriteState()
+    }
+
+    /// Updates the displayed favorite status on the favorite action button.
+    public func updateFavoriteState(_ state: SubjectFavoriteButtonState) {
+        favoriteState = state
+        guard isViewLoaded else { return }
+        applyFavoriteState(state)
     }
 
     public override func viewSafeAreaInsetsDidChange() {
@@ -1086,6 +1156,56 @@ public final class SubjectDetailViewController: UIViewController {
         }
     }
 
+    // MARK: - Favorite Status
+
+    private func refreshFavoriteState() {
+        guard let favoriteStateProvider else { return }
+        favoriteStateTask?.cancel()
+        favoriteStateTask = Task { @MainActor [weak self] in
+            let state = await favoriteStateProvider()
+            guard let self, !Task.isCancelled else { return }
+            self.favoriteStateTask = nil
+            self.favoriteState = state
+            self.applyFavoriteState(state)
+        }
+    }
+
+    private func applyFavoriteState(_ state: SubjectFavoriteButtonState) {
+        var config = UIButton.Configuration.tinted()
+        config.cornerStyle = .large
+        config.imagePadding = 6
+        config.titleLineBreakMode = .byTruncatingTail
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
+
+        let defaultSymbol = state.isFavorited ? "heart.fill" : "heart"
+        let symbolName = state.symbolName ?? defaultSymbol
+        let symbolWeight: UIImage.SymbolWeight = state.isFavorited ? .semibold : .medium
+        config.image = UIImage(
+            systemName: symbolName,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: symbolWeight)
+        )
+
+        var titleAttributes = AttributeContainer()
+        titleAttributes.font = UIFont.systemFont(
+            ofSize: 15,
+            weight: state.isFavorited ? .semibold : .medium
+        )
+        config.attributedTitle = AttributedString(state.title, attributes: titleAttributes)
+
+        if state.isFavorited {
+            let accent = state.accent.uiColor
+            config.baseForegroundColor = accent
+            config.baseBackgroundColor = accent
+            config.background.strokeColor = accent.withAlphaComponent(0.35)
+            config.background.strokeWidth = 1
+        } else {
+            config.background.strokeWidth = 0
+        }
+
+        favoriteButton.configuration = config
+        favoriteButton.accessibilityValue = state.isFavorited ? state.title : "未收藏"
+    }
+
     // MARK: - Actions
 
     @objc
@@ -1130,7 +1250,6 @@ public final class SubjectDetailViewController: UIViewController {
 
     @objc
     private func handleFavoriteTapped() {
-        // TODO: Connect favorite/tracking action to BgmFavorite module when implemented.
         onFavoriteTapped?(subject)
     }
 

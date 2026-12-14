@@ -2,7 +2,7 @@
 
 ## Status
 
-Data layer and UI implemented; pushed from the calendar tab in `MainTabBarController`.
+Data layer and UI implemented; pushed from the calendar and favorites tabs in `MainTabBarController`.
 
 ## Responsibility
 
@@ -32,7 +32,9 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 ## Public API
 
 - `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
-  - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, and optional placeholder action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
+  - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, `initialFavoriteState: SubjectFavoriteButtonState`, optional `favoriteStateProvider`, and action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
+  - Exposes `updateFavoriteState(_:)` to update the favorite button appearance immediately and refreshes via `favoriteStateProvider` on load and `viewWillAppear`.
+- `SubjectFavoriteButtonState` / `SubjectFavoriteAccent` — decoupled display model for the favorite action button (`title`, `isFavorited`, `symbolName`, `accent`, plus `.notFavorited`).
 - `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`) shown while `fetchSubject(id:)` loads.
 
 - `SubjectDetailClient` — fetches subject details.
@@ -74,7 +76,7 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
 - Tabs other than `概览` (`吐槽`, `角色`, `关联`, `制作人员`) show placeholder views with `// TODO:` until their corresponding API endpoints are implemented.
-- Action buttons (`开始观看`, `收藏番剧`, top-right `...`) forward to optional callbacks with `// TODO:` placeholders pending backing modules.
+- The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 
 ## Validation
 
