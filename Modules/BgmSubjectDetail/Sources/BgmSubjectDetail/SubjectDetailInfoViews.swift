@@ -272,9 +272,97 @@ final class SubjectWikiInfoView: SubjectDetailSectionView {
     }
 }
 
-/// Per-score rating counts shown in the statistics tab.
+/// A single vertical bar (score 1–10) in the rating distribution chart.
+private final class SubjectRatingBarView: UIView {
+    private static let maxBarHeight: CGFloat = 120
+    private static let barWidth: CGFloat = 22
+
+    private let barContainer = UIView()
+    private let barFill = UIView()
+    private let countLabel: UILabel = {
+        let label = UILabel()
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        label.textColor = .secondaryLabel
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+    private let scoreLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 12, weight: .regular)
+        label.textColor = .secondaryLabel
+        label.textAlignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+
+    init(score: Int, count: Int, maxCount: Int) {
+        super.init(frame: .zero)
+        countLabel.text = "\(count)"
+        scoreLabel.text = "\(score)"
+
+        barContainer.backgroundColor = .tertiarySystemFill
+        barContainer.layer.cornerRadius = 6
+        barContainer.clipsToBounds = true
+        barContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        barFill.backgroundColor = .systemYellow
+        barFill.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.addSubview(barFill)
+
+        NSLayoutConstraint.activate([
+            barFill.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor),
+            barFill.trailingAnchor.constraint(equalTo: barContainer.trailingAnchor),
+            barFill.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+        ])
+        let ratio = maxCount > 0 ? min(max(Double(count) / Double(maxCount), 0), 1) : 0
+        barFill.heightAnchor
+            .constraint(equalTo: barContainer.heightAnchor, multiplier: CGFloat(ratio))
+            .isActive = true
+
+        isAccessibilityElement = true
+        accessibilityLabel = "\(score) 分，\(count) 人"
+
+        addSubview(barContainer)
+        addSubview(countLabel)
+        addSubview(scoreLabel)
+        NSLayoutConstraint.activate([
+            scoreLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scoreLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scoreLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            // Leave room above the track for the count label when the bar is full.
+            barContainer.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            barContainer.bottomAnchor.constraint(equalTo: scoreLabel.topAnchor, constant: -6),
+            barContainer.centerXAnchor.constraint(equalTo: centerXAnchor),
+            barContainer.widthAnchor.constraint(equalToConstant: Self.barWidth),
+
+            countLabel.centerXAnchor.constraint(equalTo: barContainer.centerXAnchor),
+            countLabel.bottomAnchor.constraint(equalTo: barFill.topAnchor, constant: -4),
+            countLabel.widthAnchor.constraint(equalToConstant: 34),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: Self.barWidth, height: 18 + Self.maxBarHeight + 6 + 15)
+    }
+}
+
+/// Rating distribution rendered as a vertical bar chart with yellow bars.
 final class SubjectRatingDistributionView: SubjectDetailSectionView {
-    private let rowsStack = makeRowsStack(spacing: 8)
+    private let chartStack: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .bottom
+        stack.distribution = .equalSpacing
+        stack.spacing = 6
+        return stack
+    }()
     private let summaryLabel: UILabel = {
         let label = UILabel()
         label.font = .systemFont(ofSize: 13, weight: .regular)
@@ -285,7 +373,7 @@ final class SubjectRatingDistributionView: SubjectDetailSectionView {
 
     init() {
         super.init(title: "评分分布")
-        contentStack.addArrangedSubview(rowsStack)
+        contentStack.addArrangedSubview(chartStack)
         contentStack.addArrangedSubview(summaryLabel)
         configure(with: nil)
     }
@@ -296,22 +384,20 @@ final class SubjectRatingDistributionView: SubjectDetailSectionView {
     }
 
     func configure(with rating: SubjectRating?) {
-        rowsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        chartStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let rating else {
-            rowsStack.isHidden = true
+            chartStack.isHidden = true
             summaryLabel.isHidden = true
             return
         }
 
         let maxCount = (1...10).compactMap { rating.count[String($0)] }.max() ?? 0
-        for score in (1...10).reversed() {
+        for score in 1...10 {
             let count = rating.count[String(score)] ?? 0
-            rowsStack.addArrangedSubview(
-                SubjectCountRowView(caption: "\(score) 分", count: count, maxCount: maxCount)
-            )
+            chartStack.addArrangedSubview(SubjectRatingBarView(score: score, count: count, maxCount: maxCount))
         }
 
-        rowsStack.isHidden = false
+        chartStack.isHidden = false
         summaryLabel.isHidden = false
         let rankText = rating.rank > 0 ? " · 排名 #\(rating.rank)" : ""
         summaryLabel.text = "共 \(rating.total) 人评分\(rankText)"
@@ -323,7 +409,7 @@ final class SubjectCollectionStatsView: SubjectDetailSectionView {
     private let rowsStack = makeRowsStack(spacing: 10)
     private let noteLabel: UILabel = {
         let label = UILabel()
-        label.text = "来自 Bangumi 的全站统计，不含本地收藏"
+        label.text = "来自 Bangumi 的全站统计"
         label.font = .systemFont(ofSize: 12, weight: .regular)
         label.textColor = .secondaryLabel
         label.numberOfLines = 0

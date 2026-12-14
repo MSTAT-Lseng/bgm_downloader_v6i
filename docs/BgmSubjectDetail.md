@@ -76,7 +76,7 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Tabs: `概览` shows the expandable summary plus episode information (episodes/collected episodes/volumes, air date, platform); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows per-score rating counts (1–10 with proportional bars, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, explicitly excluding local favorites data), and tag chips (`SubjectTag`, moved here from the old overview tab).
+- Tabs: `概览` shows the expandable summary plus episode information (episodes/collected episodes/volumes, air date, platform); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
 - `吐槽` remains a placeholder with `// TODO:` until the comments API endpoint is implemented.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 
