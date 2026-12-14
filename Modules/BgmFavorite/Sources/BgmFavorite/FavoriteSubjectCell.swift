@@ -219,12 +219,25 @@ final class FavoriteSubjectCell: UITableViewCell {
         contentView.addSubview(infoStackView)
 
         let coverHeight = ceil(Self.coverWidth * Self.coverAspectRatio)
+
+        // Both columns share the same vertical center. Padding stays flexible so
+        // the cell can grow when the text column is taller than the cover.
+        let coverTopConstraint = coverContainerView.topAnchor.constraint(
+            greaterThanOrEqualTo: contentView.topAnchor,
+            constant: Self.verticalPadding
+        )
+        coverTopConstraint.priority = .defaultHigh
         let coverBottomConstraint = coverContainerView.bottomAnchor.constraint(
             lessThanOrEqualTo: contentView.bottomAnchor,
             constant: -Self.verticalPadding
         )
         coverBottomConstraint.priority = .defaultHigh
 
+        let infoTopConstraint = infoStackView.topAnchor.constraint(
+            greaterThanOrEqualTo: contentView.topAnchor,
+            constant: Self.verticalPadding
+        )
+        infoTopConstraint.priority = .defaultHigh
         let infoBottomConstraint = infoStackView.bottomAnchor.constraint(
             lessThanOrEqualTo: contentView.bottomAnchor,
             constant: -Self.verticalPadding
@@ -237,16 +250,14 @@ final class FavoriteSubjectCell: UITableViewCell {
         minContentHeightConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
-            coverContainerView.topAnchor.constraint(
-                equalTo: contentView.topAnchor,
-                constant: Self.verticalPadding
-            ),
+            coverContainerView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             coverContainerView.leadingAnchor.constraint(
                 equalTo: contentView.leadingAnchor,
                 constant: Self.horizontalPadding
             ),
             coverContainerView.widthAnchor.constraint(equalToConstant: Self.coverWidth),
             coverContainerView.heightAnchor.constraint(equalToConstant: coverHeight),
+            coverTopConstraint,
             coverBottomConstraint,
 
             placeholderImageView.centerXAnchor.constraint(equalTo: coverContainerView.centerXAnchor),
@@ -257,10 +268,7 @@ final class FavoriteSubjectCell: UITableViewCell {
             coverImageView.trailingAnchor.constraint(equalTo: coverContainerView.trailingAnchor),
             coverImageView.bottomAnchor.constraint(equalTo: coverContainerView.bottomAnchor),
 
-            infoStackView.topAnchor.constraint(
-                equalTo: contentView.topAnchor,
-                constant: Self.verticalPadding
-            ),
+            infoStackView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             infoStackView.leadingAnchor.constraint(
                 equalTo: coverContainerView.trailingAnchor,
                 constant: 12
@@ -269,6 +277,7 @@ final class FavoriteSubjectCell: UITableViewCell {
                 equalTo: contentView.trailingAnchor,
                 constant: -8
             ),
+            infoTopConstraint,
             infoBottomConstraint,
             minContentHeightConstraint,
         ])
