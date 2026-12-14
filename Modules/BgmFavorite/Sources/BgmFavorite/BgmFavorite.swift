@@ -1,9 +1,7 @@
 // BgmFavorite
-// Bangumi favorites feature.
-// TODO: Add module implementation.
+// Bangumi favorites feature: local persistence for the user's collection.
 
 import Foundation
 
 public enum BgmFavorite {
-    // TODO: Add public API.
 }

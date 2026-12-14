@@ -8,8 +8,9 @@ local Swift Package under `Modules/`.
 
 The BgmCalendar and BgmSubjectDetail modules are implemented (data layer + UI):
 `BgmCalendar` is wired as the calendar tab and tapping a card pushes
-`SubjectDetailViewController` via the App target. Other feature modules are
-still skeletons with `// TODO:` placeholders.
+`SubjectDetailViewController` via the App target. BgmFavorite has a local
+persistence data layer but no UI yet. Other feature modules are still skeletons
+with `// TODO:` placeholders.
 
 ## Dependency direction
 
