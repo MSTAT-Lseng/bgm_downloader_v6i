@@ -369,13 +369,33 @@ public final class SubjectDetailViewController: UIViewController {
         return stack
     }()
 
+    private let episodeInfoView = SubjectEpisodeInfoView()
+    private let wikiInfoView = SubjectWikiInfoView()
+    private let ratingDistributionView = SubjectRatingDistributionView()
+    private let collectionStatsView = SubjectCollectionStatsView()
+
     private lazy var overviewStackView: UIStackView = {
         let summaryStack = UIStackView(arrangedSubviews: [summaryHeaderLabel, summaryLabel, expandSummaryRow])
         summaryStack.axis = .vertical
         summaryStack.spacing = 10
         summaryStack.setCustomSpacing(4, after: summaryLabel)
 
-        let stack = UIStackView(arrangedSubviews: [summaryStack, tagsStackView])
+        let stack = UIStackView(arrangedSubviews: [summaryStack, episodeInfoView])
+        stack.axis = .vertical
+        stack.spacing = 24
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private lazy var wikiStackView: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [wikiInfoView])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private lazy var statisticsStackView: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [ratingDistributionView, collectionStatsView, tagsStackView])
         stack.axis = .vertical
         stack.spacing = 24
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -623,6 +643,8 @@ public final class SubjectDetailViewController: UIViewController {
         heroRowView.addSubview(infoStackView)
 
         tabContentStackView.addArrangedSubview(overviewStackView)
+        tabContentStackView.addArrangedSubview(wikiStackView)
+        tabContentStackView.addArrangedSubview(statisticsStackView)
         tabContentStackView.addArrangedSubview(placeholderTabView)
         tabContentStackView.addArrangedSubview(inlineStateContainer)
 
@@ -804,6 +826,8 @@ public final class SubjectDetailViewController: UIViewController {
         }
 
         overviewStackView.isHidden = true
+        wikiStackView.isHidden = true
+        statisticsStackView.isHidden = true
         updateVisibleTabContent(for: tabBarView.selectedTab)
     }
 
@@ -865,6 +889,10 @@ public final class SubjectDetailViewController: UIViewController {
         }
 
         renderSummary(detail.summary)
+        episodeInfoView.configure(with: detail)
+        wikiInfoView.configure(with: detail.infobox ?? [])
+        ratingDistributionView.configure(with: detail.rating)
+        collectionStatsView.configure(with: detail.collection)
         renderTags(detail.tags)
         updateVisibleTabContent(for: tabBarView.selectedTab)
         updateNavigationTitleForScrollOffset()
@@ -931,7 +959,6 @@ public final class SubjectDetailViewController: UIViewController {
         lastSummaryMeasuredWidth = 0
         summaryLabel.alpha = 1
         expandSummaryRow.alpha = 1
-        tagsStackView.alpha = 1
 
         if normalized.isEmpty {
             summaryLabel.attributedText = nil
@@ -1001,32 +1028,24 @@ public final class SubjectDetailViewController: UIViewController {
         switch tab {
         case .overview:
             placeholderTabView.isHidden = true
-            if subject != nil {
-                overviewStackView.isHidden = false
-                inlineStateContainer.isHidden = true
-                inlineActivityIndicator.stopAnimating()
-                inlineErrorStackView.isHidden = true
-            } else {
-                overviewStackView.isHidden = true
-                switch loadState {
-                case .idle, .loading:
-                    inlineStateContainer.isHidden = false
-                    inlineErrorStackView.isHidden = true
-                    inlineActivityIndicator.startAnimating()
-                case .failed(let message):
-                    inlineStateContainer.isHidden = false
-                    inlineActivityIndicator.stopAnimating()
-                    inlineErrorLabel.text = message
-                    inlineErrorStackView.isHidden = false
-                case .loaded:
-                    inlineStateContainer.isHidden = true
-                    inlineActivityIndicator.stopAnimating()
-                    inlineErrorStackView.isHidden = true
-                }
-            }
-        case .comments, .characters, .relations, .staff:
-            // TODO: Fetch and render comments, characters, relations, and staff endpoints once available.
+            wikiStackView.isHidden = true
+            statisticsStackView.isHidden = true
+            setContentStackVisibility(overviewStackView)
+        case .wiki:
+            placeholderTabView.isHidden = true
             overviewStackView.isHidden = true
+            statisticsStackView.isHidden = true
+            setContentStackVisibility(wikiStackView)
+        case .statistics:
+            placeholderTabView.isHidden = true
+            overviewStackView.isHidden = true
+            wikiStackView.isHidden = true
+            setContentStackVisibility(statisticsStackView)
+        case .comments:
+            // TODO: Fetch and render the comments endpoint once available.
+            overviewStackView.isHidden = true
+            wikiStackView.isHidden = true
+            statisticsStackView.isHidden = true
             inlineStateContainer.isHidden = true
             inlineActivityIndicator.stopAnimating()
             inlineErrorStackView.isHidden = true
@@ -1035,6 +1054,34 @@ public final class SubjectDetailViewController: UIViewController {
             placeholderMessageLabel.text = tab.placeholderMessage
             placeholderTabView.isHidden = false
         }
+    }
+
+    /// Shows the given tab's content when loaded, or the shared inline loading/error state otherwise.
+    private func setContentStackVisibility(_ stack: UIStackView) {
+        guard subject != nil else {
+            stack.isHidden = true
+            switch loadState {
+            case .idle, .loading:
+                inlineStateContainer.isHidden = false
+                inlineErrorStackView.isHidden = true
+                inlineActivityIndicator.startAnimating()
+            case .failed(let message):
+                inlineStateContainer.isHidden = false
+                inlineActivityIndicator.stopAnimating()
+                inlineErrorLabel.text = message
+                inlineErrorStackView.isHidden = false
+            case .loaded:
+                inlineStateContainer.isHidden = true
+                inlineActivityIndicator.stopAnimating()
+                inlineErrorStackView.isHidden = true
+            }
+            return
+        }
+
+        stack.isHidden = false
+        inlineStateContainer.isHidden = true
+        inlineActivityIndicator.stopAnimating()
+        inlineErrorStackView.isHidden = true
     }
 
     private func setExpandSummaryButtonTitle(_ title: String) {
@@ -1226,7 +1273,6 @@ public final class SubjectDetailViewController: UIViewController {
         ) {
             self.summaryLabel.alpha = 0
             self.expandSummaryRow.alpha = 0
-            self.tagsStackView.alpha = 0
         } completion: { _ in
             guard self.summaryTransitionToken == token else { return }
 
@@ -1243,7 +1289,6 @@ public final class SubjectDetailViewController: UIViewController {
             ) {
                 self.summaryLabel.alpha = 1
                 self.expandSummaryRow.alpha = 1
-                self.tagsStackView.alpha = 1
             }
         }
     }

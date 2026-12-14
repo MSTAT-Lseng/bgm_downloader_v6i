@@ -7,28 +7,25 @@ import UIKit
 /// Sections displayed in the subject detail tab bar.
 enum SubjectDetailTab: Int, CaseIterable {
     case overview = 0
-    case comments = 1
-    case characters = 2
-    case relations = 3
-    case staff = 4
+    case wiki = 1
+    case statistics = 2
+    case comments = 3
 
     var title: String {
         switch self {
         case .overview: return "概览"
+        case .wiki: return "Wiki"
+        case .statistics: return "统计"
         case .comments: return "吐槽"
-        case .characters: return "角色"
-        case .relations: return "关联"
-        case .staff: return "制作人员"
         }
     }
 
     var placeholderIconName: String {
         switch self {
         case .overview: return "doc.text"
+        case .wiki: return "book.closed"
+        case .statistics: return "chart.bar"
         case .comments: return "bubble.left.and.bubble.right"
-        case .characters: return "person.2"
-        case .relations: return "link"
-        case .staff: return "person.text.rectangle"
         }
     }
 
@@ -37,7 +34,7 @@ enum SubjectDetailTab: Int, CaseIterable {
     }
 }
 
-/// Five-tab bar with an animated capsule underline indicator below the active tab.
+/// Four-tab bar with an animated capsule underline indicator below the active tab.
 final class SubjectTabBarView: UIView {
     private static let barHeight: CGFloat = 44
     private static let indicatorWidth: CGFloat = 28

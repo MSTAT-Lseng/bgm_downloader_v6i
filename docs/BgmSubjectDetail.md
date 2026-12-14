@@ -15,9 +15,10 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, tab bar, expandable summary, and tag chips).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, and expandable summary).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailInfoViews.swift` — section views for episode info (overview), Wiki infobox (Wiki tab), rating distribution, online collection statistics and tag chips (statistics tab).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectRatingStarsView.swift` — 5-star rating bar mapping 0–10 scores to full, half, and empty stars.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 5-tab bar (`概览`, `吐槽`, `角色`, `关联`, `制作人员`) with animated underline indicator.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 4-tab bar (`概览`, `Wiki`, `统计`, `吐槽`) with animated underline indicator.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTagFlowView.swift` — self-sizing wrapping flow layout for outlined tag chips.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCoverImageLoader.swift` — cover image loader with ImageIO downsampling, off-main-thread decoding, caching, and deduplication.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/BgmSubjectDetail.swift` — module version constant.
@@ -75,7 +76,8 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Tabs other than `概览` (`吐槽`, `角色`, `关联`, `制作人员`) show placeholder views with `// TODO:` until their corresponding API endpoints are implemented.
+- Tabs: `概览` shows the expandable summary plus episode information (episodes/collected episodes/volumes, air date, platform); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows per-score rating counts (1–10 with proportional bars, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, explicitly excluding local favorites data), and tag chips (`SubjectTag`, moved here from the old overview tab).
+- `吐槽` remains a placeholder with `// TODO:` until the comments API endpoint is implemented.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 
 ## Validation
