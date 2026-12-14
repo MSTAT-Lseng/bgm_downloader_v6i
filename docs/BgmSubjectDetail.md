@@ -6,14 +6,17 @@ Data layer and UI implemented; pushed from the calendar and favorites tabs in `M
 
 ## Responsibility
 
-Fetches and parses full Bangumi subject details from
+Fetches and parses Bangumi subject details from
 `GET /v0/subjects/{subject_id}` (operation `getSubjectById`, schema `Subject`)
-based on <https://bangumi.github.io/api/#/>, and renders the subject detail screen.
+and chapter/episode lists from `GET /v0/episodes` (operation `getEpisodes`,
+schema `Paged[Episode]`), based on <https://bangumi.github.io/api/#/>, and
+renders the subject detail screen.
 
 ## Structure
 
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeModels.swift` — episode/chapter models (`SubjectEpisode`, `SubjectEpisodeType`, `SubjectEpisodePage`).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, and expandable summary).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailInfoViews.swift` — section views for episode info (overview), Wiki infobox (Wiki tab), rating distribution, online collection statistics and tag chips (statistics tab).
@@ -38,13 +41,16 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - `SubjectFavoriteButtonState` / `SubjectFavoriteAccent` — decoupled display model for the favorite action button (`title`, `isFavorited`, `symbolName`, `accent`, plus `.notFavorited`).
 - `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`) shown while `fetchSubject(id:)` loads.
 
-- `SubjectDetailClient` — fetches subject details.
+- `SubjectDetailClient` — fetches subject details and episode lists.
   - `fetchSubject(id: Int) async throws -> SubjectDetail` — `GET /v0/subjects/{id}`;
     rejects IDs below 1 locally.
+  - `fetchEpisodes(subjectID: Int, type: Int? = nil, limit: Int = 100, offset: Int = 0) async throws -> SubjectEpisodePage` —
+    `GET /v0/episodes` with required `subject_id` and optional `type` filter;
+    validates `subjectID >= 1`, `limit` in 1...200, and `offset >= 0` locally.
   - Configurable `baseURL` (default `https://api.bgm.tv`), `userAgent`
     (default `BgmDownloader/1.0 (m20.bgm.downloader.v5; iOS)`), `accessToken`
     (optional; added as `Authorization: Bearer …` when non-empty), and `session`.
-  - Throws `SubjectDetailClientError` for invalid IDs, non-200 responses,
+  - Throws `SubjectDetailClientError` for invalid IDs/limit/offset, non-200 responses,
     non-HTTP responses, and decoding failures. 400/404 responses with an
     `ErrorDetail` JSON body surface as `.apiError(statusCode:error:)`.
 - `SubjectDetail` — full `Subject` model (`Codable`, `Equatable`, `Sendable`):
@@ -62,6 +68,14 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
   `SubjectInfoboxValue.keyValues` / `.values` / `.string` cases and the
   `SubjectInfoboxKeyValue` / `SubjectInfoboxValueItem` payload types.
 - `SubjectType` — `Int` enum: `book=1`, `anime=2`, `music=3`, `game=4`, `real=6`.
+- `SubjectEpisodeType` — `Int` enum from the API's `EpType`: `mainStory=0`,
+  `special=1`, `opening=2`, `ending=3`, `preview=4`, `mad=5`, `other=6`.
+- `SubjectEpisode` — episode/chapter model (`Codable`, `Equatable`, `Sendable`):
+  `id`, `type` (raw `Int`), `name`, `nameCn`, `sort`, `ep?`, `airdate`, `comment`,
+  `duration`, `desc`, `disc`, `durationSeconds?`, `subjectID?`, plus computed
+  `episodeType: SubjectEpisodeType?`.
+- `SubjectEpisodePage` — `Paged[Episode]` result: `total`, `limit`, `offset`,
+  `data: [SubjectEpisode]`; tolerates omitted pagination fields (default 0/0/0/[]).
 - `SubjectDetailAPIError` / `SubjectDetailAPIErrorDetails` — `ErrorDetail` body
   for 400/404 responses.
 
@@ -72,6 +86,12 @@ based on <https://bangumi.github.io/api/#/>, and renders the subject detail scre
 - Authorization is optional for subject details. NSFW subjects return 404 to
   anonymous clients; supply `accessToken` (from <https://bgm.tv/dev/app>) to view them.
 - The endpoint is documented as cached for 300 seconds server-side.
+- Episodes are paginated: `limit` must be 1–200 (default 100) and `offset` >= 0
+  (default 0). `type` filters chapters (0 本篇, 1 SP, 2 OP, 3 ED, 4 预告, 5 MAD, 6 其他);
+  omit it to return all types. `ep` and `sort` are `Double` because the schema
+  allows decimals; `ep` is only meaningful for main-story episodes.
+- `durationSeconds` is server-parsed from `duration` and may be `0` when the
+  duration string cannot be parsed; `subject_id` is optional in the schema.
 - Infobox `value` is a union: a plain string, a list of `{k, v}` objects, or a
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`

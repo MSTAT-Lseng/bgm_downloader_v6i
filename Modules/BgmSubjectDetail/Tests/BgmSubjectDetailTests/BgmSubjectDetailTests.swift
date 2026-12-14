@@ -145,9 +145,143 @@ final class BgmSubjectDetailTests: XCTestCase {
         }
     }
 
+    private let episodesJSON = """
+    {
+      "total": 27,
+      "limit": 100,
+      "offset": 0,
+      "data": [
+        {
+          "id": 8,
+          "type": 0,
+          "name": "蒼と白の境界線",
+          "name_cn": "苍与白的边界线",
+          "sort": 6,
+          "ep": 6,
+          "airdate": "2002-05-14",
+          "comment": 12,
+          "duration": "24:00",
+          "desc": "简介",
+          "disc": 0,
+          "subject_id": 15,
+          "duration_seconds": 1440
+        },
+        {
+          "id": 9,
+          "type": 1,
+          "name": "Special",
+          "name_cn": "",
+          "sort": 1,
+          "airdate": "",
+          "comment": 0,
+          "duration": "",
+          "desc": "",
+          "disc": 0
+        }
+      ]
+    }
+    """
+
+    func testDecodeEpisodePage() throws {
+        let page = try JSONDecoder().decode(SubjectEpisodePage.self, from: Data(episodesJSON.utf8))
+
+        XCTAssertEqual(page.total, 27)
+        XCTAssertEqual(page.limit, 100)
+        XCTAssertEqual(page.offset, 0)
+        XCTAssertEqual(page.data.count, 2)
+        let first = page.data[0]
+        XCTAssertEqual(first.id, 8)
+        XCTAssertEqual(first.episodeType, .mainStory)
+        XCTAssertEqual(first.nameCn, "苍与白的边界线")
+        XCTAssertEqual(first.ep, 6)
+        XCTAssertEqual(first.airdate, "2002-05-14")
+        XCTAssertEqual(first.comment, 12)
+        XCTAssertEqual(first.duration, "24:00")
+        XCTAssertEqual(first.desc, "简介")
+        XCTAssertEqual(first.disc, 0)
+        XCTAssertEqual(first.subjectID, 15)
+        XCTAssertEqual(first.durationSeconds, 1440)
+        let second = page.data[1]
+        XCTAssertEqual(second.episodeType, .special)
+        XCTAssertNil(second.ep)
+        XCTAssertNil(second.durationSeconds)
+        XCTAssertNil(second.subjectID)
+    }
+
+    func testDecodeEpisodePageToleratesMissingPaginationFields() throws {
+        let json = #"{"data":[{"id":1,"type":0,"name":"n","name_cn":"","sort":1,"airdate":"","comment":0,"duration":"","desc":"","disc":0}]}"#
+        let page = try JSONDecoder().decode(SubjectEpisodePage.self, from: Data(json.utf8))
+        XCTAssertEqual(page.total, 0)
+        XCTAssertEqual(page.limit, 0)
+        XCTAssertEqual(page.offset, 0)
+        XCTAssertEqual(page.data.count, 1)
+    }
+
+    func testClientFetchesEpisodesWithQueryParameters() async throws {
+        let session = MockURLSession { request in
+            let url = try XCTUnwrap(request.url)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.path, "/v0/episodes")
+            let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
+            XCTAssertEqual(query["subject_id"], "12")
+            XCTAssertEqual(query["limit"], "50")
+            XCTAssertEqual(query["offset"], "10")
+            XCTAssertEqual(query["type"], "0")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "test-agent/1.0")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+            return (Data(self.episodesJSON.utf8), Self.httpResponse(statusCode: 200))
+        }
+
+        let page = try await SubjectDetailClient(
+            userAgent: "test-agent/1.0",
+            accessToken: "test-token",
+            session: session
+        ).fetchEpisodes(subjectID: 12, type: 0, limit: 50, offset: 10)
+        XCTAssertEqual(page.total, 27)
+        XCTAssertEqual(page.data.first?.id, 8)
+    }
+
+    func testClientOmitsOptionalEpisodeParametersByDefault() async throws {
+        let session = MockURLSession { request in
+            let components = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false))
+            let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
+            XCTAssertEqual(query["subject_id"], "12")
+            XCTAssertEqual(query["limit"], "100")
+            XCTAssertEqual(query["offset"], "0")
+            XCTAssertNil(query["type"])
+            return (Data(self.episodesJSON.utf8), Self.httpResponse(statusCode: 200))
+        }
+
+        _ = try await SubjectDetailClient(userAgent: "test-agent/1.0", session: session)
+            .fetchEpisodes(subjectID: 12)
+    }
+
+    func testClientRejectsInvalidEpisodeParameters() async throws {
+        let session = MockURLSession { _ in
+            XCTFail("The session should not be called")
+            return (Data(), Self.httpResponse(statusCode: 200))
+        }
+        let client = SubjectDetailClient(session: session)
+
+        for (subjectID, limit, offset, expected) in [
+            (0, 100, 0, SubjectDetailClientError.invalidSubjectID(0)),
+            (12, 0, 0, .invalidLimit(0)),
+            (12, 201, 0, .invalidLimit(201)),
+            (12, 100, -1, .invalidOffset(-1))
+        ] {
+            do {
+                _ = try await client.fetchEpisodes(subjectID: subjectID, limit: limit, offset: offset)
+                XCTFail("Expected an error to be thrown")
+            } catch let error as SubjectDetailClientError {
+                XCTAssertEqual(error, expected)
+            }
+        }
+    }
+
     private static func httpResponse(statusCode: Int) -> HTTPURLResponse {
         HTTPURLResponse(
-            url: URL(string: "https://api.bgm.tv/v0/subjects/12")!,
+            url: URL(string: "https://api.bgm.tv/v0/episodes")!,
             statusCode: statusCode,
             httpVersion: nil,
             headerFields: nil

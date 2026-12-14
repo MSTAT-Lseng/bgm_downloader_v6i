@@ -1,5 +1,5 @@
 // BgmSubjectDetail
-// Network client for the subject detail endpoint (GET /v0/subjects/{subject_id}).
+// Network client for GET /v0/subjects/{subject_id} and GET /v0/episodes.
 
 import Foundation
 
@@ -11,6 +11,12 @@ public enum SubjectDetailClientError: Error, Equatable, LocalizedError {
     case invalidResponse
     /// The subject ID was less than 1.
     case invalidSubjectID(Int)
+    /// The episode page size was outside 1...200.
+    case invalidLimit(Int)
+    /// The episode page offset was negative.
+    case invalidOffset(Int)
+    /// The request URL could not be constructed.
+    case invalidRequestURL
     /// The API returned a structured 400/404 error body.
     case apiError(statusCode: Int, error: SubjectDetailAPIError)
 
@@ -22,6 +28,12 @@ public enum SubjectDetailClientError: Error, Equatable, LocalizedError {
             return "番剧详情请求返回了无效响应"
         case .invalidSubjectID(let id):
             return "无效的条目 ID：\(id)"
+        case .invalidLimit(let limit):
+            return "无效的分页大小：\(limit)（须为 1–200）"
+        case .invalidOffset(let offset):
+            return "无效的分页偏移：\(offset)"
+        case .invalidRequestURL:
+            return "无法构造请求地址"
         case .apiError(let statusCode, let error):
             return "番剧详情请求失败（HTTP \(statusCode)）：\(error.description)"
         }
@@ -79,12 +91,13 @@ public enum SubjectDetailAPIErrorDetails: Codable, Equatable, Sendable {
     }
 }
 
-/// Client for the subject detail endpoint.
+/// Client for the Bangumi subject detail and episode endpoints.
 ///
 /// Usage:
 /// ```swift
 /// let client = SubjectDetailClient()
 /// let subject = try await client.fetchSubject(id: 12)
+/// let episodes = try await client.fetchEpisodes(subjectID: 12)
 /// ```
 public struct SubjectDetailClient: Sendable {
     /// Default server URL.
@@ -147,5 +160,75 @@ public struct SubjectDetailClient: Sendable {
         }
 
         return try JSONDecoder().decode(SubjectDetail.self, from: data)
+    }
+
+    // MARK: - Episodes (GET /v0/episodes)
+
+    /// Fetches a paginated chapter list for a subject.
+    ///
+    /// - Parameters:
+    ///   - subjectID: Bangumi subject ID (must be at least 1). Sent as the required `subject_id` query parameter.
+    ///   - type: Optional chapter type filter (`0` main story, `1` SP, `2` OP, `3` ED, `4` preview, `5` MAD, `6` other).
+    ///   - limit: Page size, 1...200 (API default 100).
+    ///   - offset: Pagination offset, >= 0 (API default 0).
+    /// - Returns: The decoded paginated episode list.
+    /// - Throws: `SubjectDetailClientError` for invalid parameters, transport, HTTP and decoding failures.
+    @discardableResult
+    public func fetchEpisodes(
+        subjectID: Int,
+        type: Int? = nil,
+        limit: Int = 100,
+        offset: Int = 0
+    ) async throws -> SubjectEpisodePage {
+        guard subjectID >= 1 else {
+            throw SubjectDetailClientError.invalidSubjectID(subjectID)
+        }
+        guard (1...200).contains(limit) else {
+            throw SubjectDetailClientError.invalidLimit(limit)
+        }
+        guard offset >= 0 else {
+            throw SubjectDetailClientError.invalidOffset(offset)
+        }
+
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent("v0/episodes"), resolvingAgainstBaseURL: false
+        ) else {
+            throw SubjectDetailClientError.invalidRequestURL
+        }
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "subject_id", value: String(subjectID)),
+            URLQueryItem(name: "limit", value: String(limit)),
+            URLQueryItem(name: "offset", value: String(offset))
+        ]
+        if let type {
+            queryItems.append(URLQueryItem(name: "type", value: String(type)))
+        }
+        components.queryItems = queryItems
+        guard let url = components.url else {
+            throw SubjectDetailClientError.invalidRequestURL
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let accessToken, !accessToken.isEmpty {
+            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (data, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw SubjectDetailClientError.invalidResponse
+        }
+        guard httpResponse.statusCode == 200 else {
+            if (httpResponse.statusCode == 400 || httpResponse.statusCode == 404),
+               let apiError = try? JSONDecoder().decode(SubjectDetailAPIError.self, from: data) {
+                throw SubjectDetailClientError.apiError(statusCode: httpResponse.statusCode, error: apiError)
+            }
+            throw SubjectDetailClientError.unexpectedStatusCode(httpResponse.statusCode)
+        }
+
+        return try JSONDecoder().decode(SubjectEpisodePage.self, from: data)
     }
 }
