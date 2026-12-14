@@ -16,10 +16,12 @@ renders the subject detail screen.
 
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeModels.swift` — episode/chapter models (`SubjectEpisode`, `SubjectEpisodeType`, `SubjectEpisodePage`).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeModels.swift` — episode/chapter models (`SubjectEpisode`, `SubjectEpisodeType`, `SubjectEpisodePage`) and display formatting helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, and expandable summary).
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailInfoViews.swift` — section views for episode info (overview), Wiki infobox (Wiki tab), rating distribution, online collection statistics and tag chips (statistics tab).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, expandable summary, and episode loading).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeSectionView.swift` — overview episode grid section with conditional chapter-type filter chips and pagination support.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeDetailViewController.swift` — half-sheet detail view displaying full episode Chinese/original titles, type, air date, duration, and description.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailInfoViews.swift` — shared row components and section views for Wiki infobox (Wiki tab), rating distribution, and online collection statistics (statistics tab).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectRatingStarsView.swift` — 5-star rating bar mapping 0–10 scores to full, half, and empty stars.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 4-tab bar (`概览`, `Wiki`, `统计`, `吐槽`) with animated underline indicator.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTagFlowView.swift` — self-sizing wrapping flow layout for outlined tag chips.
@@ -68,12 +70,14 @@ renders the subject detail screen.
   `SubjectInfoboxValue.keyValues` / `.values` / `.string` cases and the
   `SubjectInfoboxKeyValue` / `SubjectInfoboxValueItem` payload types.
 - `SubjectType` — `Int` enum: `book=1`, `anime=2`, `music=3`, `game=4`, `real=6`.
-- `SubjectEpisodeType` — `Int` enum from the API's `EpType`: `mainStory=0`,
-  `special=1`, `opening=2`, `ending=3`, `preview=4`, `mad=5`, `other=6`.
+- `SubjectEpisodeType` — `Int` enum (`CaseIterable`) from the API's `EpType`: `mainStory=0`,
+  `special=1`, `opening=2`, `ending=3`, `preview=4`, `mad=5`, `other=6`, with
+  `shortTitle` and `fullTitle` Chinese labels.
 - `SubjectEpisode` — episode/chapter model (`Codable`, `Equatable`, `Sendable`):
   `id`, `type` (raw `Int`), `name`, `nameCn`, `sort`, `ep?`, `airdate`, `comment`,
-  `duration`, `desc`, `disc`, `durationSeconds?`, `subjectID?`, plus computed
-  `episodeType: SubjectEpisodeType?`.
+  `duration`, `desc`, `disc`, `durationSeconds?`, `subjectID?`, plus display helpers
+  `episodeType`, `displayNumber`, `episodeLabel`, `displayTitle`,
+  `distinctOriginalTitle`, `formattedDuration`, and `normalizedDescription`.
 - `SubjectEpisodePage` — `Paged[Episode]` result: `total`, `limit`, `offset`,
   `data: [SubjectEpisode]`; tolerates omitted pagination fields (default 0/0/0/[]).
 - `SubjectDetailAPIError` / `SubjectDetailAPIErrorDetails` — `ErrorDetail` body
@@ -96,7 +100,7 @@ renders the subject detail screen.
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Tabs: `概览` shows the expandable summary plus episode information (episodes/collected episodes/volumes, air date, platform); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
+- Tabs: `概览` shows the expandable summary plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
 - `吐槽` remains a placeholder with `// TODO:` until the comments API endpoint is implemented.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 

@@ -5,7 +5,7 @@
 import Foundation
 
 /// Chapter type (`EpType` in the API spec).
-public enum SubjectEpisodeType: Int, Codable, Sendable {
+public enum SubjectEpisodeType: Int, Codable, CaseIterable, Sendable {
     /// 本篇 (main story).
     case mainStory = 0
     /// 特别篇 (special).
@@ -20,6 +20,32 @@ public enum SubjectEpisodeType: Int, Codable, Sendable {
     case mad = 5
     /// 其他 (other).
     case other = 6
+
+    /// Short Chinese label for compact UI controls such as filter chips.
+    public var shortTitle: String {
+        switch self {
+        case .mainStory: return "本篇"
+        case .special: return "SP"
+        case .opening: return "OP"
+        case .ending: return "ED"
+        case .preview: return "预告"
+        case .mad: return "MAD"
+        case .other: return "其他"
+        }
+    }
+
+    /// Full Chinese label for detail views.
+    public var fullTitle: String {
+        switch self {
+        case .mainStory: return "本篇"
+        case .special: return "特别篇"
+        case .opening: return "OP"
+        case .ending: return "ED"
+        case .preview: return "预告"
+        case .mad: return "MAD"
+        case .other: return "其他"
+        }
+    }
 }
 
 /// A single chapter returned by `GET /v0/episodes` (schema `Episode`).
@@ -99,6 +125,85 @@ public extension SubjectEpisode {
     var episodeType: SubjectEpisodeType? {
         SubjectEpisodeType(rawValue: type)
     }
+
+    /// Formatted episode number derived from `sort`, stripping redundant `.0` decimals.
+    var displayNumber: String {
+        Self.formatEpisodeNumber(sort)
+    }
+
+    /// Compact episode label used in navigation titles and accessibility text (e.g. `第 6 话`, `SP 1`).
+    var episodeLabel: String {
+        switch episodeType {
+        case .mainStory:
+            return "第 \(displayNumber) 话"
+        case let known?:
+            return "\(known.shortTitle) \(displayNumber)"
+        case nil:
+            return "第 \(displayNumber) 话"
+        }
+    }
+
+    /// Chinese title when non-empty, otherwise the trimmed original title.
+    var displayTitle: String {
+        let trimmedCn = nameCn.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedCn.isEmpty {
+            return trimmedCn
+        }
+        return name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Trimmed original title when both `nameCn` and `name` are non-empty and differ.
+    var distinctOriginalTitle: String? {
+        let trimmedCn = nameCn.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCn.isEmpty, !trimmedName.isEmpty, trimmedCn != trimmedName else {
+            return nil
+        }
+        return trimmedName
+    }
+
+    /// Display duration string, falling back to `durationSeconds` when raw `duration` is empty.
+    var formattedDuration: String? {
+        let trimmed = duration.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        guard let seconds = durationSeconds, seconds > 0 else {
+            return nil
+        }
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let remainingSeconds = seconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
+        }
+        return String(format: "%02d:%02d", minutes, remainingSeconds)
+    }
+
+    /// Normalized episode description with unified line endings and trimmed outer whitespace.
+    var normalizedDescription: String {
+        desc
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func formatEpisodeNumber(_ value: Double) -> String {
+        guard value.isFinite else { return "" }
+        if value.truncatingRemainder(dividingBy: 1) == 0,
+           value >= Double(Int.min),
+           value <= Double(Int.max) {
+            return String(Int(value))
+        }
+        var formatted = String(format: "%.2f", value)
+        while formatted.last == "0" {
+            formatted.removeLast()
+        }
+        if formatted.last == "." {
+            formatted.removeLast()
+        }
+        return formatted
+    }
 }
 
 /// A paginated episode list (schema `Paged[Episode]`).
@@ -107,6 +212,13 @@ public struct SubjectEpisodePage: Codable, Equatable, Sendable {
     public let limit: Int
     public let offset: Int
     public let data: [SubjectEpisode]
+
+    public enum CodingKeys: String, CodingKey {
+        case total
+        case limit
+        case offset
+        case data
+    }
 
     public init(total: Int, limit: Int, offset: Int, data: [SubjectEpisode]) {
         self.total = total

@@ -93,6 +93,7 @@ public final class SubjectDetailViewController: UIViewController {
     private static let actionButtonHeight: CGFloat = 44
     private static let watchToFavoriteWidthRatio: CGFloat = 1.35
     private static let bottomContentPadding: CGFloat = 24
+    private static let episodesPageSize = 200
 
     private static let coverPlaceholderIcon: UIImage? = {
         let config = UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
@@ -125,8 +126,14 @@ public final class SubjectDetailViewController: UIViewController {
     private var summaryTransitionToken = UUID()
     private var lastSummaryMeasuredWidth: CGFloat = 0
     private var loadTask: Task<Void, Never>?
+    private var episodesTask: Task<Void, Never>?
     private var coverImageTask: Task<Void, Never>?
     private var favoriteStateTask: Task<Void, Never>?
+    private var episodes: [SubjectEpisode] = []
+    private var episodesTotal = 0
+    private var episodesNextOffset = 0
+    private var hasMoreEpisodes = false
+    private var isLoadingMoreEpisodes = false
 
     private var headerTopConstraint: NSLayoutConstraint?
     private var backdropTopConstraint: NSLayoutConstraint?
@@ -369,7 +376,7 @@ public final class SubjectDetailViewController: UIViewController {
         return stack
     }()
 
-    private let episodeInfoView = SubjectEpisodeInfoView()
+    private let episodeSectionView = SubjectEpisodeSectionView()
     private let wikiInfoView = SubjectWikiInfoView()
     private let ratingDistributionView = SubjectRatingDistributionView()
     private let collectionStatsView = SubjectCollectionStatsView()
@@ -380,7 +387,7 @@ public final class SubjectDetailViewController: UIViewController {
         summaryStack.spacing = 10
         summaryStack.setCustomSpacing(4, after: summaryLabel)
 
-        let stack = UIStackView(arrangedSubviews: [summaryStack, episodeInfoView])
+        let stack = UIStackView(arrangedSubviews: [summaryStack, episodeSectionView])
         stack.axis = .vertical
         stack.spacing = 24
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -542,6 +549,7 @@ public final class SubjectDetailViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        episodesTask?.cancel()
         coverImageTask?.cancel()
         favoriteStateTask?.cancel()
     }
@@ -554,6 +562,7 @@ public final class SubjectDetailViewController: UIViewController {
         applyFavoriteState(favoriteState)
         applyInitialPreviewIfAvailable()
         loadSubjectDetail()
+        loadEpisodes(reset: true)
         refreshFavoriteState()
     }
 
@@ -650,6 +659,16 @@ public final class SubjectDetailViewController: UIViewController {
 
         tabBarView.onSelectTab = { [weak self] tab in
             self?.updateVisibleTabContent(for: tab)
+        }
+
+        episodeSectionView.onSelectEpisode = { [weak self] episode in
+            self?.presentEpisodeDetail(episode)
+        }
+        episodeSectionView.onRetryTapped = { [weak self] in
+            self?.loadEpisodes(reset: true)
+        }
+        episodeSectionView.onLoadMoreTapped = { [weak self] in
+            self?.loadEpisodes(reset: false)
         }
 
         let headerTop = heroRowView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12)
@@ -889,13 +908,93 @@ public final class SubjectDetailViewController: UIViewController {
         }
 
         renderSummary(detail.summary)
-        episodeInfoView.configure(with: detail)
         wikiInfoView.configure(with: detail.infobox ?? [])
         ratingDistributionView.configure(with: detail.rating)
         collectionStatsView.configure(with: detail.collection)
         renderTags(detail.tags)
         updateVisibleTabContent(for: tabBarView.selectedTab)
         updateNavigationTitleForScrollOffset()
+    }
+
+    private func loadEpisodes(reset: Bool) {
+        if reset {
+            episodesTask?.cancel()
+            episodesTask = nil
+            episodes = []
+            episodesTotal = 0
+            episodesNextOffset = 0
+            hasMoreEpisodes = false
+            isLoadingMoreEpisodes = false
+            episodeSectionView.configure(state: .loading)
+        } else {
+            guard !isLoadingMoreEpisodes, hasMoreEpisodes, episodesTask == nil else { return }
+            isLoadingMoreEpisodes = true
+            episodeSectionView.configure(
+                state: .loaded(
+                    episodes: episodes,
+                    total: episodesTotal,
+                    hasMore: hasMoreEpisodes,
+                    isLoadingMore: true
+                )
+            )
+        }
+
+        let targetID = subjectID
+        let offset = episodesNextOffset
+        let limit = Self.episodesPageSize
+        episodesTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let page = try await self.client.fetchEpisodes(
+                    subjectID: targetID,
+                    type: nil,
+                    limit: limit,
+                    offset: offset
+                )
+                guard !Task.isCancelled else { return }
+                self.episodesTask = nil
+
+                var existingIDs = Set(self.episodes.map(\.id))
+                for episode in page.data where existingIDs.insert(episode.id).inserted {
+                    self.episodes.append(episode)
+                }
+                self.episodesNextOffset = offset + page.data.count
+                self.episodesTotal = max(page.total, self.episodes.count)
+                self.hasMoreEpisodes = !page.data.isEmpty && self.episodesNextOffset < page.total
+                self.isLoadingMoreEpisodes = false
+                self.episodeSectionView.configure(
+                    state: .loaded(
+                        episodes: self.episodes,
+                        total: self.episodesTotal,
+                        hasMore: self.hasMoreEpisodes,
+                        isLoadingMore: false
+                    )
+                )
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.episodesTask = nil
+                self.isLoadingMoreEpisodes = false
+                if reset {
+                    let rawMessage = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let message = rawMessage.isEmpty ? "剧集信息加载失败，请稍后重试" : rawMessage
+                    self.episodeSectionView.configure(state: .failed(message))
+                } else {
+                    self.episodeSectionView.configure(
+                        state: .loaded(
+                            episodes: self.episodes,
+                            total: self.episodesTotal,
+                            hasMore: self.hasMoreEpisodes,
+                            isLoadingMore: false
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private func presentEpisodeDetail(_ episode: SubjectEpisode) {
+        let sheetController = SubjectEpisodeDetailViewController.makeSheetNavigationController(for: episode)
+        present(sheetController, animated: true)
     }
 
     private func handleLoadFailure(_ error: Error) {
@@ -1258,6 +1357,9 @@ public final class SubjectDetailViewController: UIViewController {
     @objc
     private func handleRetryTapped() {
         loadSubjectDetail()
+        if episodes.isEmpty, episodesTask == nil {
+            loadEpisodes(reset: true)
+        }
     }
 
     @objc

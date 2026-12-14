@@ -1,5 +1,5 @@
 // BgmSubjectDetail
-// Section views for the episode-info, Wiki and statistics tabs.
+// Section views for the Wiki and statistics tabs, plus shared row components.
 
 #if canImport(UIKit)
 import UIKit
@@ -176,40 +176,6 @@ private func makeRowsStack(spacing: CGFloat) -> UIStackView {
 }
 
 // MARK: - Sections
-
-/// Episode information shown in the overview tab.
-final class SubjectEpisodeInfoView: SubjectDetailSectionView {
-    private let rowsStack = makeRowsStack(spacing: 12)
-
-    init() {
-        super.init(title: "剧集信息")
-        contentStack.addArrangedSubview(rowsStack)
-        configure(with: nil)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(with detail: SubjectDetail?) {
-        rowsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let detail else {
-            rowsStack.isHidden = true
-            return
-        }
-
-        let rows: [(String, String)] = [
-            ("话数", "\(detail.eps)"),
-            ("收录集数", "\(detail.totalEpisodes)"),
-            ("卷数", "\(detail.volumes)"),
-        ]
-        for (caption, value) in rows {
-            rowsStack.addArrangedSubview(SubjectKeyValueRowView(caption: caption, value: value))
-        }
-        rowsStack.isHidden = rows.isEmpty
-    }
-}
 
 /// Wiki infobox rendered as key/value rows in the Wiki tab.
 final class SubjectWikiInfoView: SubjectDetailSectionView {

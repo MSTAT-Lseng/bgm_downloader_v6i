@@ -208,6 +208,52 @@ final class BgmSubjectDetailTests: XCTestCase {
         XCTAssertNil(second.subjectID)
     }
 
+    func testEpisodeDisplayHelpers() {
+        let mainEpisode = SubjectEpisode(
+            id: 1,
+            type: 0,
+            name: "蒼と白の境界線",
+            nameCn: "苍与白的边界线",
+            sort: 6,
+            ep: 6,
+            airdate: "2002-05-14",
+            comment: 12,
+            duration: "24:00",
+            desc: "第一行\r\n第二行",
+            disc: 0,
+            durationSeconds: 1440,
+            subjectID: 15
+        )
+        XCTAssertEqual(mainEpisode.displayNumber, "6")
+        XCTAssertEqual(mainEpisode.episodeLabel, "第 6 话")
+        XCTAssertEqual(mainEpisode.displayTitle, "苍与白的边界线")
+        XCTAssertEqual(mainEpisode.distinctOriginalTitle, "蒼と白の境界線")
+        XCTAssertEqual(mainEpisode.formattedDuration, "24:00")
+        XCTAssertEqual(mainEpisode.normalizedDescription, "第一行\n第二行")
+
+        let fractionalSpecial = SubjectEpisode(
+            id: 2,
+            type: 1,
+            name: "Special",
+            nameCn: "  ",
+            sort: 12.5,
+            ep: nil,
+            airdate: "",
+            comment: 0,
+            duration: "",
+            desc: "",
+            disc: 0,
+            durationSeconds: 3665,
+            subjectID: nil
+        )
+        XCTAssertEqual(fractionalSpecial.displayNumber, "12.5")
+        XCTAssertEqual(fractionalSpecial.episodeLabel, "SP 12.5")
+        XCTAssertEqual(fractionalSpecial.displayTitle, "Special")
+        XCTAssertNil(fractionalSpecial.distinctOriginalTitle)
+        XCTAssertEqual(fractionalSpecial.formattedDuration, "1:01:05")
+        XCTAssertEqual(fractionalSpecial.normalizedDescription, "")
+    }
+
     func testDecodeEpisodePageToleratesMissingPaginationFields() throws {
         let json = #"{"data":[{"id":1,"type":0,"name":"n","name_cn":"","sort":1,"airdate":"","comment":0,"duration":"","desc":"","disc":0}]}"#
         let page = try JSONDecoder().decode(SubjectEpisodePage.self, from: Data(json.utf8))
