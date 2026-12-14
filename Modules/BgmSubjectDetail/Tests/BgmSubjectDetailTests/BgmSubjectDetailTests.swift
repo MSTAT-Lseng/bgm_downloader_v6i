@@ -254,6 +254,42 @@ final class BgmSubjectDetailTests: XCTestCase {
         XCTAssertEqual(fractionalSpecial.normalizedDescription, "")
     }
 
+    func testEpisodeAirStatus() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+        let referenceDate = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 17))
+        )
+
+        func makeEpisode(airdate: String) -> SubjectEpisode {
+            SubjectEpisode(
+                id: 1,
+                type: 0,
+                name: "",
+                nameCn: "",
+                sort: 1,
+                ep: 1,
+                airdate: airdate,
+                comment: 0,
+                duration: "",
+                desc: "",
+                disc: 0,
+                durationSeconds: nil,
+                subjectID: nil
+            )
+        }
+
+        XCTAssertEqual(makeEpisode(airdate: "2026-12-13").airStatus(relativeTo: referenceDate, calendar: calendar), .aired)
+        XCTAssertEqual(makeEpisode(airdate: "2026-12-14").airStatus(relativeTo: referenceDate, calendar: calendar), .airingToday)
+        XCTAssertEqual(makeEpisode(airdate: "2026-12-15").airStatus(relativeTo: referenceDate, calendar: calendar), .upcoming)
+        XCTAssertEqual(makeEpisode(airdate: "2026-11").airStatus(relativeTo: referenceDate, calendar: calendar), .aired)
+        XCTAssertEqual(makeEpisode(airdate: "2026-12").airStatus(relativeTo: referenceDate, calendar: calendar), .upcoming)
+        XCTAssertEqual(makeEpisode(airdate: "2025").airStatus(relativeTo: referenceDate, calendar: calendar), .aired)
+        XCTAssertEqual(makeEpisode(airdate: "2026").airStatus(relativeTo: referenceDate, calendar: calendar), .upcoming)
+        XCTAssertEqual(makeEpisode(airdate: "").airStatus(relativeTo: referenceDate, calendar: calendar), .upcoming)
+        XCTAssertEqual(makeEpisode(airdate: "2026-02-31").airStatus(relativeTo: referenceDate, calendar: calendar), .upcoming)
+    }
+
     func testDecodeEpisodePageToleratesMissingPaginationFields() throws {
         let json = #"{"data":[{"id":1,"type":0,"name":"n","name_cn":"","sort":1,"airdate":"","comment":0,"duration":"","desc":"","disc":0}]}"#
         let page = try JSONDecoder().decode(SubjectEpisodePage.self, from: Data(json.utf8))

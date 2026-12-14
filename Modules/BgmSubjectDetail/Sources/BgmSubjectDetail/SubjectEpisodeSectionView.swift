@@ -396,11 +396,11 @@ final class SubjectEpisodeSectionView: UIView {
 
 /// Self-sizing wrapping grid of square-like episode number buttons.
 private final class SubjectEpisodeGridView: UIView {
-    private static let horizontalSpacing: CGFloat = 8
-    private static let verticalSpacing: CGFloat = 8
-    private static let minCellWidth: CGFloat = 52
-    private static let cellHeight: CGFloat = 44
-    private static let minColumns = 4
+    private static let horizontalSpacing: CGFloat = 6
+    private static let verticalSpacing: CGFloat = 6
+    private static let minCellWidth: CGFloat = 42
+    private static let cellHeight: CGFloat = 34
+    private static let minColumns = 5
 
     var onSelectEpisode: ((SubjectEpisode) -> Void)?
 
@@ -505,10 +505,11 @@ private final class SubjectEpisodeGridView: UIView {
 
 /// Compact rounded grid button representing a single episode number.
 private final class EpisodeGridButton: UIControl {
+    private let airStatus: SubjectEpisodeAirStatus
+
     private let numberLabel: UILabel = {
         let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
-        label.textColor = .label
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.72
@@ -519,14 +520,15 @@ private final class EpisodeGridButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            updateHighlightAppearance()
+            updateColors()
         }
     }
 
     init(episode: SubjectEpisode) {
+        self.airStatus = episode.airStatus()
         super.init(frame: .zero)
 
-        layer.cornerRadius = 10
+        layer.cornerRadius = 8
         layer.cornerCurve = .continuous
         layer.borderWidth = 0.5
         clipsToBounds = true
@@ -535,16 +537,24 @@ private final class EpisodeGridButton: UIControl {
         numberLabel.text = numberText.isEmpty ? "-" : numberText
         addSubview(numberLabel)
         NSLayoutConstraint.activate([
-            numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            numberLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            numberLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            numberLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            numberLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            numberLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            numberLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
 
         isAccessibilityElement = true
         accessibilityTraits = .button
         let title = episode.displayTitle
-        accessibilityLabel = title.isEmpty ? episode.episodeLabel : "\(episode.episodeLabel)，\(title)"
+        let statusText: String
+        switch airStatus {
+        case .aired: statusText = "已放送"
+        case .airingToday: statusText = "今日放送"
+        case .upcoming: statusText = "尚未放送"
+        }
+        accessibilityLabel = title.isEmpty
+            ? "\(episode.episodeLabel)，\(statusText)"
+            : "\(episode.episodeLabel)，\(title)，\(statusText)"
         accessibilityHint = "点击查看该集详情"
 
         updateColors()
@@ -564,12 +574,29 @@ private final class EpisodeGridButton: UIControl {
     }
 
     private func updateColors() {
-        backgroundColor = isHighlighted ? .systemFill : .secondarySystemFill
-        layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
-    }
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let normalTintAlpha: CGFloat = isDark ? 0.24 : 0.16
+        let highlightedTintAlpha: CGFloat = isDark ? 0.36 : 0.28
+        let borderTintAlpha: CGFloat = isDark ? 0.45 : 0.35
 
-    private func updateHighlightAppearance() {
-        backgroundColor = isHighlighted ? .systemFill : .secondarySystemFill
+        switch airStatus {
+        case .aired:
+            let blue = UIColor.systemBlue.resolvedColor(with: traitCollection)
+            backgroundColor = blue.withAlphaComponent(isHighlighted ? highlightedTintAlpha : normalTintAlpha)
+            layer.borderColor = blue.withAlphaComponent(borderTintAlpha).cgColor
+            numberLabel.textColor = .systemBlue
+
+        case .airingToday:
+            let green = UIColor.systemGreen.resolvedColor(with: traitCollection)
+            backgroundColor = green.withAlphaComponent(isHighlighted ? highlightedTintAlpha : normalTintAlpha)
+            layer.borderColor = green.withAlphaComponent(borderTintAlpha).cgColor
+            numberLabel.textColor = .systemGreen
+
+        case .upcoming:
+            backgroundColor = isHighlighted ? .systemFill : .secondarySystemFill
+            layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+            numberLabel.textColor = .secondaryLabel
+        }
     }
 }
 #endif

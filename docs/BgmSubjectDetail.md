@@ -73,11 +73,13 @@ renders the subject detail screen.
 - `SubjectEpisodeType` — `Int` enum (`CaseIterable`) from the API's `EpType`: `mainStory=0`,
   `special=1`, `opening=2`, `ending=3`, `preview=4`, `mad=5`, `other=6`, with
   `shortTitle` and `fullTitle` Chinese labels.
+- `SubjectEpisodeAirStatus` — broadcast status enum (`aired`, `airingToday`, `upcoming`),
+  computed via `SubjectEpisode.airStatus(relativeTo:calendar:)`.
 - `SubjectEpisode` — episode/chapter model (`Codable`, `Equatable`, `Sendable`):
   `id`, `type` (raw `Int`), `name`, `nameCn`, `sort`, `ep?`, `airdate`, `comment`,
   `duration`, `desc`, `disc`, `durationSeconds?`, `subjectID?`, plus display helpers
   `episodeType`, `displayNumber`, `episodeLabel`, `displayTitle`,
-  `distinctOriginalTitle`, `formattedDuration`, and `normalizedDescription`.
+  `distinctOriginalTitle`, `formattedDuration`, `normalizedDescription`, and `airStatus(relativeTo:calendar:)`.
 - `SubjectEpisodePage` — `Paged[Episode]` result: `total`, `limit`, `offset`,
   `data: [SubjectEpisode]`; tolerates omitted pagination fields (default 0/0/0/[]).
 - `SubjectDetailAPIError` / `SubjectDetailAPIErrorDetails` — `ErrorDetail` body
@@ -100,7 +102,7 @@ renders the subject detail screen.
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Tabs: `概览` shows the expandable summary plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
+- Tabs: `概览` shows the expandable summary plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, color-codes tiles by broadcast status — blue for aired, green for airing today, gray for upcoming/unknown, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
 - `吐槽` remains a placeholder with `// TODO:` until the comments API endpoint is implemented.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 

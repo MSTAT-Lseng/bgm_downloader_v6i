@@ -120,6 +120,16 @@ public struct SubjectEpisode: Codable, Equatable, Sendable {
     }
 }
 
+/// Broadcast status of an episode relative to a reference date.
+public enum SubjectEpisodeAirStatus: Equatable, Sendable {
+    /// Already aired before the reference date.
+    case aired
+    /// Airing on the reference date.
+    case airingToday
+    /// Not yet aired, or air date is empty/unparseable.
+    case upcoming
+}
+
 public extension SubjectEpisode {
     /// Typed chapter type, or `nil` for an unrecognized raw value.
     var episodeType: SubjectEpisodeType? {
@@ -186,6 +196,67 @@ public extension SubjectEpisode {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Broadcast status computed from `airdate` relative to the given date and calendar.
+    func airStatus(
+        relativeTo referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> SubjectEpisodeAirStatus {
+        let trimmed = airdate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .upcoming }
+
+        let parts = trimmed.split(separator: "-", omittingEmptySubsequences: false)
+        let today = calendar.dateComponents([.year, .month, .day], from: referenceDate)
+        guard let todayYear = today.year, let todayMonth = today.month, let todayDay = today.day else {
+            return .upcoming
+        }
+
+        switch parts.count {
+        case 3:
+            guard let year = Int(parts[0]),
+                  let month = Int(parts[1]),
+                  let day = Int(parts[2]),
+                  Self.isValidCalendarDate(year: year, month: month, day: day, calendar: calendar) else {
+                return .upcoming
+            }
+            let episodeTuple = (year, month, day)
+            let todayTuple = (todayYear, todayMonth, todayDay)
+            if episodeTuple < todayTuple {
+                return .aired
+            } else if episodeTuple == todayTuple {
+                return .airingToday
+            } else {
+                return .upcoming
+            }
+
+        case 2:
+            guard let year = Int(parts[0]),
+                  let month = Int(parts[1]),
+                  (1...12).contains(month) else {
+                return .upcoming
+            }
+            return (year, month) < (todayYear, todayMonth) ? .aired : .upcoming
+
+        case 1:
+            guard parts[0].count == 4, let year = Int(parts[0]) else {
+                return .upcoming
+            }
+            return year < todayYear ? .aired : .upcoming
+
+        default:
+            return .upcoming
+        }
+    }
+
+    private static func isValidCalendarDate(year: Int, month: Int, day: Int, calendar: Calendar) -> Bool {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        guard let date = calendar.date(from: components) else { return false }
+        let resolved = calendar.dateComponents([.year, .month, .day], from: date)
+        return resolved.year == year && resolved.month == month && resolved.day == day
     }
 
     private static func formatEpisodeNumber(_ value: Double) -> String {
