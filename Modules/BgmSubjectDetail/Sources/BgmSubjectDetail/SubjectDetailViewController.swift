@@ -100,6 +100,21 @@ public final class SubjectDetailViewController: UIViewController {
         return UIImage(systemName: "photo", withConfiguration: config)
     }()
 
+    /// Optional externally-provided comments (吐槽) panel displayed in the 吐槽 tab.
+    /// The host app injects a `BgmComments.CommentsSectionView` to avoid a module dependency.
+    public var commentsView: UIView? {
+        didSet {
+            guard oldValue !== commentsView else { return }
+            oldValue?.removeFromSuperview()
+            commentsInstalled = false
+            if commentsView != nil {
+                installCommentsViewIfNeeded()
+            }
+            commentsContainerView.isHidden = true
+            updateVisibleTabContent(for: tabBarView.selectedTab)
+        }
+    }
+
     private let subjectID: Int
     private let preview: SubjectDetailPreview?
     private let client: SubjectDetailClient
@@ -450,6 +465,27 @@ public final class SubjectDetailViewController: UIViewController {
         return container
     }()
 
+    /// Host container for an externally-injected comments panel. A stack view is
+    /// used so the panel's self-sizing intrinsic height propagates to the host.
+    private lazy var commentsContainerView: UIStackView = {
+        let container = UIStackView()
+        container.axis = .vertical
+        container.backgroundColor = .clear
+        container.isHidden = true
+        container.translatesAutoresizingMaskIntoConstraints = false
+        return container
+    }()
+
+    private var commentsInstalled = false
+
+    /// Installs the injected comments panel once. The panel sizes itself to its
+    /// content and, as an arranged subview of this stack, grows the host layout.
+    private func installCommentsViewIfNeeded() {
+        guard !commentsInstalled, let commentsView else { return }
+        commentsContainerView.addArrangedSubview(commentsView)
+        commentsInstalled = true
+    }
+
     // MARK: - Inline Loading / Error (when preview header is visible)
 
     private let inlineActivityIndicator: UIActivityIndicatorView = {
@@ -655,6 +691,7 @@ public final class SubjectDetailViewController: UIViewController {
         tabContentStackView.addArrangedSubview(wikiStackView)
         tabContentStackView.addArrangedSubview(statisticsStackView)
         tabContentStackView.addArrangedSubview(placeholderTabView)
+        tabContentStackView.addArrangedSubview(commentsContainerView)
         tabContentStackView.addArrangedSubview(inlineStateContainer)
 
         tabBarView.onSelectTab = { [weak self] tab in
@@ -1127,31 +1164,41 @@ public final class SubjectDetailViewController: UIViewController {
         switch tab {
         case .overview:
             placeholderTabView.isHidden = true
+            commentsContainerView.isHidden = true
             wikiStackView.isHidden = true
             statisticsStackView.isHidden = true
             setContentStackVisibility(overviewStackView)
         case .wiki:
             placeholderTabView.isHidden = true
+            commentsContainerView.isHidden = true
             overviewStackView.isHidden = true
             statisticsStackView.isHidden = true
             setContentStackVisibility(wikiStackView)
         case .statistics:
             placeholderTabView.isHidden = true
+            commentsContainerView.isHidden = true
             overviewStackView.isHidden = true
             wikiStackView.isHidden = true
             setContentStackVisibility(statisticsStackView)
         case .comments:
-            // TODO: Fetch and render the comments endpoint once available.
             overviewStackView.isHidden = true
             wikiStackView.isHidden = true
             statisticsStackView.isHidden = true
             inlineStateContainer.isHidden = true
             inlineActivityIndicator.stopAnimating()
             inlineErrorStackView.isHidden = true
-            let iconConfig = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
-            placeholderIconView.image = UIImage(systemName: tab.placeholderIconName, withConfiguration: iconConfig)
-            placeholderMessageLabel.text = tab.placeholderMessage
-            placeholderTabView.isHidden = false
+
+            if commentsView != nil {
+                installCommentsViewIfNeeded()
+                commentsContainerView.isHidden = false
+                placeholderTabView.isHidden = true
+            } else {
+                let iconConfig = UIImage.SymbolConfiguration(pointSize: 26, weight: .regular)
+                placeholderIconView.image = UIImage(systemName: tab.placeholderIconName, withConfiguration: iconConfig)
+                placeholderMessageLabel.text = tab.placeholderMessage
+                placeholderTabView.isHidden = false
+                commentsContainerView.isHidden = true
+            }
         }
     }
 

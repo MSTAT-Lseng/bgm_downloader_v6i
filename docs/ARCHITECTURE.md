@@ -36,7 +36,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |
 | BgmSettings | App settings | [BgmSettings.md](BgmSettings.md) |
 | BgmLogger | Logging (levels + console output) | [BgmLogger.md](BgmLogger.md) |
-| BgmComments | Bangumi subject 吐槽 fetch + parse (data layer only) | [BgmComments.md](BgmComments.md) |
+| BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
 
 ## App composition
 

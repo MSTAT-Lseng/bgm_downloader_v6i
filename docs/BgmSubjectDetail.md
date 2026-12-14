@@ -40,6 +40,7 @@ renders the subject detail screen.
 - `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
   - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, `initialFavoriteState: SubjectFavoriteButtonState`, optional `favoriteStateProvider`, and action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
   - Exposes `updateFavoriteState(_:)` to update the favorite button appearance immediately and refreshes via `favoriteStateProvider` on load and `viewWillAppear`.
+  - Exposes `commentsView: UIView?` for injecting a 吐槽 panel from the App target (e.g. `BgmComments.CommentsSectionView`). The detail module does not depend on `BgmComments`; when unset, the 吐槽 tab keeps its placeholder.
 - `SubjectFavoriteButtonState` / `SubjectFavoriteAccent` — decoupled display model for the favorite action button (`title`, `isFavorited`, `symbolName`, `accent`, plus `.notFavorited`).
 - `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`) shown while `fetchSubject(id:)` loads.
 
@@ -103,7 +104,7 @@ renders the subject detail screen.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
 - Tabs: `概览` shows the expandable summary plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, color-codes tiles by broadcast status — blue for aired, green for airing today, gray for upcoming/unknown, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
-- `吐槽` remains a placeholder with `// TODO:` until the comments API endpoint is implemented.
+- `吐槽` displays an injected comments panel when the App target supplies `commentsView`; filtering, pagination, pull-to-refresh and user-profile links are handled by `BgmComments`. Without injection it keeps the placeholder.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). `开始观看` and top-right `...` remain optional callbacks with `// TODO:` placeholders pending backing modules.
 
 ## Validation

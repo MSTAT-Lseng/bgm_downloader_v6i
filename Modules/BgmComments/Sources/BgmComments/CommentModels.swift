@@ -8,6 +8,18 @@ public enum CommentInterestType: String, Sendable, CaseIterable {
     case doings
     case onHold = "on_hold"
     case dropped
+
+    /// Chinese label shown on the filter chip.
+    public var displayName: String {
+        switch self {
+        case .all: return "全部"
+        case .wishes: return "想看"
+        case .collections: return "看过"
+        case .doings: return "在看"
+        case .onHold: return "搁置"
+        case .dropped: return "抛弃"
+        }
+    }
 }
 
 /// Pagination information extracted from the comments page.

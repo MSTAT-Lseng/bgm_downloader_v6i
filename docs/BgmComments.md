@@ -2,7 +2,8 @@
 
 ## Status
 
-Data layer implemented; no UI. The App target does not wire this module yet.
+Data layer and UI implemented. The App target injects the comments panel into the
+subject detail screen's 吐槽 tab.
 
 ## Responsibility
 
@@ -27,12 +28,18 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
 - `Modules/BgmComments/Sources/BgmComments/CommentsClient.swift` — async/await
   fetch client with retries and cross-page deduplication.
 - `Modules/BgmComments/Sources/BgmComments/CommentsError.swift` — localized errors.
+- `Modules/BgmComments/Sources/BgmComments/CommentsSectionView.swift` — embeddable
+  UI panel: one self-sizing vertical stack holding filter chips, comment cards
+  and status/load-more footer as one integrated list; scrolls with the host page,
+  with load-more and error retry.
+- `Modules/BgmComments/Sources/BgmComments/CommentCardView.swift` — self-sizing card
+  showing user, rating, status, time, text, likes and like-emoji images.
 - `Modules/BgmComments/Tests/BgmCommentsTests/` — parser, timestamp and client tests.
 
 ## Dependencies
 
 - `BgmCore`
-- Foundation only (no third-party dependencies).
+- Foundation / UIKit (no third-party dependencies).
 
 ## Public API
 
@@ -46,6 +53,11 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
   an ISO-8601 local time string, or `nil`.
 - `CommentsClient` — `commentsURL(subjectID:page:interestType:)`,
   `fetchPage(...)`, `fetchComments(...)`.
+- `CommentInterestType.displayName` — Chinese filter chip label.
+- `CommentsSectionView` — `init(subjectID:client:now:)` and `onOpenUserProfile`.
+  Inject into a host via a `UIView` reference; the panel self-sizes to its content
+  (no inner scroll view) and scrolls together with the host page. It loads on
+  first appearance and manages its own filtering and pagination.
 
 ## Implementation notes
 
@@ -65,6 +77,11 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
 - Requests use a custom User-Agent and `Referer: https://bgm.tv/`. Failed
   requests are retried; `fetchComments` stops at the last page or the optional
   page/comment limits and de-duplicates by comment ID.
+- The UI is injected into `BgmSubjectDetail` through a `commentsView: UIView?`
+  property, so `BgmSubjectDetail` does not depend on `BgmComments`. The App target
+  composes both modules and supplies the user-profile open handler.
+- Like-emoji images are loaded from `https://bgm.tv/img/smiles/tv/{id}.gif` and
+  cached in memory via `NSCache`.
 
 ## Validation policy
 

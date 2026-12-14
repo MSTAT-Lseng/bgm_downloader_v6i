@@ -1,4 +1,5 @@
 import BgmCalendar
+import BgmComments
 import BgmFavorite
 import BgmSubjectDetail
 import UIKit
@@ -129,6 +130,12 @@ final class MainTabBarController: UITabBarController {
             }
         )
         detailViewControllerRef = detailViewController
+
+        let commentsView = CommentsSectionView(subjectID: subjectID)
+        commentsView.onOpenUserProfile = { url in
+            UIApplication.shared.open(url)
+        }
+        detailViewController.commentsView = commentsView
         return detailViewController
     }
 
