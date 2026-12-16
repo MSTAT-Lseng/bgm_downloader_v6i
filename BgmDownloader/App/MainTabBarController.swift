@@ -1,6 +1,7 @@
 import BgmCalendar
 import BgmComments
 import BgmFavorite
+import BgmSettings
 import BgmSubjectDetail
 import UIKit
 
@@ -21,11 +22,7 @@ final class MainTabBarController: UITabBarController {
                 icon: "globe",
                 message: "管理搜索数据源，功能待实现。"
             ),
-            makePlaceholderTab(
-                title: "设置",
-                icon: "gearshape",
-                message: "应用设置，功能待实现。"
-            ),
+            makeSettingsTab(),
         ]
     }
 
@@ -54,6 +51,13 @@ final class MainTabBarController: UITabBarController {
         )
         calendarNavigation = navigation
         return navigation
+    }
+
+    private func makeSettingsTab() -> UINavigationController {
+        let settingsViewController = SettingsViewController(
+            officialWebsiteURL: URL(string: "https://mstat.top/bgm_downloader/")!
+        )
+        return makeTab(rootViewController: settingsViewController, title: "设置", icon: "gearshape")
     }
 
     private func makeFavoritesTab() -> UINavigationController {
