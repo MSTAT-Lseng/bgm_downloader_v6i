@@ -41,11 +41,11 @@ final class SubjectEpisodeDetailViewController: UIViewController {
     static func makeSheetNavigationController(for episode: SubjectEpisode) -> UINavigationController {
         let detailVC = SubjectEpisodeDetailViewController(episode: episode)
         let nav = UINavigationController(rootViewController: detailVC)
+        nav.modalPresentationStyle = .pageSheet
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
-            sheet.preferredCornerRadius = 20
         }
         return nav
     }

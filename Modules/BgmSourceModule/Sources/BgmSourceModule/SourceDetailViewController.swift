@@ -482,10 +482,10 @@ public final class SourceDetailViewController: UITableViewController {
                 break
             case .clearStorage:
                 if !storageSummary.isEmpty {
-                    confirmClearStorage()
+                    confirmClearStorage(from: indexPath)
                 }
             case .uninstall:
-                confirmUninstall()
+                confirmUninstall(from: indexPath)
             }
         }
     }
@@ -618,7 +618,7 @@ public final class SourceDetailViewController: UITableViewController {
         }
     }
 
-    private func confirmClearStorage() {
+    private func confirmClearStorage(from indexPath: IndexPath) {
         let alert = UIAlertController(
             title: "清空持久化数据",
             message: "确定要清空“\(record.name)”保存的所有键值数据与 Cookie 吗？此操作不可撤销。",
@@ -629,8 +629,8 @@ public final class SourceDetailViewController: UITableViewController {
             self?.performClearStorage()
         })
         if let popover = alert.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            popover.sourceView = tableView
+            popover.sourceRect = tableView.rectForRow(at: indexPath)
         }
         present(alert, animated: true)
     }
@@ -650,7 +650,7 @@ public final class SourceDetailViewController: UITableViewController {
         }
     }
 
-    private func confirmUninstall() {
+    private func confirmUninstall(from indexPath: IndexPath) {
         let alert = UIAlertController(
             title: "卸载搜索源",
             message: "确定要卸载“\(record.name)”吗？卸载后将一并删除该模块压缩包及其保存的所有持久化数据与 Cookie。",
@@ -661,8 +661,8 @@ public final class SourceDetailViewController: UITableViewController {
             self?.performUninstall()
         })
         if let popover = alert.popoverPresentationController {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            popover.sourceView = tableView
+            popover.sourceRect = tableView.rectForRow(at: indexPath)
         }
         present(alert, animated: true)
     }
