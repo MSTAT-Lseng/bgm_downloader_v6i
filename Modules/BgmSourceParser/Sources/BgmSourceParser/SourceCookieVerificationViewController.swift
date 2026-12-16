@@ -47,7 +47,7 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        title = "\(challenge.sourceName) · 安全验证"
+        title = "安全验证"
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             title: "取消",
