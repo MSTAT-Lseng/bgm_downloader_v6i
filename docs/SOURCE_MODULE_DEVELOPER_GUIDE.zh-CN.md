@@ -1023,6 +1023,31 @@ python3 pack_source.py ./my-source ./private.pem ./my-source-v1.0.0.zip
 cd my-source && zip -r ../my-source.zip manifest.yaml icon.png script.js -x "*.DS_Store"
 ```
 
+### 远程检测更新清单规范（`updateUrl` YAML 格式）
+
+当搜索源在 `manifest.yaml` 中配置了 `updateUrl`（例如 `https://example.com/modules/fullnative/update.yaml`）时，源管理模块（`BgmSourceModule`）中的 `SourceUpdateClient` 会对该地址发起 HTTP `GET` 请求，并按如下 UTF-8 YAML 映射格式解析远程更新清单：
+
+```yaml
+packageName: "com.example.fullnative"                  # 可选：若填写则必须与已安装模块的 packageName 完全一致
+versionName: "1.1.0"                                   # 必填：新版本展示版本号
+versionCode: 2                                         # 必填：正整数（大于已安装模块的 versionCode 时判定有新版本）
+downloadUrl: "./releases/fullnative-v1.1.0.zip"        # 必填：新 .zip 下载链接（支持完整 http/https 链接，或相对于 updateUrl 的相对路径）
+compatibleParserVersion: "^1.0.0"                      # 可选：SemVer 版本范围，在下载 .zip 前提前预检当前引擎是否兼容
+sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" # 可选：新 .zip 文件的 64 位小写十六进制 SHA-256 摘要
+changelog: |-                                          # 可选：更新日志，将在应用更新弹窗中展示给用户
+  - 修复播放页接口签名变更
+  - 新增高清备用线路解析
+```
+
+#### 更新校验与覆盖流程
+1. `SourceUpdateClient` 请求 `updateUrl` 并比对 `远程 versionCode` 与 `已安装 versionCode`。
+2. 若 `远程 versionCode <= 已安装 versionCode`，提示用户当前已是最新版本。
+3. 若声明了 `compatibleParserVersion` 且当前内置 `BgmSourceParser` 版本不满足该范围，将在下载前直接提醒用户先升级应用版本。
+4. 用户确认更新后，客户端从 `downloadUrl` 下载新 `.zip` 包并依次执行校验：
+   - 若更新清单提供了 `sha256`，先校验下载字节流的 SHA-256 哈希值是否一致；
+   - 调用 `SourceSignatureVerifier.verifyUpdate` 校验包名一致、`versionCode` 严格递增、发布者签名身份（Ed25519 公钥或发布者令牌）与旧版本一致，并验证新包所有文件的加密签名完整性；
+   - 全部通过后，`SourceModuleStore` 原子替换本地 `.zip` 包与图标缓存，同时**完整保留**该源原有的启用开关状态、列表优先级顺序以及持久化存储中的所有键值与 Cookie 数据。
+
 ---
 
 ## 8. 运行限制、常见问题排查与最佳实践

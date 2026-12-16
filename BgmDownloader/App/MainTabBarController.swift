@@ -2,13 +2,14 @@ import BgmCalendar
 import BgmComments
 import BgmFavorite
 import BgmSettings
+import BgmSourceModule
 import BgmSubjectDetail
 import UIKit
 
 /// Root tab bar controller: calendar / favorites / sources / settings.
-/// Tabs without an implemented module show a placeholder until ready.
 final class MainTabBarController: UITabBarController {
     private let favoriteStore = FavoriteStore()
+    private let sourceModuleStore = SourceModuleStore()
     private let subjectDetailClient = SubjectDetailClient()
     private weak var favoritesViewController: FavoritesViewController?
 
@@ -17,11 +18,7 @@ final class MainTabBarController: UITabBarController {
         viewControllers = [
             makeCalendarTab(),
             makeFavoritesTab(),
-            makePlaceholderTab(
-                title: "源",
-                icon: "globe",
-                message: "管理搜索数据源，功能待实现。"
-            ),
+            makeSourcesTab(),
             makeSettingsTab(),
         ]
     }
@@ -51,6 +48,11 @@ final class MainTabBarController: UITabBarController {
         )
         calendarNavigation = navigation
         return navigation
+    }
+
+    private func makeSourcesTab() -> UINavigationController {
+        let sourcesViewController = SourceManagementViewController(store: sourceModuleStore)
+        return makeTab(rootViewController: sourcesViewController, title: "源", icon: "globe")
     }
 
     private func makeSettingsTab() -> UINavigationController {
@@ -267,10 +269,5 @@ final class MainTabBarController: UITabBarController {
             selectedImage: UIImage(systemName: icon)
         )
         return navigation
-    }
-
-    private func makePlaceholderTab(title: String, icon: String, message: String) -> UINavigationController {
-        let placeholder = PlaceholderViewController(title: title, message: message)
-        return makeTab(rootViewController: placeholder, title: title, icon: icon)
     }
 }

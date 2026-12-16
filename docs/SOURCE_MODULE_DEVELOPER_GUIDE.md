@@ -1027,6 +1027,31 @@ If you are not using Ed25519 signing, package directly with standard `zip`:
 cd my-source && zip -r ../my-source.zip manifest.yaml icon.png script.js -x "*.DS_Store"
 ```
 
+### Remote Update Manifest (`updateUrl` YAML Specification)
+
+When a module declares `updateUrl` in `manifest.yaml` (e.g. `https://example.com/modules/fullnative/update.yaml`), `BgmSourceModule`'s update checker (`SourceUpdateClient`) fetches that URL via HTTP `GET` and parses it as a UTF-8 YAML mapping:
+
+```yaml
+packageName: "com.example.fullnative"                  # Optional (if present, must match installed packageName)
+versionName: "1.1.0"                                   # Required: human-readable version string
+versionCode: 2                                         # Required: positive integer (> installed versionCode triggers update)
+downloadUrl: "./releases/fullnative-v1.1.0.zip"        # Required: http(s) URL or relative path resolved against updateUrl
+compatibleParserVersion: "^1.0.0"                      # Optional: SemVer range pre-checked before downloading the .zip
+sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" # Optional: 64-char hex SHA-256 of the .zip file
+changelog: |-                                          # Optional: release notes shown in the update prompt
+  - Fixed play page stream API signature
+  - Added backup HD route parsing
+```
+
+#### Update Verification Flow
+1. `SourceUpdateClient` fetches `updateUrl` and compares `remote.versionCode` against `installed.versionCode`.
+2. If `remote.versionCode <= installed.versionCode`, the module is reported up to date.
+3. If `compatibleParserVersion` is present and incompatible with the running `BgmSourceParser` version, the user is notified to update the app before downloading the module.
+4. When the user confirms updating, the `.zip` is downloaded from `downloadUrl`:
+   - If `sha256` is specified in `update.yaml`, the downloaded bytes must match that SHA-256 hex digest.
+   - `SourceSignatureVerifier.verifyUpdate` verifies identical `packageName`, `candidate.versionCode > installed.versionCode`, pinned publisher signature / Ed25519 public key continuity, and full cryptographic package integrity.
+   - Upon success, `SourceModuleStore` atomically upgrades the `.zip` and icon while **preserving** the user's `isEnabled` state, priority sort order, and all existing `storage` / `cookies` data.
+
 ---
 
 ## 8. Limits, Troubleshooting & Best Practices

@@ -6,12 +6,13 @@ The app is a native iOS application written in Swift with UIKit. The Xcode
 project contains a single App target (`BgmDownloader`). Every feature is a
 local Swift Package under `Modules/`.
 
-The BgmCalendar, BgmSubjectDetail, and BgmFavorite modules are implemented
-(data layer + UI): `BgmCalendar` and `BgmFavorite` are wired as the calendar
-and favorites tabs, tapping a subject pushes `SubjectDetailViewController` via
-the App target, and the detail screen's favorite button reflects local
-collection state and presents `FavoriteEditorViewController`. Other feature
-modules are still skeletons with `// TODO:` placeholders.
+The BgmCalendar, BgmSubjectDetail, BgmComments, BgmFavorite, BgmSourceParser,
+BgmSourceModule, and BgmSettings modules are implemented: `BgmCalendar`,
+`BgmFavorite`, `BgmSourceModule`, and `BgmSettings` back the four root tabs,
+tapping a subject pushes `SubjectDetailViewController` (with injected
+`BgmComments` panel) via the App target, and the detail screen's favorite button
+presents `FavoriteEditorViewController`. `BgmSearch` and `BgmCore` remain
+skeletons pending implementation.
 
 ## Dependency direction
 
@@ -20,7 +21,7 @@ App target  ->  feature modules  ->  BgmCore
 ```
 
 - `BgmCore` must not depend on feature modules.
-- Feature modules must not depend on each other.
+- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`).
 - Feature modules may depend only on `BgmCore`, Foundation and UIKit unless the
   user explicitly approves another dependency.
 
@@ -42,9 +43,9 @@ App target  ->  feature modules  ->  BgmCore
 ## App composition
 
 `MainTabBarController` is the root view controller with four tabs: calendar,
-favorites, sources, and settings. The calendar and favorites tabs are backed by
-`CalendarViewController` and `FavoritesViewController`; the remaining two tabs
-show placeholder screens until their modules are implemented. Each feature
+favorites, sources, and settings, backed respectively by
+`CalendarViewController`, `FavoritesViewController`,
+`SourceManagementViewController`, and `SettingsViewController`. Each feature
 module exposes its own entry point, which the App target wires into the
 corresponding tab.
 

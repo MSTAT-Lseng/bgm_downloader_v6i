@@ -2,7 +2,7 @@
 
 ## Status
 
-Core parser engine, per-source persistent storage, signature/update verifier, and `WKWebView` cookie verification controller implemented. Remote module discovery, download, and management UI belong to `BgmSourceModule` (`TODO`).
+Core parser engine, per-source persistent storage, signature/update verifier, and `WKWebView` cookie verification controller implemented. Package installation, remote YAML update checking, and source management UI are implemented in [BgmSourceModule.md](BgmSourceModule.md).
 
 ## Responsibility
 

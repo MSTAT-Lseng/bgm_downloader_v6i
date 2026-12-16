@@ -8,10 +8,23 @@ let package = Package(
         .library(name: "BgmSourceModule", targets: ["BgmSourceModule"]),
     ],
     dependencies: [
-        .package(path: "../BgmCore")
+        .package(path: "../BgmCore"),
+        .package(path: "../BgmSourceParser"),
     ],
     targets: [
-        .target(name: "BgmSourceModule", dependencies: ["BgmCore"]),
-        .testTarget(name: "BgmSourceModuleTests", dependencies: ["BgmSourceModule"]),
+        .target(
+            name: "BgmSourceModule",
+            dependencies: [
+                "BgmCore",
+                "BgmSourceParser",
+            ]
+        ),
+        .testTarget(
+            name: "BgmSourceModuleTests",
+            dependencies: [
+                "BgmSourceModule",
+                "BgmSourceParser",
+            ]
+        ),
     ]
 )
