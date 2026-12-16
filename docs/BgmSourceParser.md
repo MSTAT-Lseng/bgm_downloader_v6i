@@ -1,0 +1,75 @@
+# BgmSourceParser
+
+## Status
+
+Core parser engine, per-source persistent storage, signature/update verifier, and `WKWebView` cookie verification controller implemented. Remote module discovery, download, and management UI belong to `BgmSourceModule` (`TODO`).
+
+## Responsibility
+
+Unpacks, validates, and executes `.zip`-packaged search source modules across three progressive capabilities (search, episode list extraction, and playable video URL resolution), plus extensible custom features.
+
+For authoring `.zip` source modules, see:
+- English Developer Guide: [SOURCE_MODULE_DEVELOPER_GUIDE.md](SOURCE_MODULE_DEVELOPER_GUIDE.md)
+- Chinese Developer Guide: [SOURCE_MODULE_DEVELOPER_GUIDE.zh-CN.md](SOURCE_MODULE_DEVELOPER_GUIDE.zh-CN.md)
+
+## Technical Selection
+
+| Layer | Selection | Rationale |
+| --- | --- | --- |
+| Package container | `.zip` via system `zlib` (`SourceZipArchive`) | Zero external archive library; Stored/Deflate decompression with CRC-32 verification and zip-slip/bomb limits. |
+| Module manifest | `manifest.yaml` / `manifest.yml` via pure-Swift YAML 1.2 parser (`SourceYAMLParser`) | Human-friendly declarative metadata with comments and block scalars, without C YAML dependencies. |
+| Module scripting | ES6+ JavaScript on Apple `JavaScriptCore` (`SourceJSRuntime`) | Native iOS 15+ engine, synchronous deterministic sandboxing on a background worker queue, CommonJS `require()` support across packaged `.js` files. |
+| HTML DOM parsing | `SwiftSoup` (`SwiftSoupHTMLBridgeFactory`) | Full CSS selector queries (`select`, `selectFirst`, `text`, `attr`, `absUrl`, DOM traversal) backed by a per-call handle table that prevents JS/ObjC retain cycles. |
+| Persistent storage | Atomic JSON per `packageName` (`SourcePersistentStore`) | Shared across all features of the same module (`search`, `verifyCookie`, `episodes`, `video`, extensions) while isolated across different packages. |
+| Cookie verification | `WKWebView` (`SourceCookieVerificationViewController`) | Uses `WKWebsiteDataStore.nonPersistent()` and the module's custom `User-Agent`, extracts cookies into `SourcePersistentStore`, and validates via JS `verifyCookie`. |
+| Update verification | `CryptoKit` Ed25519 + token pinning (`SourceSignatureVerifier`) | Verifies package file SHA-256 digests against detached `SIGNATURE` (or inline signature) and pins publisher identity + monotonic `versionCode` across updates. |
+
+## Structure
+
+- `Modules/BgmSourceParser/Package.swift` — Swift package manifest (iOS 15+).
+- `Modules/BgmSourceParser/Sources/BgmSourceParser/`
+  - `BgmSourceParser.swift` — Parser version (`1.0.0`) and default `User-Agent`.
+  - `SourceParserError.swift` — Localized error enum (Chinese UI descriptions).
+  - `SourceValue.swift` — `Codable`, `Sendable` dynamic value tree for YAML, storage, and JS bridging.
+  - `SourceVersionRange.swift` — `SourceSemanticVersion` and SemVer range evaluator (`^`, `~`, `>=`, `<`, `-`, `x`, `||`).
+  - `SourceYAMLParser.swift` — Pure-Swift YAML 1.2 subset parser.
+  - `SourceZipArchive.swift` — `zlib`-backed ZIP reader with CRC-32 and path/size guards.
+  - `SourceManifest.swift` — Manifest schema models and three-stage feature-dependency validator.
+  - `SourceModels.swift` — `SourcePackage`, browser fallback descriptors, and search/episode/video outcome models.
+  - `SourceSignatureVerifier.swift` — Ed25519 cryptographic integrity & update identity verifier.
+  - `SourcePersistentStore.swift` — Per-`packageName` key-value & cookie store (`SourceStorageRegistry`).
+  - `SourceHTTPClient.swift` — `SourceHTTPTransport`, ephemeral `URLSession` client, and charset decoder (`UTF-8`, `GBK`/`GB18030`, `Big5`, `Shift_JIS`, `EUC-JP`).
+  - `SourceHTMLBridgeProtocol.swift` / `SourceHTMLBridge.swift` — `SwiftSoup` DOM handle bridge.
+  - `SourceJSRuntime.swift` — `JavaScriptCore` sandbox (`html`, `http`, `storage`, `cookies`, `codec`, `url`, `require`, `bgm`, `console`).
+  - `SourceParserSession.swift` — Main async session orchestrating `verifyStoredCookies`, `search`, `fetchEpisodes`, `resolveVideo`, and `executeExtension`.
+  - `SourceCookieVerificationViewController.swift` — UIKit + WebKit interactive cookie verification controller.
+- `Modules/BgmSourceParser/Tests/BgmSourceParserTests/` — YAML, SemVer, manifest validation, full pipeline, shared storage, and Ed25519 update tests.
+
+## Dependencies
+
+- `BgmCore`
+- `SwiftSoup` (`2.7.0+`)
+- Apple system frameworks: `Foundation`, `UIKit`, `WebKit`, `JavaScriptCore`, `CryptoKit`, `zlib`
+
+## Public API Summary
+
+- `SourcePackage.load(fromZipData:...)` / `SourcePackage.load(fromZipURL:...)` — Unpacks ZIP, parses `manifest.yaml`, checks `compatibleParserVersion`, loads icon/entry script, and verifies Ed25519 signature if present.
+- `SourceSignatureVerifier.verifyUpdate(from:to:allowSameVersion:)` — Enforces identical `packageName`, monotonic `versionCode`, matching publisher key/token, and valid package signature.
+- `SourceStorageRegistry` / `SourcePersistentStore` — Thread-safe key-value and cookie storage at `Application Support/BgmDownloader/SourceStorage/<packageName>.json`.
+- `SourceParserSession`:
+  - `search(keyword:bypassCookiePrecheck:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`)
+  - `verifyStoredCookies() async throws -> Bool`
+  - `fetchEpisodes(detailURL:) async throws -> SourceEpisodesOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.catalog(SourceEpisodeCatalog)`)
+  - `resolveVideo(playPageURL:) async throws -> SourceVideoOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.stream(SourceVideoStream)`)
+  - `executeExtension(featureName:input:) async throws -> SourceValue`
+- `SourceCookieVerificationViewController(session:challenge:autoVerifyOnNavigationFinish:onCompletion:)` — Interactive captcha/cookie verification UI.
+
+## Implementation Notes
+
+- Feature dependency validation enforces: `features.search` is always required; `features.episodes` is required when `supportsNativeSearch == true`; `features.video` is required when `supportsNativeEpisodes == true`.
+- `URLSessionSourceHTTPTransport` uses an ephemeral `URLSessionConfiguration` with `httpShouldSetCookies = false` so global `HTTPCookieStorage.shared` never leaks state across modules.
+- Each JS execution enforces a sub-request budget (`maxHTTPRequestsPerExecution`, default `25`) and runs off the main thread.
+
+## Validation Policy
+
+Only syntax and type-level checks (`swiftc -parse`, `swiftc -typecheck`) are run by default. Building and running tests require explicit user approval.

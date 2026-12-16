@@ -18,6 +18,7 @@
 		00AA00000000000000000041 /* BgmComments in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000042 /* BgmComments */; };
 		00AA0000000000000000001E /* BgmSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000012 /* BgmSearch */; };
 		00AA0000000000000000001F /* BgmFavorite in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000013 /* BgmFavorite */; };
+		00AA00000000000000000046 /* BgmSourceParser in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000047 /* BgmSourceParser */; };
 		00AA00000000000000000020 /* BgmSourceModule in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000014 /* BgmSourceModule */; };
 		00AA00000000000000000021 /* BgmSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000015 /* BgmSettings */; };
 /* End PBXBuildFile section */
@@ -36,6 +37,7 @@
 		00AA00000000000000000043 /* BgmComments.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmComments.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA00000000000000000018 /* BgmSearch.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSearch.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA00000000000000000019 /* BgmFavorite.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmFavorite.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000048 /* BgmSourceParser.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSourceParser.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA0000000000000000001A /* BgmSourceModule.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSourceModule.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA0000000000000000001B /* BgmSettings.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSettings.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -51,6 +53,7 @@
 				00AA00000000000000000041 /* BgmComments in Frameworks */,
 				00AA0000000000000000001E /* BgmSearch in Frameworks */,
 				00AA0000000000000000001F /* BgmFavorite in Frameworks */,
+				00AA00000000000000000046 /* BgmSourceParser in Frameworks */,
 				00AA00000000000000000020 /* BgmSourceModule in Frameworks */,
 				00AA00000000000000000021 /* BgmSettings in Frameworks */,
 			);
@@ -106,6 +109,7 @@
 				00AA00000000000000000043 /* BgmComments.framework */,
 				00AA00000000000000000018 /* BgmSearch.framework */,
 				00AA00000000000000000019 /* BgmFavorite.framework */,
+				00AA00000000000000000048 /* BgmSourceParser.framework */,
 				00AA0000000000000000001A /* BgmSourceModule.framework */,
 				00AA0000000000000000001B /* BgmSettings.framework */,
 			);
@@ -132,6 +136,7 @@
 				00AA00000000000000000045 /* PBXTargetDependency */,
 				00AA0000000000000000002B /* PBXTargetDependency */,
 				00AA0000000000000000002C /* PBXTargetDependency */,
+				00AA0000000000000000004A /* PBXTargetDependency */,
 				00AA0000000000000000002D /* PBXTargetDependency */,
 				00AA0000000000000000002E /* PBXTargetDependency */,
 			);
@@ -143,6 +148,7 @@
 				00AA00000000000000000042 /* BgmComments */,
 				00AA00000000000000000012 /* BgmSearch */,
 				00AA00000000000000000013 /* BgmFavorite */,
+				00AA00000000000000000047 /* BgmSourceParser */,
 				00AA00000000000000000014 /* BgmSourceModule */,
 				00AA00000000000000000015 /* BgmSettings */,
 			);
@@ -180,6 +186,7 @@
 				00AA00000000000000000044 /* XCLocalSwiftPackageReference "Modules/BgmComments" */,
 				00AA0000000000000000000C /* XCLocalSwiftPackageReference "Modules/BgmSearch" */,
 				00AA0000000000000000000D /* XCLocalSwiftPackageReference "Modules/BgmFavorite" */,
+				00AA00000000000000000049 /* XCLocalSwiftPackageReference "Modules/BgmSourceParser" */,
 				00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */,
 				00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */,
 			);
@@ -241,6 +248,10 @@
 		00AA0000000000000000002C /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			productRef = 00AA00000000000000000013 /* BgmFavorite */;
+		};
+		00AA0000000000000000004A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000047 /* BgmSourceParser */;
 		};
 		00AA0000000000000000002D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -396,6 +407,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/BgmFavorite;
 		};
+		00AA00000000000000000049 /* XCLocalSwiftPackageReference "Modules/BgmSourceParser" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmSourceParser;
+		};
 		00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/BgmSourceModule;
@@ -436,6 +451,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 00AA0000000000000000000D /* XCLocalSwiftPackageReference "Modules/BgmFavorite" */;
 			productName = BgmFavorite;
+		};
+		00AA00000000000000000047 /* BgmSourceParser */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA00000000000000000049 /* XCLocalSwiftPackageReference "Modules/BgmSourceParser" */;
+			productName = BgmSourceParser;
 		};
 		00AA00000000000000000014 /* BgmSourceModule */ = {
 			isa = XCSwiftPackageProductDependency;

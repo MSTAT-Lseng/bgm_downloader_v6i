@@ -34,6 +34,7 @@ Modules/BgmCalendar/       番剧日历
 Modules/BgmSubjectDetail/  番剧详情
 Modules/BgmSearch/         搜索番剧
 Modules/BgmFavorite/       番剧收藏
+Modules/BgmSourceParser/   搜索源解析器
 Modules/BgmSourceModule/   搜索源模块
 Modules/BgmSettings/       设置功能
 docs/                      English module/architecture docs

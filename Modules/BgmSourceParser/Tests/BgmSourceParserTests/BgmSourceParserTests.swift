@@ -1,0 +1,561 @@
+import CryptoKit
+import Foundation
+import XCTest
+import zlib
+@testable import BgmSourceParser
+
+final class BgmSourceParserTests: XCTestCase {
+
+    // MARK: - YAML & Version Range Tests
+
+    func testYAMLParserSupportsMappingsSequencesBlockScalarsAndFlow() throws {
+        let yaml = """
+        ---
+        name: "示例番剧源"
+        packageName: com.example.anime # inline comment
+        versionName: 1.0
+        versionCode: 3
+        homepageUrl: https://anime.example.com/index#top
+        tags: [anime, "hd, 1080p"]
+        headers: { Referer: "https://anime.example.com/", Accept: "*/*" }
+        description: |-
+          Line one
+          Line two
+        lines:
+          - name: 线路一
+            url: https://anime.example.com/1
+          - name: 线路二
+            url: https://anime.example.com/2
+        ...
+        """
+
+        let parsed = try SourceYAMLParser.parse(yaml)
+        let root = try XCTUnwrap(parsed.objectValue)
+        XCTAssertEqual(root["name"]?.stringValue, "示例番剧源")
+        XCTAssertEqual(root["packageName"]?.stringValue, "com.example.anime")
+        XCTAssertEqual(root["versionName"]?.coercedStringValue, "1.0")
+        XCTAssertEqual(root["versionCode"]?.intValue, 3)
+        XCTAssertEqual(root["homepageUrl"]?.stringValue, "https://anime.example.com/index#top")
+        XCTAssertEqual(root["description"]?.stringValue, "Line one\nLine two")
+        XCTAssertEqual(root["tags"]?.arrayValue?.count, 2)
+        XCTAssertEqual(root["headers"]?.objectValue?["Referer"]?.stringValue, "https://anime.example.com/")
+        XCTAssertEqual(root["lines"]?.arrayValue?.count, 2)
+    }
+
+    func testVersionRangeMatching() throws {
+        let rangeCaret = try XCTUnwrap(SourceVersionRange(parsing: "^1.0.0"))
+        XCTAssertTrue(rangeCaret.contains(SourceSemanticVersion(major: 1, minor: 0, patch: 0)))
+        XCTAssertTrue(rangeCaret.contains(SourceSemanticVersion(major: 1, minor: 9, patch: 4)))
+        XCTAssertFalse(rangeCaret.contains(SourceSemanticVersion(major: 2, minor: 0, patch: 0)))
+
+        let rangeCompound = try XCTUnwrap(SourceVersionRange(parsing: ">=1.0.0 <1.5.0 || ^2.1.0"))
+        XCTAssertTrue(rangeCompound.contains(SourceSemanticVersion(major: 1, minor: 4, patch: 9)))
+        XCTAssertFalse(rangeCompound.contains(SourceSemanticVersion(major: 1, minor: 5, patch: 0)))
+        XCTAssertTrue(rangeCompound.contains(SourceSemanticVersion(major: 2, minor: 3, patch: 0)))
+    }
+
+    // MARK: - Manifest Feature-Chain Validation
+
+    func testManifestRequiresEpisodesWhenNativeSearchIsEnabled() {
+        let yaml = """
+        name: "测试源"
+        packageName: com.example.missingepisodes
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            request:
+              url: "https://example.com/search"
+              method: GET
+              keywordParam: q
+        """
+
+        XCTAssertThrowsError(try SourceManifest.parse(yamlText: yaml)) { error in
+            guard case SourceParserError.invalidManifest(let msg) = error else {
+                return XCTFail("Expected invalidManifest, got \(error)")
+            }
+            XCTAssertTrue(msg.contains("features.episodes"))
+        }
+    }
+
+    func testBrowserOnlySearchModuleDoesNotRequireScriptOrEpisodes() async throws {
+        let yaml = """
+        name: "浏览器跳转源"
+        packageName: com.example.browseronly
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: false
+            request:
+              url: "https://example.com/search"
+              method: POST
+              keywordParam: wd
+              extraParams:
+                cat: anime
+        """
+
+        let zipData = try Self.makeZip(entries: ["manifest.yaml": Data(yaml.utf8)])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(zipData: zipData, storageRegistry: registry)
+        let outcome = try await session.search(keyword: "葬送的芙莉莲")
+
+        guard case .openInBrowser(let action) = outcome else {
+            return XCTFail("Expected .openInBrowser outcome")
+        }
+        XCTAssertEqual(action.method, .post)
+        XCTAssertEqual(action.url.absoluteString, "https://example.com/search")
+        XCTAssertEqual(action.parameters["wd"], "葬送的芙莉莲")
+        XCTAssertEqual(action.parameters["cat"], "anime")
+        XCTAssertNotNil(action.autoSubmittingHTMLForm())
+    }
+
+    // MARK: - Full Native Pipeline, Shared Persistent Storage & Cookie Verification
+
+    func testCookieVerificationAndFullNativePipelineSharePersistentStorage() async throws {
+        let yaml = """
+        name: "完整原生测试源"
+        icon: "icon.png"
+        packageName: com.example.fullnative
+        versionName: "1.2.0"
+        versionCode: 2
+        compatibleParserVersion: ">=1.0.0 <2.0.0"
+        description: "完整三阶段解析与共享存储测试"
+        developer: "BgmDev"
+        updateUrl: "https://example.com/update.yaml"
+        developerUrl: "https://example.com/dev"
+        homepageUrl: "https://example.com"
+        userAgent: "TestAgent/1.0"
+        features:
+          search:
+            supportsNativeSearch: true
+            requiresCookieVerification: true
+            request:
+              url: "https://example.com/search"
+              method: GET
+              keywordParam: q
+            cookieVerification:
+              url: "https://example.com/verify"
+              checkFunction: "verifyCookie"
+          episodes:
+            supportsNativeEpisodes: true
+          video:
+            supportsNativeVideo: true
+        """
+
+        let helperJS = """
+        module.exports = {
+            makeSign: function(path) {
+                return codec.md5(path + ':secret');
+            }
+        };
+        """
+
+        let mainJS = """
+        const helper = require('./helper');
+
+        function verifyCookie(ctx) {
+            return Boolean(ctx.cookies.cf_clearance && ctx.cookies.cf_clearance.length > 3);
+        }
+
+        function parseSearch(ctx) {
+            storage.set('lastKeyword', ctx.keyword);
+            const doc = html.parse(ctx.html, ctx.url);
+            return doc.select('ul.results li a.item').map(function(a) {
+                return {
+                    title: a.text().trim(),
+                    detailUrl: a.absUrl('href')
+                };
+            });
+        }
+
+        function parseEpisodes(ctx) {
+            // Read value persisted during parseSearch
+            const kw = storage.get('lastKeyword');
+            storage.set('seenByEpisodes', kw + ':ok');
+
+            const doc = html.parse(ctx.html, ctx.url);
+            return {
+                lines: doc.select('div.line').map(function(lineEl) {
+                    return {
+                        name: lineEl.attr('data-line'),
+                        groups: lineEl.select('div.group').map(function(groupEl) {
+                            return {
+                                name: groupEl.attr('data-group'),
+                                episodes: groupEl.select('a.ep').map(function(epEl) {
+                                    return {
+                                        title: epEl.text(),
+                                        playPageUrl: epEl.absUrl('href')
+                                    };
+                                })
+                            };
+                        })
+                    };
+                })
+            };
+        }
+
+        function parseVideo(ctx) {
+            const doc = html.parse(ctx.html, ctx.url);
+            const vid = doc.selectFirst('#player').attr('data-vid');
+            const sign = helper.makeSign(vid);
+            const sharedFlag = storage.get('seenByEpisodes');
+            const apiResp = http.post('https://example.com/api/play', {
+                vid: vid,
+                sign: sign,
+                shared: sharedFlag
+            });
+            const payload = apiResp.json();
+            return {
+                url: payload.streamUrl,
+                headers: {
+                    Referer: ctx.url
+                }
+            };
+        }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "demo/manifest.yaml": Data(yaml.utf8),
+            "demo/icon.png": Data([0x89, 0x50, 0x4E, 0x47]),
+            "demo/helper.js": Data(helperJS.utf8),
+            "demo/script.js": Data(mainJS.utf8),
+        ])
+
+        let mockTransport = MockHTTPTransport { spec in
+            let cookieHeader = spec.headers["Cookie"] ?? ""
+            if spec.url.path == "/search" {
+                XCTAssertTrue(cookieHeader.contains("cf_clearance=verified_token"))
+                let html = """
+                <html><body>
+                <ul class="results">
+                  <li><a class="item" href="/subject/101.html">孤独摇滚！</a></li>
+                </ul>
+                </body></html>
+                """
+                return SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: ["Content-Type": "text/html; charset=utf-8"],
+                    rawBody: Data(html.utf8),
+                    decodedBody: html
+                )
+            }
+            if spec.url.path == "/subject/101.html" {
+                let html = """
+                <html><body>
+                <div class="line" data-line="主线路">
+                  <div class="group" data-group="正片">
+                    <a class="ep" href="/play/101-1.html">第01话</a>
+                    <a class="ep" href="/play/101-2.html">第02话</a>
+                  </div>
+                </div>
+                </body></html>
+                """
+                return SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: [:],
+                    rawBody: Data(html.utf8),
+                    decodedBody: html
+                )
+            }
+            if spec.url.path == "/play/101-1.html" {
+                let html = #"<html><body><div id="player" data-vid="v_101_1"></div></body></html>"#
+                return SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: [:],
+                    rawBody: Data(html.utf8),
+                    decodedBody: html
+                )
+            }
+            if spec.url.path == "/api/play" {
+                let bodyText = String(decoding: spec.body ?? Data(), as: UTF8.self)
+                XCTAssertTrue(bodyText.contains("vid=v_101_1"))
+                let json = #"{"streamUrl":"https://cdn.example.com/hls/101-1.m3u8"}"#
+                return SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: ["Content-Type": "application/json"],
+                    rawBody: Data(json.utf8),
+                    decodedBody: json
+                )
+            }
+            throw SourceParserError.networkFailure("Unexpected URL \(spec.url)")
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: mockTransport
+        )
+
+        // 1. Before cookies are stored, search must request WebView cookie verification.
+        let initialOutcome = try await session.search(keyword: "孤独摇滚")
+        guard case .requiresCookieVerification(let challenge) = initialOutcome else {
+            return XCTFail("Expected cookie verification challenge")
+        }
+        XCTAssertEqual(challenge.verificationURL.absoluteString, "https://example.com/verify")
+        XCTAssertEqual(challenge.userAgent, "TestAgent/1.0")
+
+        // 2. Simulate WebView storing verified cookie into persistent store.
+        try session.store.upsertCookie(
+            SourceStoredCookie(name: "cf_clearance", value: "verified_token", domain: "example.com")
+        )
+        let isCookieValid = try await session.verifyStoredCookies()
+        XCTAssertTrue(isCookieValid)
+
+        // 3. Re-run search; native parsing succeeds.
+        let searchOutcome = try await session.search(keyword: "孤独摇滚")
+        guard case .results(let items) = searchOutcome, let firstItem = items.first else {
+            return XCTFail("Expected native search results")
+        }
+        XCTAssertEqual(firstItem.title, "孤独摇滚！")
+        XCTAssertEqual(firstItem.detailURL.absoluteString, "https://example.com/subject/101.html")
+
+        // 4. Fetch episode list; reads storage written by search and writes new state.
+        let episodesOutcome = try await session.fetchEpisodes(detailURL: firstItem.detailURL)
+        guard case .catalog(let catalog) = episodesOutcome else {
+            return XCTFail("Expected episode catalog")
+        }
+        XCTAssertTrue(catalog.hasNamedLines)
+        XCTAssertTrue(catalog.hasNamedGroups)
+        XCTAssertEqual(catalog.lines.first?.name, "主线路")
+        XCTAssertEqual(catalog.lines.first?.groups.first?.name, "正片")
+        XCTAssertEqual(catalog.allEpisodes.count, 2)
+
+        // 5. Resolve playable video stream; reads storage written by episodes & performs follow-up POST.
+        let firstEpisode = try XCTUnwrap(catalog.allEpisodes.first)
+        let videoOutcome = try await session.resolveVideo(playPageURL: firstEpisode.playPageURL)
+        guard case .stream(let stream) = videoOutcome else {
+            return XCTFail("Expected resolved video stream")
+        }
+        XCTAssertEqual(stream.url.absoluteString, "https://cdn.example.com/hls/101-1.m3u8")
+        XCTAssertEqual(stream.headers["Referer"], "https://example.com/play/101-1.html")
+        XCTAssertEqual(session.store.value(forKey: "seenByEpisodes")?.stringValue, "孤独摇滚:ok")
+    }
+
+    // MARK: - Ed25519 Cryptographic Signature & Update Pinning
+
+    func testEd25519DetachedSignatureAndUpdateVerification() throws {
+        let publisherKey = Curve25519.Signing.PrivateKey()
+        let attackerKey = Curve25519.Signing.PrivateKey()
+
+        let v1 = try Self.makeSignedPackage(
+            packageName: "com.example.signed",
+            versionName: "1.0.0",
+            versionCode: 1,
+            privateKey: publisherKey
+        )
+        let v2Valid = try Self.makeSignedPackage(
+            packageName: "com.example.signed",
+            versionName: "1.1.0",
+            versionCode: 2,
+            privateKey: publisherKey
+        )
+        let v2WrongKey = try Self.makeSignedPackage(
+            packageName: "com.example.signed",
+            versionName: "1.1.0",
+            versionCode: 2,
+            privateKey: attackerKey
+        )
+
+        XCTAssertNoThrow(try SourceSignatureVerifier.verifyUpdate(from: v1, to: v2Valid))
+        XCTAssertThrowsError(try SourceSignatureVerifier.verifyUpdate(from: v1, to: v1))
+        XCTAssertThrowsError(try SourceSignatureVerifier.verifyUpdate(from: v1, to: v2WrongKey))
+    }
+
+    // MARK: - Test Helpers
+
+    private static func makeSignedPackage(
+        packageName: String,
+        versionName: String,
+        versionCode: Int,
+        privateKey: Curve25519.Signing.PrivateKey
+    ) throws -> SourcePackage {
+        let pubKeyB64 = privateKey.publicKey.rawRepresentation.base64EncodedString()
+        let manifest = """
+        name: "签名测试源"
+        packageName: "\(packageName)"
+        versionName: "\(versionName)"
+        versionCode: \(versionCode)
+        compatibleParserVersion: "^1.0.0"
+        developer: "Signer"
+        signature: "ed25519:\(pubKeyB64)"
+        features:
+          search:
+            supportsNativeSearch: false
+            request:
+              url: "https://example.com/s"
+              method: GET
+              keywordParam: q
+        """
+        let manifestBytes = Data(manifest.utf8)
+        let digest = SHA256.hash(data: manifestBytes).map { String(format: "%02x", $0) }.joined()
+        let canonical = Data("manifest.yaml\t\(digest)\n".utf8)
+        let signatureB64 = try privateKey.signature(for: canonical).base64EncodedString()
+
+        let zip = try makeZip(entries: [
+            "manifest.yaml": manifestBytes,
+            "SIGNATURE": Data(signatureB64.utf8),
+        ])
+        return try SourcePackage.load(fromZipData: zip)
+    }
+
+    /// Minimal ZIP builder compressing entries with raw Deflate (`zlib`) for self-contained tests.
+    private static func makeZip(entries: [String: Data]) throws -> Data {
+        struct LocalRecord {
+            let nameBytes: [UInt8]
+            let crc: UInt32
+            let compressed: Data
+            let uncompressedSize: UInt32
+            let localOffset: UInt32
+        }
+
+        var archive = Data()
+        var records: [LocalRecord] = []
+
+        for path in entries.keys.sorted() {
+            let raw = entries[path]!
+            let compressed = deflateRaw(raw)
+            let crc = computeCRC(raw)
+            let nameBytes = [UInt8](path.utf8)
+            let localOffset = UInt32(archive.count)
+
+            // Local file header
+            appendUInt32LE(0x04034b50, to: &archive)
+            appendUInt16LE(20, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(8, to: &archive) // deflate
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt32LE(crc, to: &archive)
+            appendUInt32LE(UInt32(compressed.count), to: &archive)
+            appendUInt32LE(UInt32(raw.count), to: &archive)
+            appendUInt16LE(UInt16(nameBytes.count), to: &archive)
+            appendUInt16LE(0, to: &archive)
+            archive.append(contentsOf: nameBytes)
+            archive.append(compressed)
+
+            records.append(
+                LocalRecord(
+                    nameBytes: nameBytes,
+                    crc: crc,
+                    compressed: compressed,
+                    uncompressedSize: UInt32(raw.count),
+                    localOffset: localOffset
+                )
+            )
+        }
+
+        let centralStart = UInt32(archive.count)
+        for rec in records {
+            appendUInt32LE(0x02014b50, to: &archive)
+            appendUInt16LE(20, to: &archive)
+            appendUInt16LE(20, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(8, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt32LE(rec.crc, to: &archive)
+            appendUInt32LE(UInt32(rec.compressed.count), to: &archive)
+            appendUInt32LE(rec.uncompressedSize, to: &archive)
+            appendUInt16LE(UInt16(rec.nameBytes.count), to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt16LE(0, to: &archive)
+            appendUInt32LE(0, to: &archive)
+            appendUInt32LE(rec.localOffset, to: &archive)
+            archive.append(contentsOf: rec.nameBytes)
+        }
+        let centralSize = UInt32(archive.count) - centralStart
+
+        // EOCD
+        appendUInt32LE(0x06054b50, to: &archive)
+        appendUInt16LE(0, to: &archive)
+        appendUInt16LE(0, to: &archive)
+        appendUInt16LE(UInt16(records.count), to: &archive)
+        appendUInt16LE(UInt16(records.count), to: &archive)
+        appendUInt32LE(centralSize, to: &archive)
+        appendUInt32LE(centralStart, to: &archive)
+        appendUInt16LE(0, to: &archive)
+        return archive
+    }
+
+    private static func deflateRaw(_ data: Data) -> Data {
+        var stream = z_stream()
+        _ = deflateInit2_(
+            &stream,
+            Z_DEFAULT_COMPRESSION,
+            Z_DEFLATED,
+            -MAX_WBITS,
+            8,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        defer { deflateEnd(&stream) }
+
+        var out = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        let input = [UInt8](data)
+        input.withUnsafeBufferPointer { inPtr in
+            stream.next_in = UnsafeMutablePointer<Bytef>(mutating: inPtr.baseAddress)
+            stream.avail_in = uInt(input.count)
+            repeat {
+                chunk.withUnsafeMutableBufferPointer { outPtr in
+                    stream.next_out = outPtr.baseAddress
+                    stream.avail_out = uInt(outPtr.count)
+                    _ = zlib.deflate(&stream, Z_FINISH)
+                }
+                let have = chunk.count - Int(stream.avail_out)
+                if have > 0 { out.append(chunk, count: have) }
+            } while stream.avail_out == 0
+        }
+        return out
+    }
+
+    private static func computeCRC(_ data: Data) -> UInt32 {
+        let initial = zlib.crc32(0, nil, 0)
+        return data.withUnsafeBytes { buf in
+            guard let base = buf.bindMemory(to: Bytef.self).baseAddress else { return UInt32(initial) }
+            return UInt32(truncatingIfNeeded: zlib.crc32(initial, base, uInt(data.count)))
+        }
+    }
+
+    private static func appendUInt16LE(_ val: UInt16, to data: inout Data) {
+        data.append(UInt8(val & 0xFF))
+        data.append(UInt8((val >> 8) & 0xFF))
+    }
+
+    private static func appendUInt32LE(_ val: UInt32, to data: inout Data) {
+        data.append(UInt8(val & 0xFF))
+        data.append(UInt8((val >> 8) & 0xFF))
+        data.append(UInt8((val >> 16) & 0xFF))
+        data.append(UInt8((val >> 24) & 0xFF))
+    }
+}
+
+// MARK: - Mock Transport
+
+private struct MockHTTPTransport: SourceHTTPTransport {
+    let handler: @Sendable (SourceHTTPRequestSpec) throws -> SourceHTTPResponseData
+
+    func send(_ spec: SourceHTTPRequestSpec) throws -> SourceHTTPResponseData {
+        try handler(spec)
+    }
+}

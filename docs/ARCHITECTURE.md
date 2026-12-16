@@ -33,6 +33,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmSubjectDetail | Subject detail | [BgmSubjectDetail.md](BgmSubjectDetail.md) |
 | BgmSearch | Bangumi search | [BgmSearch.md](BgmSearch.md) |
 | BgmFavorite | Bangumi favorites | [BgmFavorite.md](BgmFavorite.md) |
+| BgmSourceParser | Search source ZIP/YAML/JS parser engine | [BgmSourceParser.md](BgmSourceParser.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |
 | BgmSettings | App settings | [BgmSettings.md](BgmSettings.md) |
 | BgmLogger | Logging (levels + console output) | [BgmLogger.md](BgmLogger.md) |
