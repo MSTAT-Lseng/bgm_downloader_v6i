@@ -2,8 +2,9 @@
 import BgmSourceParser
 import UIKit
 
-/// Source selection, search results, and episode selection for a subject's watch action.
-public final class SourceWatchViewController: UITableViewController, UISearchBarDelegate {
+/// Watch sheet with source icons, inline search results, and a keyboard-aware bottom search field.
+public final class SourceWatchViewController: UIViewController, UITableViewDataSource, UITableViewDelegate,
+    UISearchBarDelegate, UIAdaptivePresentationControllerDelegate {
     private enum Operation {
         case sources
         case search(String)
@@ -13,7 +14,8 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
 
     private enum Row {
         case source(InstalledSourceRecord)
-        case result(SourceSearchItem)
+        case result(String, SourceSearchItem)
+        case message(String, String)
         case episode(SourceEpisode)
     }
 
@@ -25,6 +27,16 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
     private let store: SourceModuleStore
     private var keyword: String
     private var session: SourceParserSession?
+    private var sources: [InstalledSourceRecord] = []
+    private var sessions: [String: SourceParserSession] = [:]
+    private var results: [String: [SourceSearchItem]] = [:]
+    private var resultKeywords: [String: String] = [:]
+    private var sourceMessages: [String: String] = [:]
+    private var expandedSources: Set<String> = []
+    private var selectedPackageName: String?
+    private var icons: [String: UIImage] = [:]
+    private var iconTasks: [String: Task<Void, Never>] = [:]
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var browserToFlush: SourceBrowserViewController?
     private let initialOperation: Operation
     private var sections: [Section] = []
@@ -42,7 +54,7 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
         self.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         self.store = store
         self.initialOperation = .sources
-        super.init(style: .insetGrouped)
+        super.init(nibName: nil, bundle: nil)
         title = "选择搜索源"
         hidesBottomBarWhenPushed = true
     }
@@ -58,7 +70,7 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
         self.store = store
         self.session = session
         self.initialOperation = operation
-        super.init(style: .insetGrouped)
+        super.init(nibName: nil, bundle: nil)
         self.title = title
         hidesBottomBarWhenPushed = true
     }
@@ -70,24 +82,47 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
 
     deinit {
         task?.cancel()
+        iconTasks.values.forEach { $0.cancel() }
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
         tableView.keyboardDismissMode = .onDrag
         switch initialOperation {
-        case .sources, .search:
+        case .sources:
             searchBar.placeholder = "输入番剧名称"
             searchBar.text = keyword
             searchBar.delegate = self
             searchBar.searchBarStyle = .minimal
             searchBar.autocapitalizationType = .none
-            searchBar.sizeToFit()
-            tableView.tableHeaderView = searchBar
-        case .episodes, .video:
-            break
+            searchBar.searchTextField.adjustsFontForContentSizeCategory = true
+            searchBar.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(searchBar)
+            NSLayoutConstraint.activate([
+                searchBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+                searchBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+                searchBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+                searchBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+                tableView.bottomAnchor.constraint(equalTo: searchBar.topAnchor),
+            ])
+            navigationItem.leftBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close, target: self, action: #selector(close)
+            )
+            navigationController?.presentationController?.delegate = self
+        case .search, .episodes, .video:
+            tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor).isActive = true
         }
 
         statusLabel.font = .preferredFont(forTextStyle: .body)
@@ -114,78 +149,109 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
         run(initialOperation)
     }
 
-    public override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        if case .sources = initialOperation, !isBusy, !sections.isEmpty {
-            run(.sources)
-        }
+    @objc private func close() {
+        cancelPendingWork()
+        dismiss(animated: true)
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        cancelPendingWork()
+    }
+
+    private func cancelPendingWork() {
+        task?.cancel()
+        operationID = UUID()
+        iconTasks.values.forEach { $0.cancel() }
     }
 
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if navigationController?.viewControllers.contains(where: { $0 === self }) != true
             || navigationController?.isBeingDismissed == true {
-            task?.cancel()
-            operationID = UUID()
+            cancelPendingWork()
         }
     }
 
-    public override func numberOfSections(in tableView: UITableView) -> Int {
+    public func numberOfSections(in tableView: UITableView) -> Int {
         sections.count
     }
 
-    public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         sections[section].rows.count
     }
 
-    public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         sections[section].title
     }
 
-    public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard case .sources = initialOperation else { return nil }
-        return "按优先级显示已启用的搜索源。可修改上方番剧名称，再选择搜索源。"
-    }
-
-    public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "WatchRow")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "WatchRow")
         var content = cell.defaultContentConfiguration()
+        cell.accessoryView = nil
+        cell.accessoryType = .disclosureIndicator
+        cell.selectionStyle = .default
+        cell.accessibilityValue = nil
+        cell.accessibilityHint = nil
         switch sections[indexPath.section].rows[indexPath.row] {
         case .source(let record):
             content.text = record.name
-            content.secondaryText = record.capabilities.badgeTitles.joined(separator: " · ")
-        case .result(let item):
+            content.directionalLayoutMargins.leading = 16
+            content.imageToTextPadding = 12
+            content.image = icons[record.packageName] ?? SourceIconLoader.shared.cachedImage(for: record)
+                ?? UIImage(systemName: "globe")
+            content.imageProperties.maximumSize = CGSize(width: 32, height: 32)
+            content.imageProperties.reservedLayoutSize = CGSize(width: 32, height: 32)
+            content.imageProperties.cornerRadius = 6
+            cell.accessoryType = .none
+            cell.accessoryView = UIImageView(image: UIImage(systemName:
+                expandedSources.contains(record.packageName) ? "chevron.down" : "chevron.right"
+            ))
+            cell.accessoryView?.tintColor = .tertiaryLabel
+            cell.accessibilityValue = expandedSources.contains(record.packageName) ? "已展开" : "已收起"
+            cell.accessibilityHint = "展开或收起搜索结果"
+        case .result(_, let item):
             content.text = item.title
-            content.secondaryText = item.detailURL.host
+            content.directionalLayoutMargins.leading = 76
+        case .message(_, let message):
+            content.text = message
+            content.textProperties.color = .secondaryLabel
+            content.directionalLayoutMargins.leading = 76
+            cell.accessoryType = .none
         case .episode(let episode):
             content.text = episode.title
         }
         content.textProperties.numberOfLines = 0
         content.secondaryTextProperties.numberOfLines = 0
         cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
         return cell
     }
 
-    public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard !isBusy else { return }
         switch sections[indexPath.section].rows[indexPath.row] {
         case .source(let record):
             guard updateKeyword() else { return }
+            selectedPackageName = record.packageName
+            if expandedSources.contains(record.packageName), resultKeywords[record.packageName] == keyword {
+                expandedSources.remove(record.packageName)
+                rebuildSourceSections()
+            } else if results[record.packageName] != nil, resultKeywords[record.packageName] == keyword {
+                expandedSources.insert(record.packageName)
+                rebuildSourceSections()
+            } else {
+                run(.search(record.packageName))
+            }
+        case .message(let packageName, _):
+            guard updateKeyword() else { return }
+            run(.search(packageName))
+        case .result(let packageName, let item):
+            guard let resultSession = sessions[packageName] else { return }
             let controller = SourceWatchViewController(
                 keyword: keyword,
                 store: store,
-                operation: .search(record.packageName),
-                title: record.name
-            )
-            navigationController?.pushViewController(controller, animated: true)
-        case .result(let item):
-            let controller = SourceWatchViewController(
-                keyword: keyword,
-                store: store,
-                session: session,
+                session: resultSession,
                 operation: .episodes(item.detailURL),
                 title: item.title
             )
@@ -197,9 +263,57 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
 
     public func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
         guard !isBusy, updateKeyword() else { return }
-        if case .search(let packageName) = initialOperation {
+        if let packageName = selectedPackageName {
             run(.search(packageName))
         }
+    }
+
+    public func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        // Hide results as soon as the query changes so a result always belongs to the visible keyword.
+        results.removeAll()
+        resultKeywords.removeAll()
+        sourceMessages.removeAll()
+        expandedSources.removeAll()
+        rebuildSourceSections()
+    }
+
+    private func rebuildSourceSections() {
+        sections = sources.map { record in
+            let packageName = record.packageName
+            var rows: [Row] = [.source(record)]
+            if expandedSources.contains(packageName) {
+                rows += (results[packageName] ?? []).map { .result(packageName, $0) }
+                if let message = sourceMessages[packageName] {
+                    rows.append(.message(packageName, message))
+                }
+            }
+            return Section(title: nil, rows: rows)
+        }
+        tableView.reloadData()
+        updateBackground()
+    }
+
+    private func loadSourceIcons() {
+        for record in sources where iconTasks[record.packageName] == nil {
+            let store = self.store
+            iconTasks[record.packageName] = Task { @MainActor [weak self] in
+                let image = await SourceIconLoader.shared.loadIcon(for: record, from: store)
+                guard !Task.isCancelled, let self, let image else { return }
+                self.icons[record.packageName] = image
+                if let section = self.sources.firstIndex(where: { $0.packageName == record.packageName }),
+                   let cell = self.tableView.cellForRow(at: IndexPath(row: 0, section: section)),
+                   var content = cell.contentConfiguration as? UIListContentConfiguration {
+                    content.image = image
+                    cell.contentConfiguration = content
+                }
+            }
+        }
+    }
+
+    private func showSourceMessage(_ message: String, for operation: Operation) {
+        guard case .search(let packageName) = operation else { return }
+        sourceMessages[packageName] = message
+        rebuildSourceSections()
     }
 
     private func updateKeyword() -> Bool {
@@ -221,9 +335,12 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
         let id = UUID()
         operationID = id
         retryOperation = operation
-        if case .search = operation {
-            sections = []
-            tableView.reloadData()
+        if case .search(let packageName) = operation {
+            selectedPackageName = packageName
+            expandedSources.insert(packageName)
+            results[packageName] = nil
+            resultKeywords[packageName] = keyword
+            showSourceMessage("正在搜索…", for: operation)
         }
         isBusy = true
         tableView.allowsSelection = false
@@ -257,7 +374,9 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
                 case .sources:
                     let records = try await self.store.listSources(onlyEnabled: true)
                     try Task.checkCancellation()
-                    self.sections = records.isEmpty ? [] : [Section(title: nil, rows: records.map(Row.source))]
+                    self.sources = records
+                    self.rebuildSourceSections()
+                    self.loadSourceIcons()
                     self.statusLabel.text = "暂无已启用的搜索源\n请在“源”标签页导入并启用搜索源，然后重新加载。"
                     self.retryButton.setTitle("重新加载", for: .normal)
                     self.retryButton.isHidden = !records.isEmpty
@@ -266,18 +385,20 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
                         throw SourceModuleError.sourceNotFound(packageName)
                     }
                     try Task.checkCancellation()
-                    if self.session?.package.manifest.versionCode != record.versionCode {
-                        self.session = try await self.store.makeSession(forPackageName: packageName)
+                    if self.sessions[packageName]?.package.manifest.versionCode != record.versionCode {
+                        self.sessions[packageName] = try await self.store.makeSession(forPackageName: packageName)
                     }
                     try Task.checkCancellation()
-                    guard let session = self.session else { return }
+                    guard let session = self.sessions[packageName] else { return }
                     let outcome = try await session.search(keyword: self.keyword)
                     try Task.checkCancellation()
                     switch outcome {
                     case .results(let items):
-                        self.sections = items.isEmpty ? [] : [Section(title: "搜索结果", rows: items.map(Row.result))]
-                        self.statusLabel.text = "未找到相关番剧\n请修改上方名称后重新搜索，或返回选择其他源。"
+                        self.results[packageName] = items
+                        self.sourceMessages[packageName] = items.isEmpty ? "未找到相关番剧，点击重试或修改下方名称。" : nil
+                        self.rebuildSourceSections()
                     case .openInBrowser(let action):
+                        self.showSourceMessage("点击重新搜索", for: operation)
                         self.showBrowser(action, session: session, title: record.name)
                     case .requiresCookieVerification(let challenge):
                         self.verify(challenge, session: session, retrying: operation, allowed: allowsVerification)
@@ -332,7 +453,9 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
                 self.statusLabel.text = error.localizedDescription
                 self.retryButton.setTitle("重试", for: .normal)
                 self.retryButton.isHidden = false
-                if !self.sections.isEmpty, self.navigationController?.topViewController === self {
+                if case .search = operation {
+                    self.showSourceMessage("\(error.localizedDescription)\n点击重试", for: operation)
+                } else if !self.sections.isEmpty, self.navigationController?.topViewController === self {
                     let alert = UIAlertController(title: "加载失败", message: error.localizedDescription, preferredStyle: .alert)
                     alert.addAction(UIAlertAction(title: "取消", style: .cancel))
                     alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
@@ -380,9 +503,10 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
         statusLabel.text = allowed ? "需要完成安全验证后才能继续。" : "搜索源仍要求安全验证，请重试验证或选择其他搜索源。"
         retryButton.setTitle("继续验证", for: .normal)
         retryButton.isHidden = false
+        showSourceMessage("\(statusLabel.text ?? "需要安全验证")\n点击继续验证", for: operation)
         // A source can report valid cookies and immediately challenge again. Require a manual retry then.
         guard allowed else {
-            if !sections.isEmpty {
+            if !sections.isEmpty, case .episodes = initialOperation {
                 let alert = UIAlertController(title: "仍需安全验证", message: statusLabel.text, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "取消", style: .cancel))
                 alert.addAction(UIAlertAction(title: "继续验证", style: .default) { [weak self] _ in
@@ -403,6 +527,7 @@ public final class SourceWatchViewController: UITableViewController, UISearchBar
             self.run(operation, allowsVerification: false)
         }
         let navigation = UINavigationController(rootViewController: controller)
+        navigation.modalPresentationStyle = .fullScreen
         navigation.isModalInPresentation = true
         present(navigation, animated: true)
     }

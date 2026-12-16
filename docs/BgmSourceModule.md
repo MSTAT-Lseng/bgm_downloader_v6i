@@ -14,7 +14,7 @@ Manages installed `.zip` search source modules on device:
 - Launching `SourceCookieVerificationViewController` for captcha/cookie verification and clearing per-source persistent storage/cookies.
 - Checking `updateUrl` YAML update manifests, verifying optional `sha256` checksums and publisher signatures (`SourceSignatureVerifier.verifyUpdate`), and upgrading installed modules while preserving `isEnabled`, sort order, and persistent storage.
 - Uninstalling modules (removing the `.zip` archive, cached icon, and associated `SourcePersistentStore` data).
-- Supporting the subject detail watch action: select an enabled source in priority order, search by an editable subject title, choose a result and grouped episode, and open the resolved video or browser fallback. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry.
+- Supporting the subject detail watch action in a medium/large bottom sheet. Source rows show an icon and name; tapping a source expands indented search results directly below it. The editable keyword stays pinned to the bottom above the safe area or keyboard. Tapping a source again collapses its results; changing the keyword clears previous results, and submitting searches the last selected source. Result selection continues to grouped episodes and video or browser fallback. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry.
 
 ## Structure
 
@@ -29,7 +29,7 @@ Manages installed `.zip` search source modules on device:
   - `SourceModuleCell.swift` — Single-column source row with icon, metadata, capability badges, and enable switch.
   - `SourceManagementViewController.swift` — Entry view controller for the `源` tab (import menu, drag-to-reorder mode, swipe actions, empty state).
   - `SourceDetailViewController.swift` — Inset-grouped detail controller for inspecting metadata, triggering Cookie verification, checking updates, clearing persistent storage, or uninstalling.
-  - `SourceWatchViewController.swift` — Source selection, editable keyword search, result and episode selection, and verification/retry flow.
+  - `SourceWatchViewController.swift` — Bottom-sheet source selection with cached icons, per-source sessions and inline results, a keyboard-aware bottom search field, episode selection, and verification/retry flow.
   - `SourceBrowserViewController.swift` — Isolated WebKit browser/media view preserving HTTP request method, headers, body, and per-source cookies. Resolved streams use WebKit playback; supported formats depend on iOS WebKit, and arbitrary request headers are only supplied on the initial navigation.
 - `Modules/BgmSourceModule/Tests/BgmSourceModuleTests/` — Install, reorder, toggle, storage cleanup, uninstall, and signed remote YAML update tests.
 
@@ -62,7 +62,7 @@ Manages installed `.zip` search source modules on device:
   - `performUpdate(for:using:in:) async throws -> SourceInstallOutcome`
 - `SourceManagementViewController(store:updateClient:)` — Root UI for the `源` tab; exposes `reloadSources()` and `importSource(fromLocalFileURL:)`.
 - `SourceDetailViewController(record:store:updateClient:onDidUpdateRecord:onDidUninstall:)` — Detail and maintenance UI for one installed source.
-- `SourceWatchViewController(keyword:store:)` — Watch flow entry. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced.
+- `SourceWatchViewController(keyword:store:)` — Watch flow entry, presented by the App target inside a navigation controller using `.pageSheet` with medium/large detents, a grabber, and a close button. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced.
 
 ## Validation Policy
 

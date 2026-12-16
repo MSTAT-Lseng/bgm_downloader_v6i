@@ -137,13 +137,20 @@ final class MainTabBarController: UITabBarController {
             onWatchTapped: { [weak self] detail in
                 guard let self, let detailVC = detailViewControllerRef,
                       let navigation = detailVC.navigationController,
-                      navigation.topViewController === detailVC else { return }
+                      navigation.topViewController === detailVC,
+                      detailVC.presentedViewController == nil else { return }
                 let keyword = detail?.displayTitle ?? preview?.title ?? ""
                 let watchController = SourceWatchViewController(
                     keyword: keyword,
                     store: self.sourceModuleStore
                 )
-                navigation.pushViewController(watchController, animated: true)
+                let sheetNavigation = UINavigationController(rootViewController: watchController)
+                sheetNavigation.modalPresentationStyle = .pageSheet
+                if let sheet = sheetNavigation.sheetPresentationController {
+                    sheet.detents = [.medium(), .large()]
+                    sheet.prefersGrabberVisible = true
+                }
+                detailVC.present(sheetNavigation, animated: true)
             }
         )
         detailViewControllerRef = detailViewController
