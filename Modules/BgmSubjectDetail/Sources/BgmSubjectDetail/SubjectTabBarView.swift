@@ -39,7 +39,7 @@ final class SubjectTabBarView: UIView {
     private static let barHeight: CGFloat = 44
     private static let indicatorWidth: CGFloat = 28
     private static let indicatorHeight: CGFloat = 3
-    private static let horizontalInset: CGFloat = 20
+    private static let horizontalInset: CGFloat = 32
 
     var onSelectTab: ((SubjectDetailTab) -> Void)?
 

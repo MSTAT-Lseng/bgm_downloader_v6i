@@ -52,6 +52,8 @@ private final class CommentEmojiLoader {
 
 /// Displays one `BangumiComment` as a self-sizing card inside the comments panel.
 final class CommentCardView: UIView {
+    private static let contentInset: CGFloat = 8
+
     var onOpenUserProfile: ((URL) -> Void)?
 
     private var userURL = ""
@@ -141,15 +143,16 @@ final class CommentCardView: UIView {
     /// Height derives from the content stack at the current width, so a vertical
     /// stack of cards can size each card correctly (including multiline text).
     override var intrinsicContentSize: CGSize {
-        // The content stack is inset 12pt on each side; measure at that width
-        // so multiline text wraps exactly as it will in the real layout.
-        let width = bounds.width > 0 ? bounds.width - 24 : 351
+        // Use the same insets as the constraints so multiline text wraps
+        // exactly as it will in the real layout.
+        let totalInset = Self.contentInset * 2
+        let width = (bounds.width > 0 ? bounds.width : 375) - totalInset
         let fitting = contentStackView.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.noIntrinsicMetric),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .defaultLow
         )
-        return CGSize(width: UIView.noIntrinsicMetric, height: fitting.height + 24)
+        return CGSize(width: UIView.noIntrinsicMetric, height: fitting.height + totalInset)
     }
 
     override func layoutSubviews() {
@@ -216,10 +219,10 @@ final class CommentCardView: UIView {
         contentStackView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentStackView)
         NSLayoutConstraint.activate([
-            contentStackView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            contentStackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            contentStackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            contentStackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            contentStackView.topAnchor.constraint(equalTo: topAnchor, constant: Self.contentInset),
+            contentStackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset),
+            contentStackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.contentInset),
+            contentStackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.contentInset),
         ])
     }
 

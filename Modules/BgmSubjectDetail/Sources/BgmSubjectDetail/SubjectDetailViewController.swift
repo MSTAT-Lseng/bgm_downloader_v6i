@@ -153,6 +153,7 @@ public final class SubjectDetailViewController: UIViewController {
     private var headerTopConstraint: NSLayoutConstraint?
     private var backdropTopConstraint: NSLayoutConstraint?
     private var contentBottomConstraint: NSLayoutConstraint?
+    private var tabContentTopConstraint: NSLayoutConstraint?
 
     // MARK: - Scroll & Backdrop
 
@@ -720,6 +721,12 @@ public final class SubjectDetailViewController: UIViewController {
         )
         contentBottomConstraint = contentBottom
 
+        let tabContentTop = tabContentStackView.topAnchor.constraint(
+            equalTo: tabBarView.bottomAnchor,
+            constant: tabBarView.selectedTab == .comments ? 6 : 18
+        )
+        tabContentTopConstraint = tabContentTop
+
         let coverProportionalWidth = coverContainerView.widthAnchor.constraint(
             equalTo: heroRowView.widthAnchor,
             multiplier: Self.coverWidthRatio
@@ -820,7 +827,7 @@ public final class SubjectDetailViewController: UIViewController {
             tabBarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             tabBarView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
 
-            tabContentStackView.topAnchor.constraint(equalTo: tabBarView.bottomAnchor, constant: 18),
+            tabContentTop,
             tabContentStackView.leadingAnchor.constraint(
                 equalTo: contentView.leadingAnchor,
                 constant: Self.horizontalInset
@@ -1161,6 +1168,8 @@ public final class SubjectDetailViewController: UIViewController {
     }
 
     private func updateVisibleTabContent(for tab: SubjectDetailTab) {
+        tabContentTopConstraint?.constant = tab == .comments ? 6 : 18
+
         switch tab {
         case .overview:
             placeholderTabView.isHidden = true
