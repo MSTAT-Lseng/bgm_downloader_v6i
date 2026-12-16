@@ -16,6 +16,7 @@ public final class SourceDetailViewController: UITableViewController {
     private enum BasicRow {
         case summaryHeader
         case packageName
+        case developer
         case version
         case compatibleParser
         case signature
@@ -94,7 +95,7 @@ public final class SourceDetailViewController: UITableViewController {
     // MARK: - Section & Row Layout
 
     private var basicRows: [BasicRow] {
-        [.summaryHeader, .packageName, .version, .compatibleParser, .signature, .enabledToggle]
+        [.summaryHeader, .packageName, .developer, .version, .compatibleParser, .signature, .enabledToggle]
     }
 
     private var capabilityRows: [CapabilityRow] {
@@ -169,13 +170,10 @@ public final class SourceDetailViewController: UITableViewController {
             var content = cell.defaultContentConfiguration()
             content.text = record.name
             content.textProperties.font = .preferredFont(forTextStyle: .title3)
+            content.textProperties.numberOfLines = 1
 
             let intro = record.description.trimmingCharacters(in: .whitespacesAndNewlines)
-            if intro.isEmpty {
-                content.secondaryText = "开发者：\(record.developer)"
-            } else {
-                content.secondaryText = "开发者：\(record.developer)\n\(intro)"
-            }
+            content.secondaryText = intro.isEmpty ? nil : intro
             content.secondaryTextProperties.font = .preferredFont(forTextStyle: .subheadline)
             content.secondaryTextProperties.color = .secondaryLabel
             content.secondaryTextProperties.numberOfLines = 0
@@ -192,24 +190,26 @@ public final class SourceDetailViewController: UITableViewController {
             return cell
 
         case .packageName:
-            return makeKeyValueCell(
+            return makeInlineKeyValueCell(
                 title: "包名",
                 value: record.packageName,
                 selectable: true,
                 hint: "点击复制包名"
             )
 
+        case .developer:
+            return makeInlineKeyValueCell(title: "开发者", value: record.developer)
+
         case .version:
-            return makeKeyValueCell(
+            return makeInlineKeyValueCell(
                 title: "模块版本",
-                value: "\(record.versionName)（版本代码 \(record.versionCode)）"
+                value: record.versionName
             )
 
         case .compatibleParser:
-            let compatStatus = record.isCompatible() ? "兼容当前引擎 v\(BgmSourceParser.version)" : "不兼容当前引擎 v\(BgmSourceParser.version)"
-            return makeKeyValueCell(
+            return makeInlineKeyValueCell(
                 title: "兼容解析器版本",
-                value: "\(record.compatibleParserVersion)（\(compatStatus)）",
+                value: record.compatibleParserVersion,
                 valueColor: record.isCompatible() ? .secondaryLabel : .systemRed
             )
 
@@ -241,19 +241,16 @@ public final class SourceDetailViewController: UITableViewController {
         let caps = record.capabilities
         switch row {
         case .search:
-            return makeKeyValueCell(
-                title: "搜索功能",
-                value: caps.supportsNativeSearch ? "原生搜索解析" : "浏览器跳转搜索"
+            return makeCapabilityCell(
+                title: "原生搜索",
+                isSupported: caps.supportsNativeSearch
             )
 
         case .cookieRequirement:
-            let valueText: String
-            if !caps.supportsNativeSearch {
-                valueText = "不适用（网页搜索）"
-            } else {
-                valueText = caps.requiresCookieVerification ? "需要 Cookie 验证" : "无需 Cookie 验证"
-            }
-            return makeKeyValueCell(title: "Cookie 验证", value: valueText)
+            return makeCapabilityCell(
+                title: "需要 Cookie 验证",
+                isSupported: caps.supportsNativeSearch && caps.requiresCookieVerification
+            )
 
         case .performCookieVerification:
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -267,22 +264,16 @@ public final class SourceDetailViewController: UITableViewController {
             return cell
 
         case .episodes:
-            let valueText: String
-            if !caps.supportsNativeSearch {
-                valueText = "未启用（搜索阶段已跳转浏览器）"
-            } else {
-                valueText = caps.supportsNativeEpisodes ? "原生剧集列表解析" : "浏览器跳转选集"
-            }
-            return makeKeyValueCell(title: "剧集列表解析", value: valueText)
+            return makeCapabilityCell(
+                title: "原生选集",
+                isSupported: caps.supportsNativeSearch && caps.supportsNativeEpisodes
+            )
 
         case .video:
-            let valueText: String
-            if !caps.supportsNativeSearch || !caps.supportsNativeEpisodes {
-                valueText = "未启用（前置阶段已跳转浏览器）"
-            } else {
-                valueText = caps.supportsNativeVideo ? "原生视频流解析" : "浏览器跳转观看"
-            }
-            return makeKeyValueCell(title: "视频链接解析", value: valueText)
+            return makeCapabilityCell(
+                title: "原生视频解析",
+                isSupported: caps.supportsNativeSearch && caps.supportsNativeEpisodes && caps.supportsNativeVideo
+            )
         }
     }
 
@@ -359,6 +350,53 @@ public final class SourceDetailViewController: UITableViewController {
             cell.contentConfiguration = content
             return cell
         }
+    }
+
+    private func makeCapabilityCell(title: String, isSupported: Bool) -> UITableViewCell {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        var content = cell.defaultContentConfiguration()
+        content.text = title
+        content.textProperties.font = .preferredFont(forTextStyle: .body)
+        content.textProperties.numberOfLines = 1
+        cell.contentConfiguration = content
+
+        let symbol = UIImage(systemName: isSupported ? "checkmark" : "xmark",
+                             withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+        let statusView = UIImageView(image: symbol)
+        statusView.tintColor = isSupported ? .systemGreen : .secondaryLabel
+        statusView.isAccessibilityElement = false
+        cell.accessoryView = statusView
+        cell.isAccessibilityElement = true
+        cell.accessibilityLabel = title
+        cell.accessibilityValue = isSupported ? "是" : "否"
+        return cell
+    }
+
+    private func makeInlineKeyValueCell(
+        title: String,
+        value: String,
+        valueColor: UIColor = .secondaryLabel,
+        selectable: Bool = false,
+        hint: String? = nil
+    ) -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+        cell.selectionStyle = selectable ? .default : .none
+        var content = UIListContentConfiguration.valueCell()
+        content.prefersSideBySideTextAndSecondaryText = true
+        content.text = title
+        content.textProperties.font = .preferredFont(forTextStyle: .body)
+        content.textProperties.numberOfLines = 1
+        content.secondaryText = value
+        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .body)
+        content.secondaryTextProperties.color = valueColor
+        content.secondaryTextProperties.numberOfLines = 1
+        content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
+        cell.contentConfiguration = content
+        cell.accessibilityLabel = title
+        cell.accessibilityValue = value
+        cell.accessibilityHint = hint
+        return cell
     }
 
     private func makeKeyValueCell(

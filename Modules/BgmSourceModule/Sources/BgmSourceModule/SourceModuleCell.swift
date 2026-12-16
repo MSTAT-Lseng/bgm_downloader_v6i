@@ -1,7 +1,7 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Table view cell displaying an installed search source with its icon, version/developer subtitle,
+/// Table view cell displaying an installed search source with its icon, developer/version subtitle,
 /// capability pills, and an enable/disable switch.
 final class SourceModuleCell: UITableViewCell {
     static let reuseIdentifier = "SourceModuleCell"
@@ -141,7 +141,7 @@ final class SourceModuleCell: UITableViewCell {
         representedPackageName = record.packageName
 
         nameLabel.text = record.name
-        metaLabel.text = "v\(record.versionName) · \(record.developer) · \(record.packageName)"
+        metaLabel.text = "\(record.developer) · v\(record.versionName)"
 
         let trimmedDesc = record.description.trimmingCharacters(in: .whitespacesAndNewlines)
         descriptionLabel.text = trimmedDesc
