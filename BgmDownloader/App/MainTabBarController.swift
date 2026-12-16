@@ -133,6 +133,17 @@ final class MainTabBarController: UITabBarController {
                     detail: detail,
                     preview: preview
                 )
+            },
+            onWatchTapped: { [weak self] detail in
+                guard let self, let detailVC = detailViewControllerRef,
+                      let navigation = detailVC.navigationController,
+                      navigation.topViewController === detailVC else { return }
+                let keyword = detail?.displayTitle ?? preview?.title ?? ""
+                let watchController = SourceWatchViewController(
+                    keyword: keyword,
+                    store: self.sourceModuleStore
+                )
+                navigation.pushViewController(watchController, animated: true)
             }
         )
         detailViewControllerRef = detailViewController

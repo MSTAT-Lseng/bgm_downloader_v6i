@@ -1484,7 +1484,6 @@ public final class SubjectDetailViewController: UIViewController {
 
     @objc
     private func handleWatchTapped() {
-        // TODO: Connect watch/source flow when playback or resource search is implemented.
         onWatchTapped?(subject)
     }
 
