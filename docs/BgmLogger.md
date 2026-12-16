@@ -44,6 +44,10 @@ automatic age/size retention, plus an interactive UIKit log viewer.
 - The viewer decodes 100 matching entries per page, newest first, and appends the
   next page when the table reaches its bottom. Concurrent page requests are gated;
   refresh and filter changes cancel and invalidate older requests.
+- The loading footer keeps a fixed height. Pages ready during a drag or
+  deceleration are buffered until scrolling ends, so row insertion does not
+  interrupt native momentum or bounce. Refresh and filter changes discard any
+  buffered page together with the previous request.
 - An immutable snapshot uses memory-mapped JSONL data where supported. Initial
   loading scans lightweight metadata to preserve timestamp/UUID ordering, total
   counts, and the complete module menu; it does not retain every decoded message.

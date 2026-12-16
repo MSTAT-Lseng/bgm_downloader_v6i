@@ -69,6 +69,14 @@ final class LogEntryCell: UITableViewCell {
         return label
     }()
 
+    private let bottomSeparatorView: UIView = {
+        let view = UIView()
+        view.backgroundColor = .systemGray2
+        view.isUserInteractionEnabled = false
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
+
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         setupViews()
@@ -94,8 +102,14 @@ final class LogEntryCell: UITableViewCell {
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         contentView.addSubview(contentStack)
+        addSubview(bottomSeparatorView)
 
         NSLayoutConstraint.activate([
+            bottomSeparatorView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            bottomSeparatorView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomSeparatorView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottomSeparatorView.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)),
+
             levelBadgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 22),
             levelBadgeLabel.heightAnchor.constraint(equalToConstant: 18),
 

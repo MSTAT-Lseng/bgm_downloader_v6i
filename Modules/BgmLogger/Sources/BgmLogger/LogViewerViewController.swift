@@ -17,6 +17,13 @@ public final class LogViewerViewController: UIViewController {
     private var nextOffset: Int? = 0
     private var isLoading = false
     private var loadGeneration = UUID()
+    private var pendingPage: PendingPage?
+
+    private struct PendingPage {
+        let snapshot: LogReadSnapshot
+        let page: LogReadSnapshot.Page
+        let selectedModule: String?
+    }
 
     private var selectedLevel: LogLevel? // `nil` means all levels
     private var selectedModule: String?  // `nil` means all modules
@@ -128,6 +135,8 @@ public final class LogViewerViewController: UIViewController {
         view.backgroundColor = .systemBackground
         view.rowHeight = UITableView.automaticDimension
         view.estimatedRowHeight = 84
+        // Cells draw only a bottom separator, avoiding the table's extra top rule.
+        view.separatorStyle = .none
         view.keyboardDismissMode = .onDrag
         view.dataSource = self
         view.delegate = self
@@ -194,6 +203,11 @@ public final class LogViewerViewController: UIViewController {
         rebuildModuleFilterMenu()
         updateBarButtonStates()
         reloadLogs()
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyPendingPageIfIdle()
     }
 
     // MARK: - Setup
@@ -271,6 +285,8 @@ public final class LogViewerViewController: UIViewController {
     private func setupTableView() {
         refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
         tableView.refreshControl = refreshControl
+        // Keep the scrollable height stable when starting or stopping the spinner.
+        tableView.tableFooterView = loadingFooter
 
         let emptyContainer = UIView()
         emptyContainer.addSubview(emptyLabel)
@@ -371,6 +387,7 @@ public final class LogViewerViewController: UIViewController {
         exportTask?.cancel()
         isExporting = false
         loadGeneration = UUID()
+        pendingPage = nil
         isLoading = false
         nextOffset = 0
         filteredEntries = []
@@ -383,7 +400,6 @@ public final class LogViewerViewController: UIViewController {
         guard !isLoading, let offset = nextOffset else { return }
         isLoading = true
         loadingIndicator.startAnimating()
-        tableView.tableFooterView = loadingFooter
         updateSummaryText()
         updateEmptyState()
         updateBarButtonStates()
@@ -407,32 +423,48 @@ public final class LogViewerViewController: UIViewController {
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.loadGeneration == generation else { return }
-                self.snapshot = loadedSnapshot
-                self.totalDiskBytes = loadedSnapshot.totalDiskBytes
-                self.availableModules = loadedSnapshot.availableModules
-                self.selectedModule = effectiveQuery.module
-                self.nextOffset = page.nextOffset
                 self.loadTask = nil
-                self.loadingIndicator.stopAnimating()
-                self.tableView.tableFooterView = nil
-                self.rebuildModuleFilterMenu()
-                let firstNewRow = self.filteredEntries.count
-                self.filteredEntries.append(contentsOf: page.entries)
-                if firstNewRow == 0 {
-                    self.tableView.reloadData()
-                } else if !page.entries.isEmpty {
-                    let paths = (firstNewRow..<self.filteredEntries.count).map { IndexPath(row: $0, section: 0) }
-                    self.tableView.insertRows(at: paths, with: .none)
-                }
-                self.refreshControl.endRefreshing()
-                self.tableView.layoutIfNeeded()
-                self.isLoading = false
-                self.updateSummaryText()
-                self.updateEmptyState()
-                self.updateBarButtonStates()
-                self.loadMoreIfAtBottom()
+                self.pendingPage = PendingPage(
+                    snapshot: loadedSnapshot, page: page, selectedModule: effectiveQuery.module
+                )
+                self.applyPendingPageIfIdle()
             }
         }
+    }
+
+    private func applyPendingPageIfIdle() {
+        // UITableView updates can cancel deceleration or clamp a bouncing offset.
+        // Keep the completed page buffered until the user's scroll finishes naturally.
+        guard !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating,
+              let pendingPage else { return }
+        self.pendingPage = nil
+        snapshot = pendingPage.snapshot
+        totalDiskBytes = pendingPage.snapshot.totalDiskBytes
+        availableModules = pendingPage.snapshot.availableModules
+        selectedModule = pendingPage.selectedModule
+        nextOffset = pendingPage.page.nextOffset
+        loadingIndicator.stopAnimating()
+        rebuildModuleFilterMenu()
+
+        let firstNewRow = filteredEntries.count
+        filteredEntries.append(contentsOf: pendingPage.page.entries)
+        if firstNewRow == 0 {
+            tableView.reloadData()
+        } else if !pendingPage.page.entries.isEmpty {
+            let paths = (firstNewRow..<filteredEntries.count).map { IndexPath(row: $0, section: 0) }
+            UIView.performWithoutAnimation {
+                tableView.insertRows(at: paths, with: .none)
+            }
+        }
+        if refreshControl.isRefreshing {
+            refreshControl.endRefreshing()
+        }
+        tableView.layoutIfNeeded()
+        isLoading = false
+        updateSummaryText()
+        updateEmptyState()
+        updateBarButtonStates()
+        loadMoreIfAtBottom()
     }
 
     private func loadMoreIfAtBottom() {
@@ -580,6 +612,20 @@ extension LogViewerViewController: UISearchResultsUpdating {
 extension LogViewerViewController: UITableViewDataSource, UITableViewDelegate {
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         loadMoreIfAtBottom()
+    }
+
+    public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            applyPendingPageIfIdle()
+        }
+    }
+
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        applyPendingPageIfIdle()
+    }
+
+    public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        applyPendingPageIfIdle()
     }
 
     public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
