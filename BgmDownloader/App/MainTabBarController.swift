@@ -136,6 +136,9 @@ final class MainTabBarController: UITabBarController {
             UIApplication.shared.open(url)
         }
         detailViewController.commentsView = commentsView
+        detailViewController.onCommentsViewportChanged = { [weak commentsView] scrollView in
+            commentsView?.loadMoreIfNeeded(in: scrollView)
+        }
         return detailViewController
     }
 

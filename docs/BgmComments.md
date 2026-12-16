@@ -31,7 +31,7 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
 - `Modules/BgmComments/Sources/BgmComments/CommentsSectionView.swift` — embeddable
   UI panel: one self-sizing vertical stack holding filter chips, comment cards
   and status/load-more footer as one integrated list; scrolls with the host page,
-  with load-more and error retry.
+  with automatic load-more near the bottom and error retry.
 - `Modules/BgmComments/Sources/BgmComments/CommentCardView.swift` — self-sizing card
   showing user, rating, status, time, text, likes and like-emoji images.
 - `Modules/BgmComments/Tests/BgmCommentsTests/` — parser, timestamp and client tests.
@@ -54,10 +54,15 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
 - `CommentsClient` — `commentsURL(subjectID:page:interestType:)`,
   `fetchPage(...)`, `fetchComments(...)`.
 - `CommentInterestType.displayName` — Chinese filter chip label.
-- `CommentsSectionView` — `init(subjectID:client:now:)` and `onOpenUserProfile`.
+- `CommentsSectionView` — `init(subjectID:client:now:)`, `onOpenUserProfile`, and
+  `loadMoreIfNeeded(in:)`.
   Inject into a host via a `UIView` reference; the panel self-sizes to its content
   (no inner scroll view) and scrolls together with the host page. It loads on
-  first appearance and manages its own filtering and pagination.
+  first appearance and manages its own filtering and pagination. The host calls
+  `loadMoreIfNeeded(in:)` after scrolling or layout while comments are visible.
+  The next page loads within 80 pt of the visible bottom, with one request at a
+  time. Failures pause automatic loading; retry preserves existing comments and
+  requests the failed page again.
 
 ## Implementation notes
 
@@ -79,7 +84,8 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
   page/comment limits and de-duplicates by comment ID.
 - The UI is injected into `BgmSubjectDetail` through a `commentsView: UIView?`
   property, so `BgmSubjectDetail` does not depend on `BgmComments`. The App target
-  composes both modules and supplies the user-profile open handler.
+  composes both modules, supplies the user-profile open handler, and connects
+  `onCommentsViewportChanged` to `loadMoreIfNeeded(in:)`.
 - Like-emoji images are loaded from `https://bgm.tv/img/smiles/tv/{id}.gif` and
   cached in memory via `NSCache`.
 

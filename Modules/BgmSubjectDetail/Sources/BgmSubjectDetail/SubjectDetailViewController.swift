@@ -115,6 +115,9 @@ public final class SubjectDetailViewController: UIViewController {
         }
     }
 
+    /// Called when the visible comments panel's host scrolls or finishes layout.
+    public var onCommentsViewportChanged: ((UIScrollView) -> Void)?
+
     private let subjectID: Int
     private let preview: SubjectDetailPreview?
     private let client: SubjectDetailClient
@@ -154,6 +157,7 @@ public final class SubjectDetailViewController: UIViewController {
     private var backdropTopConstraint: NSLayoutConstraint?
     private var contentBottomConstraint: NSLayoutConstraint?
     private var tabContentTopConstraint: NSLayoutConstraint?
+    private var isCommentsViewportCheckScheduled = false
 
     // MARK: - Scroll & Backdrop
 
@@ -623,6 +627,7 @@ public final class SubjectDetailViewController: UIViewController {
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateSummaryExpansionControlIfNeeded()
+        notifyCommentsViewportChanged()
     }
 
     // MARK: - Setup
@@ -1169,6 +1174,7 @@ public final class SubjectDetailViewController: UIViewController {
 
     private func updateVisibleTabContent(for tab: SubjectDetailTab) {
         tabContentTopConstraint?.constant = tab == .comments ? 6 : 18
+        viewIfLoaded?.setNeedsLayout()
 
         switch tab {
         case .overview:
@@ -1208,6 +1214,26 @@ public final class SubjectDetailViewController: UIViewController {
                 placeholderTabView.isHidden = false
                 commentsContainerView.isHidden = true
             }
+        }
+    }
+
+    private func notifyCommentsViewportChanged() {
+        guard !isCommentsViewportCheckScheduled,
+              viewIfLoaded?.window != nil,
+              tabBarView.selectedTab == .comments,
+              !commentsContainerView.isHidden else { return }
+
+        // Coalesce scroll/layout events and measure only after pending content
+        // height changes have been applied, outside the current layout pass.
+        isCommentsViewportCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.view.layoutIfNeeded()
+            self.isCommentsViewportCheckScheduled = false
+            guard self.view.window != nil,
+                  self.tabBarView.selectedTab == .comments,
+                  !self.commentsContainerView.isHidden else { return }
+            self.onCommentsViewportChanged?(self.scrollView)
         }
     }
 
@@ -1565,6 +1591,7 @@ extension SubjectDetailViewController: UIScrollViewDelegate {
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         backdropTopConstraint?.constant = min(scrollView.contentOffset.y, 0)
         updateNavigationTitleForScrollOffset()
+        notifyCommentsViewportChanged()
     }
 }
 

@@ -18,6 +18,27 @@ public final class CommentsSectionView: UIView {
     /// Called when the user taps a commenter's name, with the profile URL.
     public var onOpenUserProfile: ((URL) -> Void)?
 
+    /// Call after the host scrolls or lays out its visible comments panel.
+    public func loadMoreIfNeeded(in scrollView: UIScrollView) {
+        guard case .loaded = state,
+              !comments.isEmpty,
+              currentPage < totalPages,
+              window != nil,
+              !isHidden,
+              isDescendant(of: scrollView),
+              bounds.height > 0,
+              scrollView.bounds.height > 0 else { return }
+
+        let panelFrame = convert(bounds, to: scrollView)
+        let visibleTop = scrollView.bounds.minY + scrollView.adjustedContentInset.top
+        let visibleBottom = scrollView.bounds.maxY - scrollView.adjustedContentInset.bottom
+        guard panelFrame.maxY >= visibleTop,
+              panelFrame.minY <= visibleBottom,
+              panelFrame.maxY <= visibleBottom + 80 else { return }
+
+        load(reset: false)
+    }
+
     // MARK: - State
 
     private let subjectID: Int
@@ -95,20 +116,11 @@ public final class CommentsSectionView: UIView {
         return button
     }()
 
-    private lazy var loadMoreButton: UIButton = {
-        let button = UIButton(type: .system)
-        button.setTitle("加载更多", for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
-        button.addTarget(self, action: #selector(handleLoadMore), for: .touchUpInside)
-        return button
-    }()
-
     private lazy var footerStackView: UIStackView = {
         let stack = UIStackView(arrangedSubviews: [
             activityIndicator,
             statusLabel,
             retryButton,
-            loadMoreButton,
         ])
         stack.axis = .vertical
         stack.alignment = .center
@@ -207,12 +219,8 @@ public final class CommentsSectionView: UIView {
 
     @objc
     private func handleRetry() {
-        load(reset: true)
-    }
-
-    @objc
-    private func handleLoadMore() {
-        load(reset: false)
+        guard case .failed = state else { return }
+        load(reset: comments.isEmpty)
     }
 
     @objc
@@ -226,6 +234,10 @@ public final class CommentsSectionView: UIView {
     // MARK: - Loading
 
     private func load(reset: Bool) {
+        if !reset {
+            guard currentPage < totalPages else { return }
+            if case .loading = state { return }
+        }
         loadTask?.cancel()
         if reset {
             comments.removeAll()
@@ -303,12 +315,10 @@ public final class CommentsSectionView: UIView {
         case .idle:
             statusLabel.text = nil
             retryButton.isHidden = true
-            loadMoreButton.isHidden = true
             activityIndicator.stopAnimating()
         case .loading:
             statusLabel.text = comments.isEmpty ? "加载中…" : nil
             retryButton.isHidden = true
-            loadMoreButton.isHidden = true
             activityIndicator.startAnimating()
         case .loaded:
             activityIndicator.stopAnimating()
@@ -320,16 +330,13 @@ public final class CommentsSectionView: UIView {
                 statusLabel.text = nil
             }
             retryButton.isHidden = true
-            loadMoreButton.isHidden = currentPage >= totalPages || comments.isEmpty
         case .failed(let message):
             activityIndicator.stopAnimating()
             statusLabel.text = "加载失败：\(message)"
             retryButton.isHidden = false
-            loadMoreButton.isHidden = currentPage >= totalPages || comments.isEmpty
         }
         footerStackView.isHidden = statusLabel.text == nil
             && retryButton.isHidden
-            && loadMoreButton.isHidden
             && !activityIndicator.isAnimating
         invalidateIntrinsicContentSize()
     }
