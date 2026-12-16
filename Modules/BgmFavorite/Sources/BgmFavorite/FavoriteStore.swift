@@ -94,6 +94,7 @@ public actor FavoriteStore {
         }
 
         try save(entries)
+        BgmFavorite.logger.i("Saved favorite subject \(subjectID) (status=\(status.rawValue), rating=\(rating.map(String.init) ?? "none"))")
         return entry
     }
 
@@ -112,6 +113,7 @@ public actor FavoriteStore {
         }
         entries.remove(at: index)
         try save(entries)
+        BgmFavorite.logger.i("Removed favorite subject \(subjectID)")
         return true
     }
 
@@ -126,6 +128,7 @@ public actor FavoriteStore {
         do {
             data = try Data(contentsOf: fileURL)
         } catch {
+            BgmFavorite.logger.e("Failed to read favorites file at \(fileURL.path)", error: error)
             throw FavoriteStoreError.loadFailed(fileURL, String(describing: error))
         }
 
@@ -134,6 +137,7 @@ public actor FavoriteStore {
         do {
             return try decoder.decode([FavoriteEntry].self, from: data)
         } catch {
+            BgmFavorite.logger.e("Favorites file is corrupted at \(fileURL.path)", error: error)
             throw FavoriteStoreError.corruptedFile(fileURL)
         }
     }
@@ -147,6 +151,7 @@ public actor FavoriteStore {
         do {
             data = try encoder.encode(entries)
         } catch {
+            BgmFavorite.logger.e("Failed to encode \(entries.count) favorite entries", error: error)
             throw FavoriteStoreError.saveFailed(fileURL, String(describing: error))
         }
 
@@ -156,7 +161,9 @@ public actor FavoriteStore {
                 withIntermediateDirectories: true
             )
             try data.write(to: fileURL, options: .atomic)
+            BgmFavorite.logger.v("Persisted \(entries.count) favorite entries to disk")
         } catch {
+            BgmFavorite.logger.e("Failed to write favorites file at \(fileURL.path)", error: error)
             throw FavoriteStoreError.saveFailed(fileURL, String(describing: error))
         }
     }

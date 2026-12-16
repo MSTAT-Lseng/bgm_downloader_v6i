@@ -1,12 +1,15 @@
 // BgmSourceParser
 // Flexible ZIP + YAML + JavaScript search source parser engine.
 
+import BgmLogger
 import Foundation
 
 /// Namespace and version metadata for the search source parser engine.
 public enum BgmSourceParser {
     /// Current semantic version string of the parser engine.
     public static let version = "1.0.0"
+
+    static let logger = BgmLogger.module("BgmSourceParser")
 
     /// Parsed semantic version of the parser engine used for module compatibility checks.
     public static let semanticVersion = SourceSemanticVersion(major: 1, minor: 0, patch: 0)

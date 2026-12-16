@@ -8,10 +8,11 @@ let package = Package(
         .library(name: "BgmFavorite", targets: ["BgmFavorite"]),
     ],
     dependencies: [
-        .package(path: "../BgmCore")
+        .package(path: "../BgmCore"),
+        .package(path: "../BgmLogger"),
     ],
     targets: [
-        .target(name: "BgmFavorite", dependencies: ["BgmCore"]),
+        .target(name: "BgmFavorite", dependencies: ["BgmCore", "BgmLogger"]),
         .testTarget(name: "BgmFavoriteTests", dependencies: ["BgmFavorite"]),
     ]
 )

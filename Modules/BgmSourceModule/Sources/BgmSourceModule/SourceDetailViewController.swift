@@ -525,6 +525,7 @@ public final class SourceDetailViewController: UITableViewController {
                 nav.modalPresentationStyle = .pageSheet
                 self.present(nav, animated: true)
             } catch {
+                BgmSourceModule.logger.e("Failed to start cookie verification for '\(self.record.packageName)'", error: error)
                 self.presentNotice(title: "无法启动 Cookie 验证", message: error.localizedDescription)
             }
         }
@@ -562,6 +563,7 @@ public final class SourceDetailViewController: UITableViewController {
                     self.promptApplyUpdate(remoteManifest: remoteManifest)
                 }
             } catch {
+                BgmSourceModule.logger.e("Update check failed in detail view for '\(currentRecord.packageName)'", error: error)
                 self.presentNotice(title: "检查更新失败", message: error.localizedDescription)
             }
         }
@@ -613,6 +615,7 @@ public final class SourceDetailViewController: UITableViewController {
                     message: "搜索源“\(outcome.record.name)”已更新至 v\(outcome.record.versionName)。"
                 )
             } catch {
+                BgmSourceModule.logger.e("Remote update failed in detail view for '\(pkgName)'", error: error)
                 self.presentNotice(title: "更新失败", message: error.localizedDescription)
             }
         }
@@ -718,8 +721,10 @@ public final class SourceDetailViewController: UITableViewController {
     }
 
     private func openExternalURL(_ url: URL) {
+        BgmSourceModule.logger.v("Opening external source URL: \(url.absoluteString)")
         UIApplication.shared.open(url, options: [:]) { [weak self] success in
             guard !success, let self else { return }
+            BgmSourceModule.logger.e("Failed to open external source URL: \(url.absoluteString)")
             self.presentNotice(title: "无法打开链接", message: url.absoluteString)
         }
     }

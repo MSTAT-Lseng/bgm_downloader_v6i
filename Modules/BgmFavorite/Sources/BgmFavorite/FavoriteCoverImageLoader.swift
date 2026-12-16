@@ -101,10 +101,12 @@ final class FavoriteCoverImageLoader: @unchecked Sendable {
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard !Task.isCancelled,
-                  let httpResponse = response as? HTTPURLResponse,
+            guard !Task.isCancelled else { return nil }
+            guard let httpResponse = response as? HTTPURLResponse,
                   (200...299).contains(httpResponse.statusCode)
             else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+                BgmFavorite.logger.w("Favorite cover request returned HTTP \(code): \(url.absoluteString)")
                 return nil
             }
 
@@ -115,6 +117,9 @@ final class FavoriteCoverImageLoader: @unchecked Sendable {
                       scale: scale
                   )
             else {
+                if !Task.isCancelled {
+                    BgmFavorite.logger.w("Failed to decode favorite cover (\(data.count) bytes): \(url.absoluteString)")
+                }
                 return nil
             }
 
@@ -122,6 +127,9 @@ final class FavoriteCoverImageLoader: @unchecked Sendable {
             cache.setObject(image, forKey: cacheKey as NSString, cost: cost)
             return image
         } catch {
+            if !Task.isCancelled, (error as NSError).code != NSURLErrorCancelled {
+                BgmFavorite.logger.v("Favorite cover download failed (\(url.absoluteString)): \(error.localizedDescription)")
+            }
             return nil
         }
     }

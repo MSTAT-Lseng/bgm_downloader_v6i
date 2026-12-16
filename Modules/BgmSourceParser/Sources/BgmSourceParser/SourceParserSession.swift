@@ -165,16 +165,20 @@ public final class SourceParserSession: @unchecked Sendable {
         bypassCookiePrecheck: Bool = false
     ) async throws -> SourceSearchOutcome {
         let searchConfig = package.manifest.features.search
+        let packageName = package.manifest.packageName
         let ua = effectiveUserAgent(featureOverride: searchConfig.userAgent)
         let action = try searchConfig.request.buildAction(keyword: keyword, effectiveUserAgent: ua)
+        BgmSourceParser.logger.i("[\(packageName)] Starting search (keyword=\(keyword), native=\(searchConfig.supportsNativeSearch))")
 
         guard searchConfig.supportsNativeSearch else {
+            BgmSourceParser.logger.v("[\(packageName)] Opening search in browser: \(action.url.absoluteString)")
             return .openInBrowser(action)
         }
 
         if searchConfig.requiresCookieVerification && !bypassCookiePrecheck {
             let isValid = try await verifyStoredCookies()
             if !isValid {
+                BgmSourceParser.logger.w("[\(packageName)] Cookie pre-check failed; requesting verification")
                 return .requiresCookieVerification(try makeCookieChallenge())
             }
         }
@@ -220,6 +224,7 @@ public final class SourceParserSession: @unchecked Sendable {
                 baseURL: baseURL,
                 functionName: searchConfig.function
             )
+            BgmSourceParser.logger.i("[\(packageName)] Search completed: \(items.count) results")
             return .results(items)
         }
     }
@@ -232,6 +237,8 @@ public final class SourceParserSession: @unchecked Sendable {
             throw SourceParserError.featureNotConfigured("episodes")
         }
 
+        let packageName = package.manifest.packageName
+        BgmSourceParser.logger.i("[\(packageName)] Fetching episodes (url=\(detailURL.absoluteString), native=\(episodesConfig.supportsNativeEpisodes))")
         let ua = effectiveUserAgent(featureOverride: episodesConfig.userAgent)
         var headers = episodesConfig.headers
         if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
@@ -282,6 +289,10 @@ public final class SourceParserSession: @unchecked Sendable {
                 baseURL: baseURL,
                 functionName: episodesConfig.function
             )
+            let episodeCount = catalog.lines.reduce(0) { total, line in
+                total + line.groups.reduce(0) { $0 + $1.episodes.count }
+            }
+            BgmSourceParser.logger.i("[\(packageName)] Fetched episodes: \(catalog.lines.count) lines, \(episodeCount) episodes")
             return .catalog(catalog)
         }
     }
@@ -294,6 +305,8 @@ public final class SourceParserSession: @unchecked Sendable {
             throw SourceParserError.featureNotConfigured("video")
         }
 
+        let packageName = package.manifest.packageName
+        BgmSourceParser.logger.i("[\(packageName)] Resolving video (url=\(playPageURL.absoluteString), native=\(videoConfig.supportsNativeVideo))")
         let ua = effectiveUserAgent(featureOverride: videoConfig.userAgent)
         var headers = videoConfig.headers
         if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
@@ -344,6 +357,7 @@ public final class SourceParserSession: @unchecked Sendable {
                 baseURL: baseURL,
                 functionName: videoConfig.function
             )
+            BgmSourceParser.logger.i("[\(packageName)] Resolved video stream: \(stream.url.absoluteString)")
             return .stream(stream)
         }
     }

@@ -77,14 +77,19 @@ public struct CommentsClient: Sendable {
             throw CommentsError.invalidSubjectID(subjectID)
         }
         let url = try commentsURL(subjectID: subjectID, page: page, interestType: interestType)
+        BgmComments.logger.v("Fetching comments page \(page) for subject \(subjectID) (filter=\(interestType.rawValue))")
         let html = try await fetchHTML(url: url)
-        return CommentsParser.parse(
+        let parsed = CommentsParser.parse(
             html,
             subjectID: subjectID,
             baseURL: baseURL.absoluteString,
             page: page,
             now: now
         )
+        BgmComments.logger.i(
+            "Loaded comments for subject \(subjectID) page \(parsed.pageInfo.page)/\(parsed.pageInfo.totalPages): \(parsed.comments.count) items"
+        )
+        return parsed
     }
 
     /// Fetches comments across pages, deduplicating by comment ID.
@@ -164,7 +169,7 @@ public struct CommentsClient: Sendable {
         request.setValue("text/html; charset=utf-8", forHTTPHeaderField: "Accept")
 
         var lastError: Error?
-        for _ in 0..<retryCount {
+        for attempt in 1...retryCount {
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else {
@@ -178,7 +183,21 @@ public struct CommentsClient: Sendable {
                 }
                 return html
             } catch {
+                if error is CancellationError || (error as NSError).code == NSURLErrorCancelled {
+                    throw error
+                }
                 lastError = error
+                if attempt < retryCount {
+                    BgmComments.logger.w(
+                        "Comments request attempt \(attempt)/\(retryCount) failed for \(url.absoluteString)",
+                        error: error
+                    )
+                } else {
+                    BgmComments.logger.e(
+                        "Comments request failed after \(retryCount) attempts for \(url.absoluteString)",
+                        error: error
+                    )
+                }
             }
         }
         if let commentsError = lastError as? CommentsError {

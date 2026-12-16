@@ -7,7 +7,7 @@ Basic information page implemented and connected to the settings tab.
 ## Responsibility
 
 Displays the installed app version and build number, an update-check placeholder,
-and an official website link.
+an official website link, and a Diagnostics entry to view/export application logs.
 
 ## Structure
 
@@ -20,13 +20,15 @@ and an official website link.
 ## Dependencies
 
 - `BgmCore`
+- `BgmLogger`
 - Foundation / UIKit
 
 ## Public API
 
-- `SettingsViewController(officialWebsiteURL:bundle:)` — the website URL is supplied
-  by the App target; the bundle defaults to `.main` and supplies
-  `CFBundleShortVersionString` and `CFBundleVersion`.
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:)` — the website URL
+  is supplied by the App target; the bundle defaults to `.main` and supplies
+  `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
+  `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
 
 ## Integration
 

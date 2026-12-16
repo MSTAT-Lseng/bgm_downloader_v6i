@@ -144,6 +144,7 @@ public actor SourceModuleStore {
                 verifyCryptographicSignature: true
             )
         } catch let parserError as SourceParserError {
+            BgmSourceModule.logger.e("Failed to load candidate source ZIP (\(zipData.count) bytes)", error: parserError)
             throw SourceModuleError.parserError(parserError)
         }
 
@@ -158,6 +159,9 @@ public actor SourceModuleStore {
             let existingRecord = records[existingIndex]
 
             if manifest.versionCode <= existingRecord.versionCode {
+                BgmSourceModule.logger.w(
+                    "Skipping update for '\(manifest.packageName)': installed versionCode \(existingRecord.versionCode) >= candidate \(manifest.versionCode)"
+                )
                 throw SourceModuleError.alreadyInstalledSameOrNewer(
                     packageName: manifest.packageName,
                     installedVersionName: existingRecord.versionName,
@@ -203,6 +207,9 @@ public actor SourceModuleStore {
             )
             records[existingIndex] = updatedRecord
             try saveRecords(records)
+            BgmSourceModule.logger.i(
+                "Updated source '\(updatedRecord.packageName)' from v\(existingRecord.versionName) to v\(updatedRecord.versionName)"
+            )
 
             return .updated(
                 previousVersionName: existingRecord.versionName,
@@ -229,6 +236,9 @@ public actor SourceModuleStore {
             )
             records.append(newRecord)
             try saveRecords(records)
+            BgmSourceModule.logger.i(
+                "Installed source '\(newRecord.packageName)' v\(newRecord.versionName) (versionCode=\(newRecord.versionCode))"
+            )
 
             return .installed(newRecord)
         }
@@ -264,6 +274,7 @@ public actor SourceModuleStore {
         }
         records[index].isEnabled = isEnabled
         try saveRecords(records)
+        BgmSourceModule.logger.i("Set source '\(packageName)' enabled=\(isEnabled)")
         return records[index]
     }
 
@@ -286,6 +297,7 @@ public actor SourceModuleStore {
             records[idx].sortOrder = idx
         }
         try saveRecords(records)
+        BgmSourceModule.logger.v("Reordered source '\(moved.packageName)' from index \(sourceIndex) to \(destinationIndex)")
         return records
     }
 
@@ -314,6 +326,7 @@ public actor SourceModuleStore {
             let persistentStore = try storageRegistry.store(forPackageName: packageName)
             try persistentStore.clearValues()
             try persistentStore.clearCookies()
+            BgmSourceModule.logger.i("Cleared persistent storage and cookies for source '\(packageName)'")
         } catch let parserError as SourceParserError {
             throw SourceModuleError.parserError(parserError)
         }
@@ -341,6 +354,7 @@ public actor SourceModuleStore {
         }
 
         try? storageRegistry.removeStorage(forPackageName: packageName)
+        BgmSourceModule.logger.i("Uninstalled source '\(packageName)'")
         return true
     }
 
@@ -363,6 +377,7 @@ public actor SourceModuleStore {
         do {
             decoded = try decoder.decode([InstalledSourceRecord].self, from: data)
         } catch {
+            BgmSourceModule.logger.e("Source module index file is corrupted at \(indexFileURL.path)", error: error)
             throw SourceModuleError.persistenceFailed("索引文件已损坏：\(error.localizedDescription)")
         }
 

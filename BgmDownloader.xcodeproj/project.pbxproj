@@ -21,6 +21,7 @@
 		00AA00000000000000000046 /* BgmSourceParser in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000047 /* BgmSourceParser */; };
 		00AA00000000000000000020 /* BgmSourceModule in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000014 /* BgmSourceModule */; };
 		00AA00000000000000000021 /* BgmSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000015 /* BgmSettings */; };
+		00AA0000000000000000004B /* BgmLogger in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA0000000000000000004C /* BgmLogger */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +41,7 @@
 		00AA00000000000000000048 /* BgmSourceParser.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSourceParser.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA0000000000000000001A /* BgmSourceModule.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSourceModule.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA0000000000000000001B /* BgmSettings.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSettings.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA0000000000000000004D /* BgmLogger.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmLogger.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +58,7 @@
 				00AA00000000000000000046 /* BgmSourceParser in Frameworks */,
 				00AA00000000000000000020 /* BgmSourceModule in Frameworks */,
 				00AA00000000000000000021 /* BgmSettings in Frameworks */,
+				00AA0000000000000000004B /* BgmLogger in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -112,6 +115,7 @@
 				00AA00000000000000000048 /* BgmSourceParser.framework */,
 				00AA0000000000000000001A /* BgmSourceModule.framework */,
 				00AA0000000000000000001B /* BgmSettings.framework */,
+				00AA0000000000000000004D /* BgmLogger.framework */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -139,6 +143,7 @@
 				00AA0000000000000000004A /* PBXTargetDependency */,
 				00AA0000000000000000002D /* PBXTargetDependency */,
 				00AA0000000000000000002E /* PBXTargetDependency */,
+				00AA0000000000000000004F /* PBXTargetDependency */,
 			);
 			name = BgmDownloader;
 			packageProductDependencies = (
@@ -151,6 +156,7 @@
 				00AA00000000000000000047 /* BgmSourceParser */,
 				00AA00000000000000000014 /* BgmSourceModule */,
 				00AA00000000000000000015 /* BgmSettings */,
+				00AA0000000000000000004C /* BgmLogger */,
 			);
 			productName = BgmDownloader;
 			productReference = 00AA00000000000000000009 /* BgmDownloader.app */;
@@ -189,6 +195,7 @@
 				00AA00000000000000000049 /* XCLocalSwiftPackageReference "Modules/BgmSourceParser" */,
 				00AA0000000000000000000E /* XCLocalSwiftPackageReference "Modules/BgmSourceModule" */,
 				00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */,
+				00AA0000000000000000004E /* XCLocalSwiftPackageReference "Modules/BgmLogger" */,
 			);
 			productRefGroup = 00AA00000000000000000027 /* Products */;
 			projectDirPath = "";
@@ -260,6 +267,10 @@
 		00AA0000000000000000002E /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			productRef = 00AA00000000000000000015 /* BgmSettings */;
+		};
+		00AA0000000000000000004F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA0000000000000000004C /* BgmLogger */;
 		};
 /* End PBXTargetDependency section */
 
@@ -419,6 +430,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/BgmSettings;
 		};
+		00AA0000000000000000004E /* XCLocalSwiftPackageReference "Modules/BgmLogger" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmLogger;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -466,6 +481,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */;
 			productName = BgmSettings;
+		};
+		00AA0000000000000000004C /* BgmLogger */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA0000000000000000004E /* XCLocalSwiftPackageReference "Modules/BgmLogger" */;
+			productName = BgmLogger;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

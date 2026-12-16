@@ -112,6 +112,7 @@ public final class URLSessionSourceHTTPTransport: SourceHTTPTransport, @unchecke
     }
 
     public func send(_ spec: SourceHTTPRequestSpec) throws -> SourceHTTPResponseData {
+        BgmSourceParser.logger.v("HTTP \(spec.method) \(spec.url.absoluteString)")
         var request = URLRequest(url: spec.url, timeoutInterval: spec.timeoutInterval)
         request.httpMethod = spec.method
         request.httpBody = spec.body
@@ -136,14 +137,22 @@ public final class URLSessionSourceHTTPTransport: SourceHTTPTransport, @unchecke
         semaphore.wait()
 
         if let transportError {
+            BgmSourceParser.logger.e("HTTP \(spec.method) \(spec.url.absoluteString) failed", error: transportError)
             throw SourceParserError.networkFailure(transportError.localizedDescription)
         }
         guard let httpResponse = urlResponse as? HTTPURLResponse else {
+            BgmSourceParser.logger.e("HTTP \(spec.method) \(spec.url.absoluteString) returned non-HTTP response")
             throw SourceParserError.networkFailure("Received non-HTTP response for '\(spec.url.absoluteString)'.")
         }
 
         let rawBytes = responseData ?? Data()
         let finalURL = httpResponse.url ?? spec.url
+
+        if httpResponse.statusCode >= 400 {
+            BgmSourceParser.logger.w("HTTP \(spec.method) \(finalURL.absoluteString) -> \(httpResponse.statusCode) (\(rawBytes.count) bytes)")
+        } else {
+            BgmSourceParser.logger.v("HTTP \(spec.method) \(finalURL.absoluteString) -> \(httpResponse.statusCode) (\(rawBytes.count) bytes)")
+        }
 
         var headers: [String: String] = [:]
         for (rawKey, rawVal) in httpResponse.allHeaderFields {

@@ -100,10 +100,12 @@ final class SubjectCoverImageLoader: @unchecked Sendable {
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard !Task.isCancelled,
-                  let httpResponse = response as? HTTPURLResponse,
+            guard !Task.isCancelled else { return nil }
+            guard let httpResponse = response as? HTTPURLResponse,
                   (200...299).contains(httpResponse.statusCode)
             else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+                BgmSubjectDetail.logger.w("Subject cover request returned HTTP \(code): \(url.absoluteString)")
                 return nil
             }
 
@@ -114,6 +116,9 @@ final class SubjectCoverImageLoader: @unchecked Sendable {
                       scale: scale
                   )
             else {
+                if !Task.isCancelled {
+                    BgmSubjectDetail.logger.w("Failed to decode subject cover (\(data.count) bytes): \(url.absoluteString)")
+                }
                 return nil
             }
 
@@ -121,6 +126,9 @@ final class SubjectCoverImageLoader: @unchecked Sendable {
             cache.setObject(image, forKey: cacheKey as NSString, cost: cost)
             return image
         } catch {
+            if !Task.isCancelled, (error as NSError).code != NSURLErrorCancelled {
+                BgmSubjectDetail.logger.v("Subject cover download failed (\(url.absoluteString)): \(error.localizedDescription)")
+            }
             return nil
         }
     }

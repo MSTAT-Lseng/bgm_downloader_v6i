@@ -52,6 +52,7 @@ public struct SourceUpdateClient: Sendable {
 
     /// Downloads a `.zip` package from `url`.
     public func downloadZip(from url: URL) async throws -> Data {
+        BgmSourceModule.logger.i("Downloading source ZIP from \(url.absoluteString)")
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
@@ -60,20 +61,26 @@ public struct SourceUpdateClient: Sendable {
         do {
             (data, response) = try await fetcher(request)
         } catch let moduleErr as SourceModuleError {
+            BgmSourceModule.logger.e("Failed to download source ZIP from \(url.absoluteString)", error: moduleErr)
             throw moduleErr
         } catch {
+            BgmSourceModule.logger.e("Network error downloading source ZIP from \(url.absoluteString)", error: error)
             throw SourceModuleError.networkFailure(error.localizedDescription)
         }
 
         guard (200..<300).contains(response.statusCode) else {
+            BgmSourceModule.logger.e("Source ZIP download failed with HTTP \(response.statusCode): \(url.absoluteString)")
             throw SourceModuleError.networkFailure("HTTP \(response.statusCode)")
         }
         guard !data.isEmpty else {
+            BgmSourceModule.logger.e("Downloaded empty source ZIP from \(url.absoluteString)")
             throw SourceModuleError.networkFailure("下载的文件内容为空。")
         }
         guard data.count <= maxZipBytes else {
+            BgmSourceModule.logger.w("Downloaded source ZIP exceeds limit (\(data.count) > \(maxZipBytes) bytes)")
             throw SourceModuleError.downloadSizeExceeded(maxZipBytes)
         }
+        BgmSourceModule.logger.v("Downloaded source ZIP (\(data.count) bytes) from \(url.absoluteString)")
         return data
     }
 
@@ -87,6 +94,7 @@ public struct SourceUpdateClient: Sendable {
         guard let updateURL = record.updateURL else {
             throw SourceModuleError.updateURLNotConfigured(record.name)
         }
+        BgmSourceModule.logger.i("Checking update for '\(record.packageName)' from \(updateURL.absoluteString)")
 
         var request = URLRequest(url: updateURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -124,6 +132,7 @@ public struct SourceUpdateClient: Sendable {
         }
 
         if remoteManifest.versionCode <= record.versionCode {
+            BgmSourceModule.logger.v("Source '\(record.packageName)' is up to date (v\(record.versionName))")
             return .upToDate(
                 installed: record,
                 remoteVersionName: remoteManifest.versionName,
@@ -134,6 +143,9 @@ public struct SourceUpdateClient: Sendable {
         if let requiredRangeStr = remoteManifest.compatibleParserVersion,
            let requiredRange = SourceVersionRange(parsing: requiredRangeStr),
            !requiredRange.contains(currentParserVersion) {
+            BgmSourceModule.logger.w(
+                "Update v\(remoteManifest.versionName) for '\(record.packageName)' requires parser \(requiredRangeStr), current is \(currentParserVersion)"
+            )
             return .incompatibleParserVersion(
                 installed: record,
                 remoteManifest: remoteManifest,
@@ -141,6 +153,7 @@ public struct SourceUpdateClient: Sendable {
             )
         }
 
+        BgmSourceModule.logger.i("Update available for '\(record.packageName)': v\(record.versionName) -> v\(remoteManifest.versionName)")
         return .updateAvailable(installed: record, remoteManifest: remoteManifest)
     }
 
@@ -159,6 +172,7 @@ public struct SourceUpdateClient: Sendable {
                 .map { String(format: "%02x", $0) }
                 .joined()
             guard actualHash == expectedHash else {
+                BgmSourceModule.logger.e("SHA-256 mismatch updating '\(packageName)': expected \(expectedHash), got \(actualHash)")
                 throw SourceModuleError.updateDownloadHashMismatch(
                     expected: expectedHash,
                     actual: actualHash

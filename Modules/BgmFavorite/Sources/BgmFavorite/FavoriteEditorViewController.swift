@@ -486,6 +486,7 @@ public final class FavoriteEditorViewController: UIViewController {
                 self.dismiss(animated: true)
             } catch {
                 guard !Task.isCancelled else { return }
+                BgmFavorite.logger.e("Failed to save favorite for subject \(targetID)", error: error)
                 self.setSubmitting(false)
                 self.presentError(error)
             }
@@ -510,6 +511,7 @@ public final class FavoriteEditorViewController: UIViewController {
                 self.dismiss(animated: true)
             } catch {
                 guard !Task.isCancelled else { return }
+                BgmFavorite.logger.e("Failed to remove favorite for subject \(targetID)", error: error)
                 self.setSubmitting(false)
                 self.presentError(error)
             }

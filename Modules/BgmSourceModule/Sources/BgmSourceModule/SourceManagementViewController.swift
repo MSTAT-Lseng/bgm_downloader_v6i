@@ -146,6 +146,7 @@ public final class SourceManagementViewController: UIViewController {
                 self.loadSources(showSpinner: false)
                 self.presentInstallOutcomeNotice(outcome)
             } catch {
+                BgmSourceModule.logger.e("Local source import failed (\(fileURL.lastPathComponent))", error: error)
                 self.presentAlert(title: "导入搜索源失败", message: error.localizedDescription)
             }
         }
@@ -251,6 +252,7 @@ public final class SourceManagementViewController: UIViewController {
                 self.tableView.isHidden = list.isEmpty
                 self.updateSortBarButton()
             } catch {
+                BgmSourceModule.logger.e("Failed to load installed sources", error: error)
                 self.presentAlert(title: "加载搜索源失败", message: error.localizedDescription)
             }
         }
@@ -348,6 +350,7 @@ public final class SourceManagementViewController: UIViewController {
                 self.loadSources(showSpinner: false)
                 self.presentInstallOutcomeNotice(outcome)
             } catch {
+                BgmSourceModule.logger.e("Remote source import failed (\(rawURL))", error: error)
                 self.presentAlert(title: "网络导入失败", message: error.localizedDescription)
             }
         }
@@ -381,6 +384,7 @@ public final class SourceManagementViewController: UIViewController {
                     self.promptApplyUpdate(for: record, remoteManifest: remoteManifest)
                 }
             } catch {
+                BgmSourceModule.logger.e("Update check failed for '\(record.packageName)'", error: error)
                 self.presentAlert(title: "检查更新失败", message: error.localizedDescription)
             }
         }
@@ -422,6 +426,7 @@ public final class SourceManagementViewController: UIViewController {
                 self.loadSources(showSpinner: false)
                 self.presentInstallOutcomeNotice(outcome)
             } catch {
+                BgmSourceModule.logger.e("Update failed for '\(packageName)'", error: error)
                 self.presentAlert(title: "更新失败", message: error.localizedDescription)
             }
         }
@@ -454,6 +459,7 @@ public final class SourceManagementViewController: UIViewController {
                 loader.invalidate(packageName: packageName)
                 self.loadSources(showSpinner: false)
             } catch {
+                BgmSourceModule.logger.e("Uninstall failed for '\(packageName)'", error: error)
                 self.presentAlert(title: "卸载失败", message: error.localizedDescription)
             }
         }

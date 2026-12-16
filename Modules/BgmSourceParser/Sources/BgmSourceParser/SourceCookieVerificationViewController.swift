@@ -65,6 +65,7 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
         setupWebView()
         setupProgressBar()
         seedCookiesAndLoadPage()
+        BgmSourceParser.logger.i("[\(challenge.packageName)] Opened cookie verification page: \(challenge.verificationURL.absoluteString)")
     }
 
     private func setupWebView() {
@@ -150,6 +151,7 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
             return
         }
+        BgmSourceParser.logger.e("[\(challenge.packageName)] Cookie verification page failed to load", error: error)
         presentAlert(title: "加载验证页面失败", message: error.localizedDescription)
     }
 
@@ -177,14 +179,17 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
                     try self.session.store.saveHTTPCookies(cookies)
                     let valid = try await self.session.verifyStoredCookies()
                     if valid {
+                        BgmSourceParser.logger.i("[\(self.challenge.packageName)] Cookie verification succeeded (\(cookies.count) cookies saved)")
                         self.finish(succeeded: true)
                     } else if userInitiated {
+                        BgmSourceParser.logger.w("[\(self.challenge.packageName)] Cookie verification check did not pass yet")
                         self.presentAlert(
                             title: "验证尚未通过",
                             message: "请先在页面中完成验证码或人机校验，然后再点击“完成验证”。"
                         )
                     }
                 } catch {
+                    BgmSourceParser.logger.e("[\(self.challenge.packageName)] Cookie verification check failed", error: error)
                     if userInitiated {
                         self.presentAlert(title: "校验失败", message: error.localizedDescription)
                     }

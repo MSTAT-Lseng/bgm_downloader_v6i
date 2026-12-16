@@ -1,13 +1,18 @@
+import BgmLogger
 import UIKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    private static let logger = BgmLogger.module("App")
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        // TODO: App-level setup (e.g. logging, persistence) goes here when implemented.
+        BgmLogger.prepareStorage()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        Self.logger.i("Application launched (version=\(version), build=\(build))")
         return true
     }
 

@@ -1,6 +1,7 @@
 import BgmCalendar
 import BgmComments
 import BgmFavorite
+import BgmLogger
 import BgmSettings
 import BgmSourceModule
 import BgmSubjectDetail
@@ -8,6 +9,8 @@ import UIKit
 
 /// Root tab bar controller: calendar / favorites / sources / settings.
 final class MainTabBarController: UITabBarController {
+    private static let logger = BgmLogger.module("App")
+
     private let favoriteStore = FavoriteStore()
     private let sourceModuleStore = SourceModuleStore()
     private let subjectDetailClient = SubjectDetailClient()
@@ -21,6 +24,7 @@ final class MainTabBarController: UITabBarController {
             makeSourcesTab(),
             makeSettingsTab(),
         ]
+        Self.logger.v("MainTabBarController initialized with 4 root tabs")
     }
 
     private func makeCalendarTab() -> UINavigationController {
@@ -39,6 +43,7 @@ final class MainTabBarController: UITabBarController {
                 preview: preview,
                 initialFavoriteEntry: nil
             )
+            Self.logger.v("Navigating from Calendar to subject \(subject.id)")
             calendarNavigation?.pushViewController(detailViewController, animated: true)
         }
         let navigation = makeTab(
@@ -94,6 +99,7 @@ final class MainTabBarController: UITabBarController {
                     preview: preview,
                     initialFavoriteEntry: entry
                 )
+                Self.logger.v("Navigating from Favorites to subject \(entry.subjectID)")
                 favoritesNavigation?.pushViewController(detailViewController, animated: true)
             }
         )
@@ -140,6 +146,7 @@ final class MainTabBarController: UITabBarController {
                       navigation.topViewController === detailVC,
                       detailVC.presentedViewController == nil else { return }
                 let keyword = detail?.displayTitle ?? preview?.title ?? ""
+                Self.logger.i("Opening watch sheet for subject \(subjectID) (keyword=\(keyword))")
                 let watchController = SourceWatchViewController(
                     keyword: keyword,
                     store: self.sourceModuleStore
@@ -157,6 +164,7 @@ final class MainTabBarController: UITabBarController {
 
         let commentsView = CommentsSectionView(subjectID: subjectID)
         commentsView.onOpenUserProfile = { url in
+            Self.logger.v("Opening commenter profile URL: \(url.absoluteString)")
             UIApplication.shared.open(url)
         }
         detailViewController.commentsView = commentsView
@@ -181,6 +189,7 @@ final class MainTabBarController: UITabBarController {
             do {
                 existingEntry = try await store.favorite(forSubjectID: subjectID)
             } catch {
+                Self.logger.e("Failed to read favorite entry for subject \(subjectID)", error: error)
                 let alert = UIAlertController(
                     title: "读取收藏失败",
                     message: error.localizedDescription,

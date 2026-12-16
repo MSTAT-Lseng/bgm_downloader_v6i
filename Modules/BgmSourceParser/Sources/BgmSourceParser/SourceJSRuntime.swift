@@ -238,12 +238,17 @@ final class SourceJSRuntime: @unchecked Sendable {
         )
 
         if state.requestedCookieVerification {
+            BgmSourceParser.logger.w(
+                "[\(package.manifest.packageName)] JS '\(functionName)' requested cookie verification: \(state.cookieVerificationReason ?? "no reason")"
+            )
             return .cookieVerificationRequested(reason: state.cookieVerificationReason)
         }
         if let fatal = state.fatalError {
+            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' fatal runtime error", error: fatal)
             throw fatal
         }
         if let err = latestJSExceptionMessage {
+            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' threw exception: \(err)")
             throw SourceParserError.scriptExecutionFailed(function: functionName, message: err)
         }
 
@@ -254,6 +259,7 @@ final class SourceJSRuntime: @unchecked Sendable {
             let decoded = try SourceValue.fromJSONString(jsonText)
             return .value(decoded)
         } catch {
+            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' returned non-JSON output", error: error)
             throw SourceParserError.invalidScriptOutput(
                 function: functionName,
                 message: "Unable to serialize return value as JSON: \(error.localizedDescription)"
@@ -265,7 +271,20 @@ final class SourceJSRuntime: @unchecked Sendable {
 
     private func installConsoleBridge(in context: JSContext) {
         let logHandler = configuration.onConsoleLog
+        let packageName = package.manifest.packageName
         let logBlock: @convention(block) (String, String) -> Void = { level, message in
+            let normalized = level.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let formatted = "[\(packageName)][JS] \(message)"
+            switch normalized {
+            case "error":
+                BgmSourceParser.logger.e(formatted)
+            case "warn", "warning":
+                BgmSourceParser.logger.w(formatted)
+            case "info":
+                BgmSourceParser.logger.i(formatted)
+            default:
+                BgmSourceParser.logger.v(formatted)
+            }
             logHandler?(level, message)
         }
         context.setObject(logBlock, forKeyedSubscript: "__native_console_log" as NSString)

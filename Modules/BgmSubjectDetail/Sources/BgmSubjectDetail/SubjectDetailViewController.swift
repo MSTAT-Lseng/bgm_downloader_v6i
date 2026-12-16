@@ -605,6 +605,7 @@ public final class SubjectDetailViewController: UIViewController {
         loadSubjectDetail()
         loadEpisodes(reset: true)
         refreshFavoriteState()
+        BgmSubjectDetail.logger.v("SubjectDetailViewController loaded for subject \(subjectID)")
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -1023,6 +1024,7 @@ public final class SubjectDetailViewController: UIViewController {
                 guard !Task.isCancelled else { return }
                 self.episodesTask = nil
                 self.isLoadingMoreEpisodes = false
+                BgmSubjectDetail.logger.e("Failed to load episodes for subject \(targetID) (reset=\(reset))", error: error)
                 if reset {
                     let rawMessage = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                     let message = rawMessage.isEmpty ? "剧集信息加载失败，请稍后重试" : rawMessage
@@ -1047,6 +1049,7 @@ public final class SubjectDetailViewController: UIViewController {
     }
 
     private func handleLoadFailure(_ error: Error) {
+        BgmSubjectDetail.logger.e("Failed to load subject \(subjectID) detail", error: error)
         fullScreenActivityIndicator.stopAnimating()
         inlineActivityIndicator.stopAnimating()
 

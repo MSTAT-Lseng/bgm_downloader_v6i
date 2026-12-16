@@ -9,6 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../BgmCore"),
+        .package(path: "../BgmLogger"),
         .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
     ],
     targets: [
@@ -16,6 +17,7 @@ let package = Package(
             name: "BgmSourceParser",
             dependencies: [
                 "BgmCore",
+                "BgmLogger",
                 "SwiftSoup",
             ]
         ),

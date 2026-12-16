@@ -217,6 +217,7 @@ public final class CalendarViewController: UIViewController {
     }
 
     private func loadCalendar(isUserRefresh: Bool) {
+        BgmCalendar.logger.v("Loading calendar (isUserRefresh=\(isUserRefresh))")
         loadTask?.cancel()
 
         if !isUserRefresh && days.isEmpty {
@@ -245,6 +246,7 @@ public final class CalendarViewController: UIViewController {
                 self.errorStackView.isHidden = true
             } catch {
                 guard !Task.isCancelled else { return }
+                BgmCalendar.logger.e("CalendarViewController failed to load calendar", error: error)
 
                 self.activityIndicator.stopAnimating()
                 self.refreshControl.endRefreshing()

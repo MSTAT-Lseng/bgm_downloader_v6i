@@ -450,6 +450,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
                 self.tableView.reloadData()
             } catch {
                 guard !Task.isCancelled, self.operationID == id else { return }
+                BgmSourceModule.logger.e("Watch operation failed", error: error)
                 self.statusLabel.text = error.localizedDescription
                 self.retryButton.setTitle("重试", for: .normal)
                 self.retryButton.isHidden = false
@@ -473,6 +474,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
 
     private func showBrowser(_ action: SourceBrowserNavigationAction, session: SourceParserSession, title: String) {
         guard let scheme = action.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+            BgmSourceModule.logger.w("Blocked unsupported URL scheme in watch browser: \(action.url.absoluteString)")
             statusLabel.text = "该搜索源返回了不支持的链接，请返回选择其他搜索源。"
             retryButton.isHidden = false
             if !sections.isEmpty {
@@ -506,6 +508,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         showSourceMessage("\(statusLabel.text ?? "需要安全验证")\n点击继续验证", for: operation)
         // A source can report valid cookies and immediately challenge again. Require a manual retry then.
         guard allowed else {
+            BgmSourceModule.logger.w("Source '\(challenge.packageName)' requested cookie verification again immediately after verification")
             if !sections.isEmpty, case .episodes = initialOperation {
                 let alert = UIAlertController(title: "仍需安全验证", message: statusLabel.text, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "取消", style: .cancel))

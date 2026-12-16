@@ -93,6 +93,7 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
            let cookies = session.store.cookieHeader(for: action.url) {
             request.setValue(cookies, forHTTPHeaderField: "Cookie")
         }
+        BgmSourceModule.logger.v("Loading source browser URL: \(action.url.absoluteString)")
         webView.load(request)
     }
 
@@ -153,7 +154,9 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
     }
 
     private func showError(_ error: Error) {
-        guard (error as NSError).code != NSURLErrorCancelled, presentedViewController == nil,
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        BgmSourceModule.logger.e("Source browser navigation failed (\(action.url.absoluteString))", error: error)
+        guard presentedViewController == nil,
               navigationController?.topViewController === self else { return }
         progressView.isHidden = true
         let alert = UIAlertController(title: "打开页面失败", message: error.localizedDescription, preferredStyle: .alert)

@@ -21,8 +21,8 @@ App target  ->  feature modules  ->  BgmCore
 ```
 
 - `BgmCore` must not depend on feature modules.
-- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`).
-- Feature modules may depend only on `BgmCore`, Foundation and UIKit unless the
+- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`, and all feature modules -> `BgmLogger`).
+- Feature modules may depend only on `BgmCore`, `BgmLogger`, Foundation and UIKit unless the
   user explicitly approves another dependency.
 
 ## Module list
@@ -37,7 +37,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmSourceParser | Search source ZIP/YAML/JS parser engine | [BgmSourceParser.md](BgmSourceParser.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |
 | BgmSettings | App settings | [BgmSettings.md](BgmSettings.md) |
-| BgmLogger | Logging (levels + console output) | [BgmLogger.md](BgmLogger.md) |
+| BgmLogger | 4-level (`v/i/w/e`) logging, local persistence, and log viewer UI | [BgmLogger.md](BgmLogger.md) |
 | BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
 
 ## App composition

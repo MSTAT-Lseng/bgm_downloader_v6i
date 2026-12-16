@@ -55,20 +55,41 @@ public struct CalendarClient: Sendable {
     /// - Returns: Subjects grouped by weekday, usually Monday through Sunday.
     @discardableResult
     public func fetchCalendar() async throws -> [CalendarDay] {
-        var request = URLRequest(url: baseURL.appendingPathComponent("calendar"))
+        let endpointURL = baseURL.appendingPathComponent("calendar")
+        BgmCalendar.logger.v("Fetching broadcast calendar from \(endpointURL.absoluteString)")
+        var request = URLRequest(url: endpointURL)
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
+                BgmCalendar.logger.e("Calendar network request failed", error: error)
+            }
+            throw error
+        }
 
         guard let httpResponse = response as? HTTPURLResponse else {
+            BgmCalendar.logger.e("Calendar request returned non-HTTP response")
             throw CalendarClientError.invalidResponse
         }
         guard httpResponse.statusCode == 200 else {
+            BgmCalendar.logger.e("Calendar request failed with HTTP \(httpResponse.statusCode)")
             throw CalendarClientError.unexpectedStatusCode(httpResponse.statusCode)
         }
 
-        return try JSONDecoder().decode([CalendarDay].self, from: data)
+        do {
+            let days = try JSONDecoder().decode([CalendarDay].self, from: data)
+            let subjectCount = days.reduce(0) { $0 + $1.items.count }
+            BgmCalendar.logger.i("Fetched calendar: \(days.count) days, \(subjectCount) subjects")
+            return days
+        } catch {
+            BgmCalendar.logger.e("Failed to decode calendar payload (\(data.count) bytes)", error: error)
+            throw error
+        }
     }
 }

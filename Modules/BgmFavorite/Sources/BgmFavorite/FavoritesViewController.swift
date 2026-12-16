@@ -257,6 +257,7 @@ public final class FavoritesViewController: UIViewController {
                 let entries = try await self.store.listFavorites()
                 guard !Task.isCancelled else { return }
 
+                BgmFavorite.logger.v("Loaded \(entries.count) favorites (isUserRefresh=\(isUserRefresh))")
                 self.hasLoadedOnce = true
                 self.allEntries = entries
                 self.updateFilterCounts()
@@ -266,6 +267,7 @@ public final class FavoritesViewController: UIViewController {
                 self.errorStackView.isHidden = true
             } catch {
                 guard !Task.isCancelled else { return }
+                BgmFavorite.logger.e("Failed to load favorites list", error: error)
 
                 self.hasLoadedOnce = true
                 self.activityIndicator.stopAnimating()
@@ -349,6 +351,7 @@ public final class FavoritesViewController: UIViewController {
                 self.refreshVisibleRow(forSubjectID: subjectID)
             } catch {
                 guard !Task.isCancelled else { return }
+                BgmFavorite.logger.w("Failed to resolve metadata for favorited subject \(subjectID)", error: error)
                 self.failedMetadataIDs.insert(subjectID)
                 self.metadataTasks.removeValue(forKey: subjectID)
                 self.refreshVisibleRow(forSubjectID: subjectID)

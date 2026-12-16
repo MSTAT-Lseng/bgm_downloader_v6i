@@ -9,6 +9,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../BgmCore"),
+        .package(path: "../BgmLogger"),
         .package(path: "../BgmSourceParser"),
     ],
     targets: [
@@ -16,6 +17,7 @@ let package = Package(
             name: "BgmSourceModule",
             dependencies: [
                 "BgmCore",
+                "BgmLogger",
                 "BgmSourceParser",
             ]
         ),

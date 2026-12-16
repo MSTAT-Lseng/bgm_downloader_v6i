@@ -226,6 +226,7 @@ public final class CommentsSectionView: UIView {
     @objc
     private func handleFilterTapped(_ sender: UIButton) {
         guard let type = CommentInterestType(filterIndex: sender.tag), type != filter else { return }
+        BgmComments.logger.v("Switched comment filter for subject \(subjectID) to \(type.rawValue)")
         filter = type
         updateFilterButtons()
         load(reset: true)
@@ -276,6 +277,7 @@ public final class CommentsSectionView: UIView {
                 self.applyLoadedState()
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                BgmComments.logger.e("Failed to load comments for subject \(subjectID) page \(targetPage)", error: error)
                 self.state = .failed(error.localizedDescription)
                 self.applyFailedState()
             }
