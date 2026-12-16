@@ -8,12 +8,12 @@ import UIKit
 public final class SettingsViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
         case about
-        case diagnostics
+        case logs
 
         var title: String {
             switch self {
             case .about: return "关于应用"
-            case .diagnostics: return "诊断"
+            case .logs: return "日志"
             }
         }
     }
@@ -40,24 +40,18 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
-    private enum DiagnosticsRow: Int, CaseIterable {
-        case logs
+    private enum LogsRow: Int, CaseIterable {
+        case viewLogs
 
         var title: String {
             switch self {
-            case .logs: return "运行日志"
-            }
-        }
-
-        var subtitle: String {
-            switch self {
-            case .logs: return "查看、筛选与导出应用日志"
+            case .viewLogs: return "查看日志"
             }
         }
 
         var symbolName: String {
             switch self {
-            case .logs: return "doc.text.magnifyingglass"
+            case .viewLogs: return "doc.text.magnifyingglass"
             }
         }
     }
@@ -115,7 +109,7 @@ public final class SettingsViewController: UITableViewController {
         guard let kind = Section(rawValue: section) else { return 0 }
         switch kind {
         case .about: return AboutRow.allCases.count
-        case .diagnostics: return DiagnosticsRow.allCases.count
+        case .logs: return LogsRow.allCases.count
         }
     }
 
@@ -168,10 +162,9 @@ public final class SettingsViewController: UITableViewController {
             }
             cell.accessibilityHint = row == .website ? "在浏览器中打开官方网站" : nil
 
-        case .diagnostics:
-            guard let row = DiagnosticsRow(rawValue: indexPath.row) else { return cell }
+        case .logs:
+            guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
             content.text = row.title
-            content.secondaryText = row.subtitle
             content.image = UIImage(systemName: row.symbolName)
 
             cell.contentConfiguration = content
@@ -179,9 +172,9 @@ public final class SettingsViewController: UITableViewController {
             cell.selectionStyle = .default
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = row.title
-            cell.accessibilityValue = row.subtitle
+            cell.accessibilityValue = nil
             cell.accessibilityTraits = .button
-            cell.accessibilityHint = "打开应用运行日志查看器"
+            cell.accessibilityHint = "打开应用日志查看器"
         }
 
         return cell
@@ -192,8 +185,8 @@ public final class SettingsViewController: UITableViewController {
         switch section {
         case .about:
             return AboutRow(rawValue: indexPath.row) == .website ? indexPath : nil
-        case .diagnostics:
-            return DiagnosticsRow(rawValue: indexPath.row) == .logs ? indexPath : nil
+        case .logs:
+            return LogsRow(rawValue: indexPath.row) == .viewLogs ? indexPath : nil
         }
     }
 
@@ -221,8 +214,8 @@ public final class SettingsViewController: UITableViewController {
                 self.present(alert, animated: true)
             }
 
-        case .diagnostics:
-            guard DiagnosticsRow(rawValue: indexPath.row) == .logs else { return }
+        case .logs:
+            guard LogsRow(rawValue: indexPath.row) == .viewLogs else { return }
             Self.logger.i("Opening log viewer from Settings")
             let logViewer = LogViewerViewController(store: logStore)
             navigationController?.pushViewController(logViewer, animated: true)

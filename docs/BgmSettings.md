@@ -7,7 +7,7 @@ Basic information page implemented and connected to the settings tab.
 ## Responsibility
 
 Displays the installed app version and build number, an update-check placeholder,
-an official website link, and a Diagnostics entry to view/export application logs.
+an official website link, and a Logs entry to view/export application logs.
 
 ## Structure
 

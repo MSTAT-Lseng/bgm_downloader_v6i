@@ -61,6 +61,11 @@ public final class LogViewerViewController: UIViewController {
     private let levelScrollView: UIScrollView = {
         let view = UIScrollView()
         view.showsHorizontalScrollIndicator = false
+        view.showsVerticalScrollIndicator = false
+        view.alwaysBounceVertical = false
+        view.alwaysBounceHorizontal = false
+        view.contentInsetAdjustmentBehavior = .never
+        view.automaticallyAdjustsScrollIndicatorInsets = false
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -157,19 +162,33 @@ public final class LogViewerViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        configureNavigationBarAppearance()
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.rightBarButtonItems = [exportBarButtonItem, clearBarButtonItem]
         definesPresentationContext = true
 
-        setupFilterBar()
         setupTableView()
+        setupFilterBar()
+        setContentScrollView(tableView, for: .top)
         rebuildModuleFilterMenu()
         updateBarButtonStates()
         reloadLogs()
     }
 
     // MARK: - Setup
+
+    private func configureNavigationBarAppearance() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .secondarySystemBackground
+        appearance.shadowColor = .clear
+
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        navigationItem.compactScrollEdgeAppearance = appearance
+    }
 
     private func setupFilterBar() {
         let allButton = makeLevelChip(title: "全部", tag: -1)
@@ -221,6 +240,11 @@ public final class LogViewerViewController: UIViewController {
             filterSeparatorView.trailingAnchor.constraint(equalTo: filterContainerView.trailingAnchor),
             filterSeparatorView.bottomAnchor.constraint(equalTo: filterContainerView.bottomAnchor),
             filterSeparatorView.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+
+            tableView.topAnchor.constraint(equalTo: filterContainerView.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
@@ -239,12 +263,6 @@ public final class LogViewerViewController: UIViewController {
         tableView.backgroundView = emptyContainer
 
         view.addSubview(tableView)
-        NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: filterContainerView.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
     }
 
     private func makeLevelChip(title: String, tag: Int) -> UIButton {
