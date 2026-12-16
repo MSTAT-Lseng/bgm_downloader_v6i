@@ -119,6 +119,15 @@ public final class LogFileStore: @unchecked Sendable {
         }
     }
 
+    /// Captures immutable file data so paging is unaffected by appends or retention pruning.
+    /// Only lightweight metadata is indexed; full records are decoded one page at a time.
+    func makeReadSnapshot() throws -> LogReadSnapshot {
+        let files = queue.sync {
+            listLogFilesLocked().compactMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        }
+        return try LogReadSnapshot(files: files)
+    }
+
     /// Returns total disk usage in bytes across all retained log files.
     public func totalDiskBytes() -> Int64 {
         queue.sync {
@@ -169,7 +178,8 @@ public final class LogFileStore: @unchecked Sendable {
         let text = lines.joined(separator: "\n") + "\n"
 
         let stamp = LogTimestampFormatter.shared.exportFileNameStamp(from: now)
-        let fileName = "\(fileNamePrefix)-\(stamp).log"
+        // Concurrent exports must not overwrite a file already handed to a share sheet.
+        let fileName = "\(fileNamePrefix)-\(stamp)-\(UUID().uuidString).log"
         let destinationURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(fileName, isDirectory: false)
         try Data(text.utf8).write(to: destinationURL, options: .atomic)
@@ -302,5 +312,119 @@ public final class LogFileStore: @unchecked Sendable {
     private func fileSize(of url: URL) -> Int64 {
         let values = try? url.resourceValues(forKeys: [.fileSizeKey])
         return Int64(values?.fileSize ?? 0)
+    }
+}
+
+/// A query is captured with each request so changing filters cannot change an in-flight page.
+struct LogEntryQuery: Sendable {
+    let level: LogLevel?
+    let module: String?
+    let keyword: String
+
+    func matches(_ entry: LogEntry) -> Bool {
+        guard level == nil || entry.level == level,
+              module == nil || entry.module == module else { return false }
+        return keyword.isEmpty
+            || entry.message.localizedCaseInsensitiveContains(keyword)
+            || entry.module.localizedCaseInsensitiveContains(keyword)
+            || entry.file.localizedCaseInsensitiveContains(keyword)
+            || entry.function.localizedCaseInsensitiveContains(keyword)
+    }
+}
+
+/// Immutable, memory-mapped JSONL data and a compact index shared by page requests.
+/// The index preserves timestamp/UUID ordering and the complete module filter menu
+/// without retaining every decoded log message in memory.
+final class LogReadSnapshot: Sendable {
+    struct Page: Sendable {
+        let entries: [LogEntry]
+        let nextOffset: Int?
+    }
+
+    private struct Header: Decodable, Sendable {
+        let id: UUID
+        let timestamp: Date
+        let level: LogLevel
+        let module: String
+    }
+
+    private struct Record: Sendable {
+        let fileIndex: Int
+        let range: Range<Int>
+        let header: Header
+    }
+
+    private let files: [Data]
+    private let records: [Record]
+    let availableModules: [String]
+    let totalDiskBytes: Int64
+    var totalCount: Int { records.count }
+
+    init(files: [Data]) throws {
+        self.files = files
+        totalDiskBytes = files.reduce(0) { $0 + Int64($1.count) }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        var records: [Record] = []
+        var modules: Set<String> = []
+
+        for (fileIndex, data) in files.enumerated() {
+            var start = data.startIndex
+            func indexLine(endingAt end: Int) throws {
+                try Task.checkCancellation()
+                guard start < end,
+                      let header = try? decoder.decode(Header.self, from: data.subdata(in: start..<end))
+                else { return }
+                records.append(Record(fileIndex: fileIndex, range: start..<end, header: header))
+                modules.insert(header.module)
+            }
+            try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                for index in bytes.indices where bytes[index] == 0x0A {
+                    try indexLine(endingAt: index)
+                    start = index + 1
+                }
+            }
+            try indexLine(endingAt: data.endIndex)
+        }
+
+        records.sort {
+            if $0.header.timestamp != $1.header.timestamp {
+                return $0.header.timestamp > $1.header.timestamp
+            }
+            return $0.header.id.uuidString > $1.header.id.uuidString
+        }
+        try Task.checkCancellation()
+        self.records = records
+        availableModules = modules.sorted()
+    }
+
+    func loadPage(after offset: Int = 0, limit: Int, query: LogEntryQuery) throws -> Page {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        var entries: [LogEntry] = []
+        var next = offset
+        while next < records.count, entries.count < max(1, limit) {
+            try Task.checkCancellation()
+            let record = records[next]
+            next += 1
+            guard query.level == nil || record.header.level == query.level,
+                  query.module == nil || record.header.module == query.module else { continue }
+            let data = files[record.fileIndex].subdata(in: record.range)
+            if let entry = try? decoder.decode(LogEntry.self, from: data), query.matches(entry) {
+                entries.append(entry)
+            }
+        }
+        return Page(entries: entries, nextOffset: next < records.count ? next : nil)
+    }
+
+    func matchingEntries(query: LogEntryQuery) throws -> [LogEntry] {
+        var entries: [LogEntry] = []
+        var offset: Int? = 0
+        while let next = offset {
+            let page = try loadPage(after: next, limit: 100, query: query)
+            entries.append(contentsOf: page.entries)
+            offset = page.nextOffset
+        }
+        return entries
     }
 }

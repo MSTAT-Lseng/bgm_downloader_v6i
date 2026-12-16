@@ -9,15 +9,21 @@ import UIKit
 public final class LogViewerViewController: UIViewController {
     private let store: LogFileStore
 
-    private var allEntries: [LogEntry] = []
+    private static let pageSize = 100
+    private var snapshot: LogReadSnapshot?
     private var filteredEntries: [LogEntry] = []
     private var availableModules: [String] = []
     private var totalDiskBytes: Int64 = 0
+    private var nextOffset: Int? = 0
+    private var isLoading = false
+    private var loadGeneration = UUID()
 
     private var selectedLevel: LogLevel? // `nil` means all levels
     private var selectedModule: String?  // `nil` means all modules
     private var searchKeyword: String = ""
     private var loadTask: Task<Void, Never>?
+    private var exportTask: Task<Void, Never>?
+    private var isExporting = false
 
     private var levelButtons: [UIButton] = []
 
@@ -131,6 +137,19 @@ public final class LogViewerViewController: UIViewController {
     }()
 
     private let refreshControl = UIRefreshControl()
+    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+
+    private lazy var loadingFooter: UIView = {
+        let footer = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 44))
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        loadingIndicator.accessibilityLabel = "正在加载更多日志"
+        footer.addSubview(loadingIndicator)
+        NSLayoutConstraint.activate([
+            loadingIndicator.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+        ])
+        return footer
+    }()
 
     private let emptyLabel: UILabel = {
         let label = UILabel()
@@ -157,6 +176,7 @@ public final class LogViewerViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        exportTask?.cancel()
     }
 
     public override func viewDidLoad() {
@@ -304,7 +324,7 @@ public final class LogViewerViewController: UIViewController {
             ) { [weak self] _ in
                 self?.selectedModule = nil
                 self?.rebuildModuleFilterMenu()
-                self?.applyFilters()
+                self?.reloadPages()
             },
         ]
 
@@ -316,7 +336,7 @@ public final class LogViewerViewController: UIViewController {
                 ) { [weak self] _ in
                     self?.selectedModule = moduleName
                     self?.rebuildModuleFilterMenu()
-                    self?.applyFilters()
+                    self?.reloadPages()
                 }
             )
         }
@@ -334,68 +354,115 @@ public final class LogViewerViewController: UIViewController {
     // MARK: - Loading & Filtering
 
     private func reloadLogs() {
+        snapshot = nil
+        reloadPages()
+    }
+
+    private var currentQuery: LogEntryQuery {
+        LogEntryQuery(
+            level: selectedLevel,
+            module: selectedModule,
+            keyword: searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    private func reloadPages() {
         loadTask?.cancel()
+        exportTask?.cancel()
+        isExporting = false
+        loadGeneration = UUID()
+        isLoading = false
+        nextOffset = 0
+        filteredEntries = []
+        tableView.reloadData()
+        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
+        loadNextPage()
+    }
+
+    private func loadNextPage() {
+        guard !isLoading, let offset = nextOffset else { return }
+        isLoading = true
+        loadingIndicator.startAnimating()
+        tableView.tableFooterView = loadingFooter
+        updateSummaryText()
+        updateEmptyState()
+        updateBarButtonStates()
+
         let logStore = store
-        loadTask = Task { [weak self] in
-            let loaded = await Task.detached(priority: .userInitiated) {
-                (logStore.loadEntries(), logStore.totalDiskBytes())
-            }.value
+        let existingSnapshot = snapshot
+        let query = currentQuery
+        let generation = loadGeneration
+        let pageSize = Self.pageSize
+        loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let loadedSnapshot = try? existingSnapshot ?? logStore.makeReadSnapshot() else { return }
+            // A refresh may remove the selected module; query the remaining logs in that case.
+            let effectiveQuery = LogEntryQuery(
+                level: query.level,
+                module: query.module.flatMap { loadedSnapshot.availableModules.contains($0) ? $0 : nil },
+                keyword: query.keyword
+            )
+            guard let page = try? loadedSnapshot.loadPage(
+                after: offset, limit: pageSize, query: effectiveQuery
+            ) else { return }
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.allEntries = loaded.0
-                self.totalDiskBytes = loaded.1
-                self.availableModules = Array(Set(loaded.0.map(\.module))).sorted()
-                if let selectedModule = self.selectedModule,
-                   !self.availableModules.contains(selectedModule) {
-                    self.selectedModule = nil
-                }
+                guard let self, self.loadGeneration == generation else { return }
+                self.snapshot = loadedSnapshot
+                self.totalDiskBytes = loadedSnapshot.totalDiskBytes
+                self.availableModules = loadedSnapshot.availableModules
+                self.selectedModule = effectiveQuery.module
+                self.nextOffset = page.nextOffset
+                self.loadTask = nil
+                self.loadingIndicator.stopAnimating()
+                self.tableView.tableFooterView = nil
                 self.rebuildModuleFilterMenu()
-                self.applyFilters()
+                let firstNewRow = self.filteredEntries.count
+                self.filteredEntries.append(contentsOf: page.entries)
+                if firstNewRow == 0 {
+                    self.tableView.reloadData()
+                } else if !page.entries.isEmpty {
+                    let paths = (firstNewRow..<self.filteredEntries.count).map { IndexPath(row: $0, section: 0) }
+                    self.tableView.insertRows(at: paths, with: .none)
+                }
                 self.refreshControl.endRefreshing()
+                self.tableView.layoutIfNeeded()
+                self.isLoading = false
+                self.updateSummaryText()
+                self.updateEmptyState()
+                self.updateBarButtonStates()
+                self.loadMoreIfAtBottom()
             }
         }
     }
 
-    private func applyFilters() {
-        let trimmedKeyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        filteredEntries = allEntries.filter { entry in
-            if let selectedLevel, entry.level != selectedLevel {
-                return false
-            }
-            if let selectedModule, entry.module != selectedModule {
-                return false
-            }
-            if !trimmedKeyword.isEmpty {
-                let matchesMessage = entry.message.localizedCaseInsensitiveContains(trimmedKeyword)
-                let matchesModule = entry.module.localizedCaseInsensitiveContains(trimmedKeyword)
-                let matchesFile = entry.file.localizedCaseInsensitiveContains(trimmedKeyword)
-                let matchesFunction = entry.function.localizedCaseInsensitiveContains(trimmedKeyword)
-                if !(matchesMessage || matchesModule || matchesFile || matchesFunction) {
-                    return false
-                }
-            }
-            return true
+    private func loadMoreIfAtBottom() {
+        guard !filteredEntries.isEmpty else { return }
+        let visibleBottom = tableView.contentOffset.y + tableView.bounds.height - tableView.adjustedContentInset.bottom
+        if visibleBottom >= tableView.contentSize.height {
+            loadNextPage()
         }
-
-        updateSummaryText()
-        updateEmptyState()
-        updateBarButtonStates()
-        tableView.reloadData()
     }
 
     private func updateSummaryText() {
         let sizeText = ByteCountFormatter.string(fromByteCount: totalDiskBytes, countStyle: .file)
-        if filteredEntries.count == allEntries.count {
-            summaryLabel.text = "共 \(allEntries.count) 条日志 · 占用 \(sizeText)"
+        guard let snapshot else {
+            summaryLabel.text = "正在加载日志…"
+            return
+        }
+        let hasFilters = selectedLevel != nil || selectedModule != nil || !currentQuery.keyword.isEmpty
+        if hasFilters {
+            let prefix = nextOffset == nil ? "筛选结果" : "已加载筛选结果"
+            summaryLabel.text = "\(prefix) \(filteredEntries.count) / \(snapshot.totalCount) 条 · 占用 \(sizeText)"
         } else {
-            summaryLabel.text = "筛选结果 \(filteredEntries.count) / \(allEntries.count) 条 · 占用 \(sizeText)"
+            summaryLabel.text = "已加载 \(filteredEntries.count) / \(snapshot.totalCount) 条日志 · 占用 \(sizeText)"
         }
     }
 
     private func updateEmptyState() {
-        if allEntries.isEmpty {
+        if isLoading, filteredEntries.isEmpty {
+            emptyLabel.text = "正在加载日志…"
+            tableView.backgroundView?.isHidden = false
+        } else if snapshot?.totalCount == 0 {
             emptyLabel.text = "暂无运行日志"
             tableView.backgroundView?.isHidden = false
         } else if filteredEntries.isEmpty {
@@ -407,8 +474,8 @@ public final class LogViewerViewController: UIViewController {
     }
 
     private func updateBarButtonStates() {
-        clearBarButtonItem.isEnabled = !allEntries.isEmpty
-        exportBarButtonItem.isEnabled = !filteredEntries.isEmpty
+        clearBarButtonItem.isEnabled = (snapshot?.totalCount ?? 0) > 0
+        exportBarButtonItem.isEnabled = !filteredEntries.isEmpty && !isExporting
     }
 
     // MARK: - Actions
@@ -420,23 +487,46 @@ public final class LogViewerViewController: UIViewController {
     @objc private func handleLevelChipTapped(_ sender: UIButton) {
         selectedLevel = sender.tag >= 0 ? LogLevel(rawValue: sender.tag) : nil
         updateLevelChipStyles()
-        applyFilters()
+        reloadPages()
     }
 
     @objc private func handleExportTapped() {
-        guard !filteredEntries.isEmpty else { return }
-        do {
-            let exportURL = try store.exportPlainTextFile(entries: filteredEntries)
-            let activityController = UIActivityViewController(
-                activityItems: [exportURL],
-                applicationActivities: nil
-            )
-            if let popover = activityController.popoverPresentationController {
-                popover.barButtonItem = exportBarButtonItem
+        guard let snapshot, !filteredEntries.isEmpty, !isExporting else { return }
+        isExporting = true
+        updateBarButtonStates()
+        let logStore = store
+        let query = currentQuery
+        let generation = loadGeneration
+        exportTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let entries = try snapshot.matchingEntries(query: query)
+                try Task.checkCancellation()
+                let exportURL = try logStore.exportPlainTextFile(entries: entries)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.loadGeneration == generation else { return }
+                    self.isExporting = false
+                    self.exportTask = nil
+                    self.updateBarButtonStates()
+                    let activityController = UIActivityViewController(
+                        activityItems: [exportURL], applicationActivities: nil
+                    )
+                    if let popover = activityController.popoverPresentationController {
+                        popover.barButtonItem = self.exportBarButtonItem
+                    }
+                    self.present(activityController, animated: true)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self, self.loadGeneration == generation else { return }
+                    self.isExporting = false
+                    self.exportTask = nil
+                    self.updateBarButtonStates()
+                    self.presentErrorAlert(title: "导出日志失败", message: error.localizedDescription)
+                }
             }
-            present(activityController, animated: true)
-        } catch {
-            presentErrorAlert(title: "导出日志失败", message: error.localizedDescription)
         }
     }
 
@@ -481,13 +571,17 @@ extension LogViewerViewController: UISearchResultsUpdating {
         let query = searchController.searchBar.text ?? ""
         guard query != searchKeyword else { return }
         searchKeyword = query
-        applyFilters()
+        reloadPages()
     }
 }
 
 // MARK: - UITableViewDataSource & UITableViewDelegate
 
 extension LogViewerViewController: UITableViewDataSource, UITableViewDelegate {
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        loadMoreIfAtBottom()
+    }
+
     public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         filteredEntries.count
     }

@@ -39,6 +39,22 @@ automatic age/size retention, plus an interactive UIKit log viewer.
   - `v(_:)`, `i(_:)`, `w(_:error:)`, `e(_:error:)` (plus `verbose`/`info`/`warning`/`error` and `log(_:_:error:)`)
 - `LogViewerViewController(store:)` & `LogEntryDetailViewController(entry:)` — UIKit viewer screens opened from `BgmSettings`.
 
+## Viewer Pagination
+
+- The viewer decodes 100 matching entries per page, newest first, and appends the
+  next page when the table reaches its bottom. Concurrent page requests are gated;
+  refresh and filter changes cancel and invalidate older requests.
+- An immutable snapshot uses memory-mapped JSONL data where supported. Initial
+  loading scans lightweight metadata to preserve timestamp/UUID ordering, total
+  counts, and the complete module menu; it does not retain every decoded message.
+  Full entries are decoded on demand on a background task. Keyword searches may
+  scan additional records to find a full page of matches.
+- Search and level/module filters apply across the snapshot. Changing a filter
+  restarts at the first page; pull-to-refresh captures a new snapshot, including
+  newly appended logs. Appends and retention pruning do not shift page offsets.
+- Export collects all matching snapshot entries on a background task, including
+  entries that have not been displayed yet.
+
 ## Validation
 
 Only syntax/file-format checks are performed by default. Building, running,
