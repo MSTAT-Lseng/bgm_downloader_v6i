@@ -1,5 +1,5 @@
 // BgmSettings
-// Basic app information, official website entry, and log viewer entry.
+// Basic app information, official website entry, and log settings.
 
 #if canImport(UIKit)
 import BgmLogger
@@ -42,16 +42,19 @@ public final class SettingsViewController: UITableViewController {
 
     private enum LogsRow: Int, CaseIterable {
         case viewLogs
+        case retention
 
         var title: String {
             switch self {
             case .viewLogs: return "查看日志"
+            case .retention: return "日志保留小时数"
             }
         }
 
         var symbolName: String {
             switch self {
             case .viewLogs: return "doc.text.magnifyingglass"
+            case .retention: return "clock"
             }
         }
     }
@@ -101,6 +104,11 @@ public final class SettingsViewController: UITableViewController {
         Self.logger.v("SettingsViewController loaded (version=\(versionDescription))")
     }
 
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        tableView.reloadData()
+    }
+
     public override func numberOfSections(in tableView: UITableView) -> Int {
         Section.allCases.count
     }
@@ -121,8 +129,26 @@ public final class SettingsViewController: UITableViewController {
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "SettingsCell")
-            ?? UITableViewCell(style: .subtitle, reuseIdentifier: "SettingsCell")
+        if Section(rawValue: indexPath.section) == .logs,
+           LogsRow(rawValue: indexPath.row) == .retention {
+            let cell = tableView.dequeueReusableCell(withIdentifier: LogRetentionCell.reuseIdentifier)
+                as? LogRetentionCell ?? LogRetentionCell()
+            cell.configure(hours: logStore.retentionPolicy.maxAgeHours) { [weak self] hours in
+                self?.logStore.setRetentionHours(hours)
+            }
+            return cell
+        }
+        let isLogRow = Section(rawValue: indexPath.section) == .logs
+        let reuseIdentifier = isLogRow ? "LogSettingsCell" : "SettingsCell"
+        let cell = tableView.dequeueReusableCell(withIdentifier: reuseIdentifier) ?? {
+            let cell = UITableViewCell(style: .subtitle, reuseIdentifier: reuseIdentifier)
+            if isLogRow {
+                cell.contentView.heightAnchor.constraint(
+                    greaterThanOrEqualToConstant: LogRetentionCell.minimumRowHeight
+                ).isActive = true
+            }
+            return cell
+        }()
         guard let section = Section(rawValue: indexPath.section) else { return cell }
 
         var content = cell.defaultContentConfiguration()
@@ -220,6 +246,141 @@ public final class SettingsViewController: UITableViewController {
             let logViewer = LogViewerViewController(store: logStore)
             navigationController?.pushViewController(logViewer, animated: true)
         }
+    }
+}
+
+private final class LogRetentionCell: UITableViewCell {
+    static let reuseIdentifier = "LogRetentionCell"
+    static let minimumRowHeight: CGFloat = 56
+
+    private let titleLabel = UILabel()
+    private let valueLabel = UILabel()
+    private let decreaseButton = UIButton(type: .system)
+    private let increaseButton = UIButton(type: .system)
+    private let rowStack = UIStackView()
+    private var hours = 1
+    private var onChange: ((Int) -> Void)?
+
+    init() {
+        super.init(style: .default, reuseIdentifier: Self.reuseIdentifier)
+        selectionStyle = .none
+        isAccessibilityElement = false
+
+        titleLabel.text = "日志保留小时数"
+        titleLabel.font = .preferredFont(forTextStyle: .body)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
+
+        valueLabel.font = .preferredFont(forTextStyle: .body)
+        valueLabel.adjustsFontForContentSizeCategory = true
+        valueLabel.numberOfLines = 0
+        valueLabel.textAlignment = .center
+        valueLabel.textColor = .label
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        for (button, symbol, label) in [
+            (decreaseButton, "minus", "减少日志保留小时数"),
+            (increaseButton, "plus", "增加日志保留小时数"),
+        ] {
+            var configuration = UIButton.Configuration.plain()
+            configuration.image = UIImage(
+                systemName: symbol,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+            )
+            configuration.baseForegroundColor = .systemBlue
+            configuration.contentInsets = .zero
+            configuration.background.backgroundColor = .tertiarySystemFill
+            configuration.background.cornerRadius = 6
+            // Horizontal spacing is supplied by the control stack.
+            configuration.background.backgroundInsets = NSDirectionalEdgeInsets(
+                top: 8, leading: 0, bottom: 8, trailing: 0
+            )
+            button.configuration = configuration
+            button.accessibilityLabel = label
+            button.accessibilityHint = "每次调整 1 小时，超时日志自动删除"
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 28),
+                button.heightAnchor.constraint(equalToConstant: 44),
+            ])
+        }
+        decreaseButton.addTarget(self, action: #selector(decreaseHours), for: .touchUpInside)
+        increaseButton.addTarget(self, action: #selector(increaseHours), for: .touchUpInside)
+
+        let controlStack = UIStackView(arrangedSubviews: [decreaseButton, valueLabel, increaseButton])
+        controlStack.alignment = .center
+        controlStack.spacing = 13
+        controlStack.translatesAutoresizingMaskIntoConstraints = false
+
+        // Let the container absorb spare row width, keeping the number snug to its content.
+        let controlContainer = UIView()
+        controlContainer.addSubview(controlStack)
+        NSLayoutConstraint.activate([
+            controlStack.leadingAnchor.constraint(greaterThanOrEqualTo: controlContainer.leadingAnchor),
+            controlStack.trailingAnchor.constraint(equalTo: controlContainer.trailingAnchor),
+            controlStack.topAnchor.constraint(equalTo: controlContainer.topAnchor),
+            controlStack.bottomAnchor.constraint(equalTo: controlContainer.bottomAnchor),
+        ])
+
+        rowStack.addArrangedSubview(titleLabel)
+        rowStack.addArrangedSubview(controlContainer)
+        rowStack.spacing = 12
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(rowStack)
+        let margins = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumRowHeight),
+            rowStack.topAnchor.constraint(equalTo: contentView.topAnchor),
+            rowStack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            rowStack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            rowStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        updateLayout()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateLayout()
+    }
+
+    func configure(hours: Int, onChange: @escaping (Int) -> Void) {
+        self.hours = hours
+        self.onChange = onChange
+        updateValue()
+    }
+
+    private func updateLayout() {
+        let usesLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        rowStack.axis = usesLargeText ? .vertical : .horizontal
+        rowStack.alignment = usesLargeText ? .fill : .center
+    }
+
+    private func updateValue() {
+        valueLabel.text = "\(hours)"
+        let accessibleValue = "\(hours) 小时"
+        valueLabel.accessibilityLabel = accessibleValue
+        decreaseButton.isEnabled = hours > 1
+        increaseButton.isEnabled = hours < Int.max
+        decreaseButton.accessibilityValue = accessibleValue
+        increaseButton.accessibilityValue = accessibleValue
+    }
+
+    @objc private func decreaseHours() {
+        guard hours > 1 else { return }
+        hours -= 1
+        updateValue()
+        onChange?(hours)
+    }
+
+    @objc private func increaseHours() {
+        guard hours < Int.max else { return }
+        hours += 1
+        updateValue()
+        onChange?(hours)
     }
 }
 #endif

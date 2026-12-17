@@ -5,16 +5,16 @@ import Foundation
 
 /// Automatic retention limits applied to persisted log files.
 public struct LogRetentionPolicy: Equatable, Sendable {
-    /// Maximum number of calendar days to retain daily log files.
-    public var maxAgeDays: Int
+    /// Maximum age of individual log entries, in hours.
+    public var maxAgeHours: Int
 
     /// Maximum combined size (in bytes) of all retained log files.
     public var maxTotalBytes: Int64
 
     public static let defaultPolicy = LogRetentionPolicy()
 
-    public init(maxAgeDays: Int = 7, maxTotalBytes: Int64 = 5 * 1024 * 1024) {
-        self.maxAgeDays = max(1, maxAgeDays)
+    public init(maxAgeHours: Int = 24, maxTotalBytes: Int64 = 5 * 1024 * 1024) {
+        self.maxAgeHours = max(1, maxAgeHours)
         self.maxTotalBytes = max(64 * 1024, maxTotalBytes)
     }
 }
@@ -24,10 +24,13 @@ public struct LogRetentionPolicy: Equatable, Sendable {
 /// Entries are persisted as daily UTF-8 JSON Lines files (`bgm-YYYY-MM-DD.jsonl`)
 /// under `Library/Caches/BgmDownloader/Logs` by default.
 public final class LogFileStore: @unchecked Sendable {
-    public static let shared = LogFileStore()
+    public static let shared = LogFileStore(preferences: .standard)
 
     /// Posted on the main queue after `clearAll()` succeeds.
     public static let didClearNotification = Notification.Name("BgmLogger.LogFileStore.didClear")
+
+    /// Posted on the main queue after retention removes persisted entries.
+    public static let didPruneNotification = Notification.Name("BgmLogger.LogFileStore.didPrune")
 
     public static let defaultDirectoryURL: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -38,9 +41,12 @@ public final class LogFileStore: @unchecked Sendable {
     private static let filePrefix = "bgm-"
     private static let fileExtension = "jsonl"
     private static let retentionCheckInterval = 50
+    private static let retentionHoursKey = "BgmLogger.retentionHours"
 
     public let directoryURL: URL
-    public let retentionPolicy: LogRetentionPolicy
+    public var retentionPolicy: LogRetentionPolicy {
+        queue.sync { currentRetentionPolicy }
+    }
 
     private let queue = DispatchQueue(
         label: "m20.bgm.downloader.v5.logger.file-store",
@@ -48,15 +54,24 @@ public final class LogFileStore: @unchecked Sendable {
     )
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let preferences: UserDefaults?
+    private var currentRetentionPolicy: LogRetentionPolicy
+    private var retentionTimer: DispatchSourceTimer?
     private var writesSinceLastPrune = 0
     private var lastWrittenDayKey: String?
 
     public init(
         directoryURL: URL = LogFileStore.defaultDirectoryURL,
-        retentionPolicy: LogRetentionPolicy = .defaultPolicy
+        retentionPolicy: LogRetentionPolicy = .defaultPolicy,
+        preferences: UserDefaults? = nil
     ) {
         self.directoryURL = directoryURL
-        self.retentionPolicy = retentionPolicy
+        self.preferences = preferences
+        var policy = retentionPolicy
+        if let savedHours = preferences?.integer(forKey: Self.retentionHoursKey), savedHours > 0 {
+            policy.maxAgeHours = savedHours
+        }
+        self.currentRetentionPolicy = policy
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -65,6 +80,28 @@ public final class LogFileStore: @unchecked Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         self.decoder = decoder
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 60, repeating: 60)
+        timer.setEventHandler { [weak self] in
+            self?.enforceRetentionLocked(now: Date())
+        }
+        retentionTimer = timer
+        timer.resume()
+        pruneIfNeeded()
+    }
+
+    deinit {
+        retentionTimer?.cancel()
+    }
+
+    /// Saves the hour limit and queues immediate cleanup using the updated policy.
+    public func setRetentionHours(_ hours: Int) {
+        queue.sync {
+            currentRetentionPolicy.maxAgeHours = max(1, hours)
+            preferences?.set(currentRetentionPolicy.maxAgeHours, forKey: Self.retentionHoursKey)
+        }
+        pruneIfNeeded()
     }
 
     /// Asynchronously appends `entry` to the current day's log file.
@@ -91,6 +128,9 @@ public final class LogFileStore: @unchecked Sendable {
     /// - Parameter limit: Optional maximum number of newest entries to return.
     public func loadEntries(limit: Int? = nil) -> [LogEntry] {
         queue.sync {
+            let now = Date()
+            enforceRetentionLocked(now: now)
+            let cutoff = retentionCutoffLocked(now: now)
             let files = listLogFilesLocked()
             guard !files.isEmpty else { return [] }
 
@@ -99,7 +139,8 @@ public final class LogFileStore: @unchecked Sendable {
                 guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { continue }
                 let lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
                 for line in lines {
-                    if let entry = try? decoder.decode(LogEntry.self, from: Data(line)) {
+                    if let entry = try? decoder.decode(LogEntry.self, from: Data(line)),
+                       entry.timestamp >= cutoff {
                         allEntries.append(entry)
                     }
                 }
@@ -122,16 +163,21 @@ public final class LogFileStore: @unchecked Sendable {
     /// Captures immutable file data so paging is unaffected by appends or retention pruning.
     /// Only lightweight metadata is indexed; full records are decoded one page at a time.
     func makeReadSnapshot() throws -> LogReadSnapshot {
-        let files = queue.sync {
-            listLogFilesLocked().compactMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        let (files, hours) = queue.sync {
+            enforceRetentionLocked(now: Date())
+            return (
+                listLogFilesLocked().compactMap { try? Data(contentsOf: $0, options: .mappedIfSafe) },
+                currentRetentionPolicy.maxAgeHours
+            )
         }
-        return try LogReadSnapshot(files: files)
+        return try LogReadSnapshot(files: files, retentionHours: hours)
     }
 
     /// Returns total disk usage in bytes across all retained log files.
     public func totalDiskBytes() -> Int64 {
         queue.sync {
-            listLogFilesLocked().reduce(0) { partial, url in
+            enforceRetentionLocked(now: Date())
+            return listLogFilesLocked().reduce(0) { partial, url in
                 partial + fileSize(of: url)
             }
         }
@@ -159,7 +205,8 @@ public final class LogFileStore: @unchecked Sendable {
         fileNamePrefix: String = "BgmDownloader-logs",
         now: Date = Date()
     ) throws -> URL {
-        let chronological = entries.sorted { lhs, rhs in
+        let cutoff = now.addingTimeInterval(-Double(retentionPolicy.maxAgeHours) * 3600)
+        let chronological = entries.filter { $0.timestamp >= cutoff }.sorted { lhs, rhs in
             if lhs.timestamp != rhs.timestamp {
                 return lhs.timestamp < rhs.timestamp
             }
@@ -189,6 +236,8 @@ public final class LogFileStore: @unchecked Sendable {
     // MARK: - Queue-confined Helpers
 
     private func appendLocked(_ entry: LogEntry) {
+        let now = Date()
+        guard entry.timestamp >= retentionCutoffLocked(now: now) else { return }
         let fileManager = FileManager.default
         if !fileManager.fileExists(atPath: directoryURL.path) {
             try? fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
@@ -219,7 +268,7 @@ public final class LogFileStore: @unchecked Sendable {
 
         if dayChanged || writesSinceLastPrune >= Self.retentionCheckInterval {
             writesSinceLastPrune = 0
-            enforceRetentionLocked(now: entry.timestamp)
+            enforceRetentionLocked(now: now)
         }
     }
 
@@ -239,49 +288,71 @@ public final class LogFileStore: @unchecked Sendable {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
+    private func retentionCutoffLocked(now: Date) -> Date {
+        now.addingTimeInterval(-Double(currentRetentionPolicy.maxAgeHours) * 3600)
+    }
+
+    private struct RetentionHeader: Decodable {
+        let timestamp: Date
+    }
+
     private func enforceRetentionLocked(now: Date) {
         let fileManager = FileManager.default
         var files = listLogFilesLocked()
         guard !files.isEmpty else { return }
 
-        // 1. Remove files older than maxAgeDays.
-        let calendar = Calendar.current
-        let todayStart = calendar.startOfDay(for: now)
-        let cutoffDate = calendar.date(
-            byAdding: .day,
-            value: -(retentionPolicy.maxAgeDays - 1),
-            to: todayStart
-        ) ?? todayStart
-
-        var remaining: [URL] = []
+        // 1. Filter individual timestamps, including partially expired daily files.
+        let cutoff = retentionCutoffLocked(now: now)
+        var didPrune = false
         for fileURL in files {
-            if let fileDate = dateFromFileName(fileURL.lastPathComponent) {
-                if fileDate < cutoffDate {
-                    try? fileManager.removeItem(at: fileURL)
+            guard let data = try? Data(contentsOf: fileURL) else { continue }
+            var retainedData = Data()
+            var removedLine = false
+            for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+                guard let header = try? decoder.decode(RetentionHeader.self, from: Data(line)),
+                      header.timestamp >= cutoff else {
+                    removedLine = true
                     continue
                 }
-            } else if let attrs = try? fileManager.attributesOfItem(atPath: fileURL.path),
-                      let modDate = attrs[.modificationDate] as? Date,
-                      modDate < cutoffDate {
-                try? fileManager.removeItem(at: fileURL)
-                continue
+                retainedData.append(contentsOf: line)
+                retainedData.append(0x0A)
             }
-            remaining.append(fileURL)
+            guard removedLine else { continue }
+            do {
+                if retainedData.isEmpty {
+                    try fileManager.removeItem(at: fileURL)
+                } else {
+                    try retainedData.write(to: fileURL, options: .atomic)
+                }
+                didPrune = true
+            } catch {
+                // Retry on the next retention pass; do not recursively log store failures.
+            }
         }
 
         // 2. Enforce total disk size cap by dropping oldest files first, then trimming oldest lines if needed.
-        files = remaining
+        files = listLogFilesLocked()
         var totalSize = files.reduce(Int64(0)) { $0 + fileSize(of: $1) }
 
-        while totalSize > retentionPolicy.maxTotalBytes, files.count > 1 {
+        while totalSize > currentRetentionPolicy.maxTotalBytes, files.count > 1 {
             let oldest = files.removeFirst()
             let size = fileSize(of: oldest)
-            try? fileManager.removeItem(at: oldest)
-            totalSize = max(0, totalSize - size)
+            if (try? fileManager.removeItem(at: oldest)) != nil {
+                totalSize = max(0, totalSize - size)
+                didPrune = true
+            }
         }
 
-        if totalSize > retentionPolicy.maxTotalBytes, let singleFile = files.first {
-            trimOversizedFileLocked(singleFile, targetBytes: Int(retentionPolicy.maxTotalBytes * 3 / 4))
+        if totalSize > currentRetentionPolicy.maxTotalBytes, let singleFile = files.first {
+            trimOversizedFileLocked(singleFile, targetBytes: Int(currentRetentionPolicy.maxTotalBytes * 3 / 4))
+            didPrune = didPrune || fileSize(of: singleFile) < totalSize
+        }
+
+        if didPrune {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                NotificationCenter.default.post(name: Self.didPruneNotification, object: self)
+            }
         }
     }
 
@@ -298,15 +369,6 @@ public final class LogFileStore: @unchecked Sendable {
             alignedSlice = slice
         }
         try? Data(alignedSlice).write(to: fileURL, options: .atomic)
-    }
-
-    private func dateFromFileName(_ fileName: String) -> Date? {
-        let suffix = ".\(Self.fileExtension)"
-        guard fileName.hasPrefix(Self.filePrefix), fileName.hasSuffix(suffix) else { return nil }
-        let start = fileName.index(fileName.startIndex, offsetBy: Self.filePrefix.count)
-        let end = fileName.index(fileName.endIndex, offsetBy: -suffix.count)
-        guard start < end else { return nil }
-        return LogTimestampFormatter.shared.parseDayKey(String(fileName[start..<end]))
     }
 
     private func fileSize(of url: URL) -> Int64 {
@@ -356,24 +418,28 @@ final class LogReadSnapshot: Sendable {
 
     private let files: [Data]
     private let records: [Record]
+    private let retentionHours: Int
     let availableModules: [String]
     let totalDiskBytes: Int64
     var totalCount: Int { records.count }
 
-    init(files: [Data]) throws {
+    init(files: [Data], retentionHours: Int) throws {
         self.files = files
+        self.retentionHours = retentionHours
         totalDiskBytes = files.reduce(0) { $0 + Int64($1.count) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         var records: [Record] = []
         var modules: Set<String> = []
+        let cutoff = Date().addingTimeInterval(-Double(retentionHours) * 3600)
 
         for (fileIndex, data) in files.enumerated() {
             var start = data.startIndex
             func indexLine(endingAt end: Int) throws {
                 try Task.checkCancellation()
                 guard start < end,
-                      let header = try? decoder.decode(Header.self, from: data.subdata(in: start..<end))
+                      let header = try? decoder.decode(Header.self, from: data.subdata(in: start..<end)),
+                      header.timestamp >= cutoff
                 else { return }
                 records.append(Record(fileIndex: fileIndex, range: start..<end, header: header))
                 modules.insert(header.module)
@@ -398,15 +464,32 @@ final class LogReadSnapshot: Sendable {
         availableModules = modules.sorted()
     }
 
+    func retainedCount(since cutoff: Date) -> Int {
+        // Records are newest-first; binary search keeps viewer summaries inexpensive.
+        var lowerBound = 0
+        var upperBound = records.count
+        while lowerBound < upperBound {
+            let middle = lowerBound + (upperBound - lowerBound) / 2
+            if records[middle].header.timestamp >= cutoff {
+                lowerBound = middle + 1
+            } else {
+                upperBound = middle
+            }
+        }
+        return lowerBound
+    }
+
     func loadPage(after offset: Int = 0, limit: Int, query: LogEntryQuery) throws -> Page {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         var entries: [LogEntry] = []
         var next = offset
+        let cutoff = Date().addingTimeInterval(-Double(retentionHours) * 3600)
         while next < records.count, entries.count < max(1, limit) {
             try Task.checkCancellation()
             let record = records[next]
             next += 1
+            guard record.header.timestamp >= cutoff else { continue }
             guard query.level == nil || record.header.level == query.level,
                   query.module == nil || record.header.module == query.module else { continue }
             let data = files[record.fileIndex].subdata(in: record.range)

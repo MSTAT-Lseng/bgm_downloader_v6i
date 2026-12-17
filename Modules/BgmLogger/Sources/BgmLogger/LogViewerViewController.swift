@@ -18,6 +18,7 @@ public final class LogViewerViewController: UIViewController {
     private var isLoading = false
     private var loadGeneration = UUID()
     private var pendingPage: PendingPage?
+    private var retentionRefreshPending = false
 
     private struct PendingPage {
         let snapshot: LogReadSnapshot
@@ -145,7 +146,6 @@ public final class LogViewerViewController: UIViewController {
         return view
     }()
 
-    private let refreshControl = UIRefreshControl()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
 
     private lazy var loadingFooter: UIView = {
@@ -202,7 +202,18 @@ public final class LogViewerViewController: UIViewController {
         setContentScrollView(tableView, for: .top)
         rebuildModuleFilterMenu()
         updateBarButtonStates()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleRetentionPruned(_:)),
+            name: LogFileStore.didPruneNotification,
+            object: store
+        )
         reloadLogs()
+    }
+
+    @objc private func handleRetentionPruned(_ notification: Notification) {
+        retentionRefreshPending = true
+        applyPendingPageIfIdle()
     }
 
     public override func viewDidAppear(_ animated: Bool) {
@@ -283,8 +294,6 @@ public final class LogViewerViewController: UIViewController {
     }
 
     private func setupTableView() {
-        refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
-        tableView.refreshControl = refreshControl
         // Keep the scrollable height stable when starting or stopping the spinner.
         tableView.tableFooterView = loadingFooter
 
@@ -435,8 +444,22 @@ public final class LogViewerViewController: UIViewController {
     private func applyPendingPageIfIdle() {
         // UITableView updates can cancel deceleration or clamp a bouncing offset.
         // Keep the completed page buffered until the user's scroll finishes naturally.
-        guard !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating,
-              let pendingPage else { return }
+        guard !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating else { return }
+        if retentionRefreshPending {
+            retentionRefreshPending = false
+            let cutoff = retentionCutoff
+            let oldCount = filteredEntries.count
+            filteredEntries.removeAll { $0.timestamp < cutoff }
+            if filteredEntries.count != oldCount {
+                // Entries are newest-first, so expiration removes only the oldest tail.
+                // Keep the current offset and the immutable snapshot's page offsets.
+                tableView.reloadData()
+            }
+            updateSummaryText()
+            updateEmptyState()
+            updateBarButtonStates()
+        }
+        guard let pendingPage else { return }
         self.pendingPage = nil
         snapshot = pendingPage.snapshot
         totalDiskBytes = pendingPage.snapshot.totalDiskBytes
@@ -447,17 +470,16 @@ public final class LogViewerViewController: UIViewController {
         rebuildModuleFilterMenu()
 
         let firstNewRow = filteredEntries.count
-        filteredEntries.append(contentsOf: pendingPage.page.entries)
+        let cutoff = retentionCutoff
+        let entries = pendingPage.page.entries.filter { $0.timestamp >= cutoff }
+        filteredEntries.append(contentsOf: entries)
         if firstNewRow == 0 {
             tableView.reloadData()
-        } else if !pendingPage.page.entries.isEmpty {
+        } else if !entries.isEmpty {
             let paths = (firstNewRow..<filteredEntries.count).map { IndexPath(row: $0, section: 0) }
             UIView.performWithoutAnimation {
                 tableView.insertRows(at: paths, with: .none)
             }
-        }
-        if refreshControl.isRefreshing {
-            refreshControl.endRefreshing()
         }
         tableView.layoutIfNeeded()
         isLoading = false
@@ -481,12 +503,13 @@ public final class LogViewerViewController: UIViewController {
             summaryLabel.text = "正在加载日志…"
             return
         }
+        let totalCount = snapshot.retainedCount(since: retentionCutoff)
         let hasFilters = selectedLevel != nil || selectedModule != nil || !currentQuery.keyword.isEmpty
         if hasFilters {
             let prefix = nextOffset == nil ? "筛选结果" : "已加载筛选结果"
-            summaryLabel.text = "\(prefix) \(filteredEntries.count) / \(snapshot.totalCount) 条 · 占用 \(sizeText)"
+            summaryLabel.text = "\(prefix) \(filteredEntries.count) / \(totalCount) 条 · 占用 \(sizeText)"
         } else {
-            summaryLabel.text = "已加载 \(filteredEntries.count) / \(snapshot.totalCount) 条日志 · 占用 \(sizeText)"
+            summaryLabel.text = "已加载 \(filteredEntries.count) / \(totalCount) 条日志 · 占用 \(sizeText)"
         }
     }
 
@@ -494,7 +517,7 @@ public final class LogViewerViewController: UIViewController {
         if isLoading, filteredEntries.isEmpty {
             emptyLabel.text = "正在加载日志…"
             tableView.backgroundView?.isHidden = false
-        } else if snapshot?.totalCount == 0 {
+        } else if snapshot?.retainedCount(since: retentionCutoff) == 0 {
             emptyLabel.text = "暂无运行日志"
             tableView.backgroundView?.isHidden = false
         } else if filteredEntries.isEmpty {
@@ -506,15 +529,15 @@ public final class LogViewerViewController: UIViewController {
     }
 
     private func updateBarButtonStates() {
-        clearBarButtonItem.isEnabled = (snapshot?.totalCount ?? 0) > 0
+        clearBarButtonItem.isEnabled = (snapshot?.retainedCount(since: retentionCutoff) ?? 0) > 0
         exportBarButtonItem.isEnabled = !filteredEntries.isEmpty && !isExporting
     }
 
-    // MARK: - Actions
-
-    @objc private func handlePullToRefresh() {
-        reloadLogs()
+    private var retentionCutoff: Date {
+        Date().addingTimeInterval(-Double(store.retentionPolicy.maxAgeHours) * 3600)
     }
+
+    // MARK: - Actions
 
     @objc private func handleLevelChipTapped(_ sender: UIButton) {
         selectedLevel = sender.tag >= 0 ? LogLevel(rawValue: sender.tag) : nil

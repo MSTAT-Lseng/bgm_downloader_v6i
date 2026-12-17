@@ -7,7 +7,8 @@ Basic information page implemented and connected to the settings tab.
 ## Responsibility
 
 Displays the installed app version and build number, an update-check placeholder,
-an official website link, and a Logs entry to view/export application logs.
+an official website link, and a Logs group to view/export application logs and
+configure their maximum age in hours.
 
 ## Structure
 
@@ -38,6 +39,10 @@ an official website link, and a Logs entry to view/export application logs.
 - Update checking is intentionally inactive. The service
   endpoint and update behavior remain TODO until specified; no update request or
   latest-version claim is made.
+- Below the log viewer entry, the retention row displays a label naming the hour
+  unit and a minus / number / plus control. Each tap changes the limit by one hour (minimum one),
+  saves it through the injected log store, and triggers expiration cleanup.
+  The default is 24 hours; previously saved user preferences remain in effect.
 
 ## Validation
 

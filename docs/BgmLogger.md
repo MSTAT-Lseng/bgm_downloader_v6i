@@ -32,21 +32,36 @@ automatic age/size retention, plus an interactive UIKit log viewer.
 
 - `LogLevel` — `.verbose` (`v`), `.info` (`i`), `.warning` (`w`), `.error` (`e`), ordered by severity.
 - `LogEntry` — immutable, `Codable`, `Sendable` record with timestamp, level, module, message, file, function, and line.
-- `LogRetentionPolicy` — retention limits (`maxAgeDays = 7`, `maxTotalBytes = 5 MB` by default).
+- `LogRetentionPolicy` — retention limits (`maxAgeHours = 24`, `maxTotalBytes = 5 MB` by default).
 - `LogFileStore` — thread-safe daily `.jsonl` persistence under `Library/Caches/BgmDownloader/Logs`, automatic pruning, `loadEntries(limit:)`, `clearAll()`, and `exportPlainTextFile(entries:)`.
 - `BgmLogger` — `Sendable` logger (`minimumLevel` defaults to `.verbose`):
   - `BgmLogger.module(_:)`, `BgmLogger.shared`, `BgmLogger.prepareStorage()`
   - `v(_:)`, `i(_:)`, `w(_:error:)`, `e(_:error:)` (plus `verbose`/`info`/`warning`/`error` and `log(_:_:error:)`)
 - `LogViewerViewController(store:)` & `LogEntryDetailViewController(entry:)` — UIKit viewer screens opened from `BgmSettings`.
 
+## Retention
+
+- `LogFileStore.shared` persists the selected hour limit in `UserDefaults`; custom
+  stores can opt in by passing `preferences:`. `setRetentionHours(_:)` clamps to
+  at least one hour, saves the value, and queues immediate cleanup.
+- Age is checked against each entry's timestamp, including entries in the same
+  daily file. Expired lines are removed atomically; empty files are deleted.
+  The existing total-size cap also remains in effect.
+- Cleanup runs at initialization, before reads, after settings changes, every
+  minute while execution is available, and after 50 writes or a day change.
+  Suspended apps resume cleanup when execution continues. Read snapshots and
+  exports also exclude entries that have expired since capture.
+- `didPruneNotification` removes expired displayed entries after scrolling ends,
+  preserving pagination offsets and in-flight exports.
+
 ## Viewer Pagination
 
 - The viewer decodes 100 matching entries per page, newest first, and appends the
   next page when the table reaches its bottom. Concurrent page requests are gated;
-  refresh and filter changes cancel and invalidate older requests.
+  reloading logs and changing filters cancel and invalidate older requests.
 - The loading footer keeps a fixed height. Pages ready during a drag or
   deceleration are buffered until scrolling ends, so row insertion does not
-  interrupt native momentum or bounce. Refresh and filter changes discard any
+  interrupt native momentum or bounce. Reloading logs and changing filters discard any
   buffered page together with the previous request.
 - An immutable snapshot uses memory-mapped JSONL data where supported. Initial
   loading scans lightweight metadata to preserve timestamp/UUID ordering, total
@@ -54,8 +69,8 @@ automatic age/size retention, plus an interactive UIKit log viewer.
   Full entries are decoded on demand on a background task. Keyword searches may
   scan additional records to find a full page of matches.
 - Search and level/module filters apply across the snapshot. Changing a filter
-  restarts at the first page; pull-to-refresh captures a new snapshot, including
-  newly appended logs. Appends and retention pruning do not shift page offsets.
+  restarts at the first page. The viewer has no pull-to-refresh control; opening
+  it captures a new snapshot. Appends and retention pruning do not shift page offsets.
 - Export collects all matching snapshot entries on a background task, including
   entries that have not been displayed yet.
 
