@@ -152,6 +152,19 @@ final class MainTabBarController: UITabBarController {
                     store: self.sourceModuleStore
                 )
                 let sheetNavigation = UINavigationController(rootViewController: watchController)
+                watchController.onSelectResult = { [weak detailVC, weak navigation, weak sheetNavigation] session, item in
+                    guard let detailVC, let navigation, let sheetNavigation,
+                          navigation.topViewController === detailVC,
+                          detailVC.presentedViewController === sheetNavigation,
+                          !sheetNavigation.isBeingDismissed else { return }
+                    sheetNavigation.dismiss(animated: true) { [weak detailVC, weak navigation] in
+                        guard let detailVC, let navigation,
+                              navigation.topViewController === detailVC,
+                              detailVC.presentedViewController == nil else { return }
+                        let playback = SourcePlaybackViewController(session: session, item: item)
+                        navigation.pushViewController(playback, animated: true)
+                    }
+                }
                 sheetNavigation.modalPresentationStyle = .pageSheet
                 if let sheet = sheetNavigation.sheetPresentationController {
                     sheet.detents = [.medium(), .large()]

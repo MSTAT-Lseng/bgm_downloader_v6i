@@ -14,7 +14,8 @@ Manages installed `.zip` search source modules on device:
 - Launching `SourceCookieVerificationViewController` for captcha/cookie verification and clearing per-source persistent storage/cookies.
 - Checking `updateUrl` YAML update manifests, verifying optional `sha256` checksums and publisher signatures (`SourceSignatureVerifier.verifyUpdate`), and upgrading installed modules while preserving `isEnabled`, sort order, and persistent storage.
 - Uninstalling modules (removing the `.zip` archive, cached icon, and associated `SourcePersistentStore` data).
-- Supporting the subject detail watch action in a medium/large bottom sheet. Source rows show an icon and name; tapping a source expands indented search results directly below it. The editable keyword stays pinned to the bottom above the safe area or keyboard. Tapping a source again collapses its results; changing the keyword clears previous results, and submitting searches the last selected source. Result selection continues to grouped episodes and video or browser fallback. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry.
+- Supporting source selection and search for the subject detail watch action in a medium/large bottom sheet. Source rows show an icon and name; tapping a source expands indented search results directly below it. The editable keyword stays pinned to the bottom above the safe area or keyboard. Tapping a source again collapses its results; changing the keyword clears previous results, and submitting searches the last selected source.
+- Opening a selected search result on an independent playback screen in the subject detail navigation stack. A native FSPlayer video surface stays above the line selector and episode collection grid. Selecting a line or episode resolves and plays its stream on this screen. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry. Browser navigation remains available only when the source explicitly reports an unsupported native capability.
 
 ## Structure
 
@@ -29,15 +30,18 @@ Manages installed `.zip` search source modules on device:
   - `SourceModuleCell.swift` — Single-column source row with icon, metadata, capability badges, and enable switch.
   - `SourceManagementViewController.swift` — Entry view controller for the `源` tab (import menu, drag-to-reorder mode, swipe actions, empty state).
   - `SourceDetailViewController.swift` — Inset-grouped detail controller for inspecting metadata, triggering Cookie verification, checking updates, clearing persistent storage, or uninstalling.
-  - `SourceWatchViewController.swift` — Bottom-sheet source selection with cached icons, per-source sessions and inline results, a keyboard-aware bottom search field, episode selection, and verification/retry flow.
-  - `SourceBrowserViewController.swift` — Isolated WebKit browser/media view preserving HTTP request method, headers, body, and per-source cookies. Resolved streams use WebKit playback; supported formats depend on iOS WebKit, and arbitrary request headers are only supplied on the initial navigation.
+  - `SourceWatchViewController.swift` — Bottom-sheet source selection with cached icons, per-source sessions and inline results, a keyboard-aware bottom search field, result selection callback, and verification/retry flow.
+  - `SourcePlaybackViewController.swift` — Independent screen combining a fixed native player, line selection, and a dense episode collection grid, with stream resolution and cookie verification/retry flow.
+  - `SourceNativePlayerView.swift` — Internal native player view backed by the Objective-C `SourcePlayerBridge` adapter and official FSPlayer binary package. `SourceNativePlayerOrientation.supportedInterfaceOrientations(for:)` exposes the orientation hook used by the App delegate for the fullscreen controller.
+  - `SourceBrowserViewController.swift` — Isolated WebKit fallback for source capabilities that explicitly request browser navigation, preserving HTTP request method, headers, body, and per-source cookies.
 - `Modules/BgmSourceModule/Tests/BgmSourceModuleTests/` — Install, reorder, toggle, storage cleanup, uninstall, and signed remote YAML update tests.
 
 ## Dependencies
 
 - `BgmCore`
 - `BgmSourceParser`
-- Apple system frameworks: `Foundation`, `UIKit`, `WebKit`, `ImageIO`, `UniformTypeIdentifiers`, `CryptoKit`
+- FSPlayer `1.1.5-beta-5`, pinned through the official `https://github.com/debugly/fsplayer-spm.git` package. The FFmpeg playback engine receives the resolved headers, effective User-Agent, and per-source cookies. The source adapter supplies native playback controls and presents fullscreen playback using UIKit APIs. See `FSPlayerIntegration.md` for integration and distribution details.
+- Apple system frameworks: `Foundation`, `UIKit`, `WebKit`, `AVFoundation`, `ImageIO`, `UniformTypeIdentifiers`, `CryptoKit`
 
 ## Public API
 
@@ -62,7 +66,8 @@ Manages installed `.zip` search source modules on device:
   - `performUpdate(for:using:in:) async throws -> SourceInstallOutcome`
 - `SourceManagementViewController(store:updateClient:)` — Root UI for the `源` tab; exposes `reloadSources()` and `importSource(fromLocalFileURL:)`.
 - `SourceDetailViewController(record:store:updateClient:onDidUpdateRecord:onDidUninstall:)` — Detail and maintenance UI for one installed source.
-- `SourceWatchViewController(keyword:store:)` — Watch flow entry, presented by the App target inside a navigation controller using `.pageSheet` with medium/large detents, a grabber, and a close button. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced.
+- `SourceWatchViewController(keyword:store:)` — Watch flow entry, presented by the App target inside a navigation controller using `.pageSheet` with medium/large detents, a grabber, and a close button. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced. `onSelectResult` supplies the existing `SourceParserSession` and selected `SourceSearchItem`; the App dismisses the source sheet and pushes playback on the detail screen's navigation stack. Without a callback, the controller presents playback in a full-screen navigation controller.
+- `SourcePlaybackViewController(session:item:)` — Native playback and episode selection for a search result; supports push navigation and full-screen modal navigation with a close button when it is the root screen.
 
 ## Validation Policy
 

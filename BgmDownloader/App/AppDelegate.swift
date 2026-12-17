@@ -1,4 +1,5 @@
 import BgmLogger
+import BgmSourceModule
 import UIKit
 
 @main
@@ -14,6 +15,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         Self.logger.i("Application launched (version=\(version), build=\(build))")
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        SourceNativePlayerOrientation.supportedInterfaceOrientations(for: window)
+            ?? (UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait)
     }
 
     // MARK: UISceneSession Lifecycle

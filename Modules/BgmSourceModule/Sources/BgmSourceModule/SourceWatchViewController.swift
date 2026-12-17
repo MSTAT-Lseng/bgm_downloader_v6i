@@ -2,21 +2,21 @@
 import BgmSourceParser
 import UIKit
 
-/// Watch sheet with source icons, inline search results, and a keyboard-aware bottom search field.
+/// Source search sheet with inline results and a keyboard-aware bottom search field.
 public final class SourceWatchViewController: UIViewController, UITableViewDataSource, UITableViewDelegate,
     UISearchBarDelegate, UIAdaptivePresentationControllerDelegate {
+    /// Hosts may dismiss this sheet and show playback in their existing navigation stack.
+    public var onSelectResult: ((SourceParserSession, SourceSearchItem) -> Void)?
+
     private enum Operation {
         case sources
         case search(String)
-        case episodes(URL)
-        case video(SourceEpisode)
     }
 
     private enum Row {
         case source(InstalledSourceRecord)
         case result(String, SourceSearchItem)
         case message(String, String)
-        case episode(SourceEpisode)
     }
 
     private struct Section {
@@ -26,7 +26,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
 
     private let store: SourceModuleStore
     private var keyword: String
-    private var session: SourceParserSession?
     private var sources: [InstalledSourceRecord] = []
     private var sessions: [String: SourceParserSession] = [:]
     private var results: [String: [SourceSearchItem]] = [:]
@@ -38,7 +37,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
     private var iconTasks: [String: Task<Void, Never>] = [:]
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var browserToFlush: SourceBrowserViewController?
-    private let initialOperation: Operation
     private var sections: [Section] = []
     private var task: Task<Void, Never>?
     private var operationID = UUID()
@@ -53,25 +51,8 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
     public init(keyword: String, store: SourceModuleStore = SourceModuleStore()) {
         self.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         self.store = store
-        self.initialOperation = .sources
         super.init(nibName: nil, bundle: nil)
         title = "选择搜索源"
-        hidesBottomBarWhenPushed = true
-    }
-
-    private init(
-        keyword: String,
-        store: SourceModuleStore,
-        session: SourceParserSession? = nil,
-        operation: Operation,
-        title: String
-    ) {
-        self.keyword = keyword
-        self.store = store
-        self.session = session
-        self.initialOperation = operation
-        super.init(nibName: nil, bundle: nil)
-        self.title = title
         hidesBottomBarWhenPushed = true
     }
 
@@ -100,30 +81,25 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
         tableView.keyboardDismissMode = .onDrag
-        switch initialOperation {
-        case .sources:
-            searchBar.placeholder = "输入番剧名称"
-            searchBar.text = keyword
-            searchBar.delegate = self
-            searchBar.searchBarStyle = .minimal
-            searchBar.autocapitalizationType = .none
-            searchBar.searchTextField.adjustsFontForContentSizeCategory = true
-            searchBar.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(searchBar)
-            NSLayoutConstraint.activate([
-                searchBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-                searchBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-                searchBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
-                searchBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-                tableView.bottomAnchor.constraint(equalTo: searchBar.topAnchor),
-            ])
-            navigationItem.leftBarButtonItem = UIBarButtonItem(
-                barButtonSystemItem: .close, target: self, action: #selector(close)
-            )
-            navigationController?.presentationController?.delegate = self
-        case .search, .episodes, .video:
-            tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor).isActive = true
-        }
+        searchBar.placeholder = "输入番剧名称"
+        searchBar.text = keyword
+        searchBar.delegate = self
+        searchBar.searchBarStyle = .minimal
+        searchBar.autocapitalizationType = .none
+        searchBar.searchTextField.adjustsFontForContentSizeCategory = true
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(searchBar)
+        NSLayoutConstraint.activate([
+            searchBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            searchBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            searchBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            searchBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+            tableView.bottomAnchor.constraint(equalTo: searchBar.topAnchor),
+        ])
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(close)
+        )
+        navigationController?.presentationController?.delegate = self
 
         statusLabel.font = .preferredFont(forTextStyle: .body)
         statusLabel.adjustsFontForContentSizeCategory = true
@@ -146,7 +122,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             stack.trailingAnchor.constraint(lessThanOrEqualTo: background.trailingAnchor, constant: -24),
         ])
         tableView.backgroundView = background
-        run(initialOperation)
+        run(.sources)
     }
 
     @objc private func close() {
@@ -218,8 +194,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             content.textProperties.color = .secondaryLabel
             content.directionalLayoutMargins.leading = 76
             cell.accessoryType = .none
-        case .episode(let episode):
-            content.text = episode.title
         }
         content.textProperties.numberOfLines = 0
         content.secondaryTextProperties.numberOfLines = 0
@@ -248,16 +222,15 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             run(.search(packageName))
         case .result(let packageName, let item):
             guard let resultSession = sessions[packageName] else { return }
-            let controller = SourceWatchViewController(
-                keyword: keyword,
-                store: store,
-                session: resultSession,
-                operation: .episodes(item.detailURL),
-                title: item.title
-            )
-            navigationController?.pushViewController(controller, animated: true)
-        case .episode(let episode):
-            run(.video(episode))
+            searchBar.resignFirstResponder()
+            if let onSelectResult {
+                onSelectResult(resultSession, item)
+            } else {
+                let controller = SourcePlaybackViewController(session: resultSession, item: item)
+                let navigation = UINavigationController(rootViewController: controller)
+                navigation.modalPresentationStyle = .fullScreen
+                present(navigation, animated: true)
+            }
         }
     }
 
@@ -403,49 +376,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
                     case .requiresCookieVerification(let challenge):
                         self.verify(challenge, session: session, retrying: operation, allowed: allowsVerification)
                     }
-                case .episodes(let url):
-                    guard let session = self.session else { return }
-                    let outcome = try await session.fetchEpisodes(detailURL: url)
-                    try Task.checkCancellation()
-                    switch outcome {
-                    case .catalog(let catalog):
-                        self.sections = catalog.lines.flatMap { line in
-                            line.groups.compactMap { group -> Section? in
-                                guard !group.episodes.isEmpty else { return nil }
-                                let heading = [line.name, group.name].compactMap { $0 }.filter { !$0.isEmpty }
-                                return Section(
-                                    title: heading.isEmpty ? "选集" : heading.joined(separator: " · "),
-                                    rows: group.episodes.map(Row.episode)
-                                )
-                            }
-                        }
-                        self.statusLabel.text = "该搜索源未返回剧集\n请返回选择其他结果或搜索源。"
-                    case .openInBrowser(let action):
-                        self.showBrowser(action, session: session, title: self.title ?? "选集")
-                    case .requiresCookieVerification(let challenge):
-                        self.verify(challenge, session: session, retrying: operation, allowed: allowsVerification)
-                    }
-                case .video(let episode):
-                    guard let session = self.session else { return }
-                    let outcome = try await session.resolveVideo(playPageURL: episode.playPageURL)
-                    try Task.checkCancellation()
-                    switch outcome {
-                    case .stream(let stream):
-                        var headers = stream.headers
-                        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
-                            headers["User-Agent"] = session.package.manifest.features.video?.userAgent
-                                ?? session.package.manifest.userAgent ?? BgmSourceParser.defaultUserAgent
-                        }
-                        self.showBrowser(
-                            SourceBrowserNavigationAction(url: stream.url, headers: headers),
-                            session: session,
-                            title: episode.title
-                        )
-                    case .openInBrowser(let action):
-                        self.showBrowser(action, session: session, title: episode.title)
-                    case .requiresCookieVerification(let challenge):
-                        self.verify(challenge, session: session, retrying: operation, allowed: allowsVerification)
-                    }
                 }
                 self.tableView.reloadData()
             } catch {
@@ -509,14 +439,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         // A source can report valid cookies and immediately challenge again. Require a manual retry then.
         guard allowed else {
             BgmSourceModule.logger.w("Source '\(challenge.packageName)' requested cookie verification again immediately after verification")
-            if !sections.isEmpty, case .episodes = initialOperation {
-                let alert = UIAlertController(title: "仍需安全验证", message: statusLabel.text, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-                alert.addAction(UIAlertAction(title: "继续验证", style: .default) { [weak self] _ in
-                    self?.run(operation)
-                })
-                present(alert, animated: true)
-            }
             return
         }
         let verificationID = operationID

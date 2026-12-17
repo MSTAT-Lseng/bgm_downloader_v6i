@@ -47,7 +47,7 @@ public final class SettingsViewController: UITableViewController {
         var title: String {
             switch self {
             case .viewLogs: return "查看日志"
-            case .retention: return "日志保留小时数"
+            case .retention: return "日志保留"
             }
         }
 
@@ -254,7 +254,9 @@ private final class LogRetentionCell: UITableViewCell {
     static let minimumRowHeight: CGFloat = 56
 
     private let titleLabel = UILabel()
+    private let iconImageView = UIImageView()
     private let valueLabel = UILabel()
+    private let hourUnitLabel = UILabel()
     private let decreaseButton = UIButton(type: .system)
     private let increaseButton = UIButton(type: .system)
     private let rowStack = UIStackView()
@@ -266,10 +268,16 @@ private final class LogRetentionCell: UITableViewCell {
         selectionStyle = .none
         isAccessibilityElement = false
 
-        titleLabel.text = "日志保留小时数"
+        titleLabel.text = "日志保留"
         titleLabel.font = .preferredFont(forTextStyle: .body)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.numberOfLines = 0
+
+        iconImageView.image = UIImage(systemName: "clock")
+        iconImageView.tintColor = .systemBlue
+        iconImageView.isAccessibilityElement = false
+        iconImageView.setContentHuggingPriority(.required, for: .horizontal)
+        iconImageView.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         valueLabel.font = .preferredFont(forTextStyle: .body)
         valueLabel.adjustsFontForContentSizeCategory = true
@@ -278,9 +286,17 @@ private final class LogRetentionCell: UITableViewCell {
         valueLabel.textColor = .label
         valueLabel.setContentHuggingPriority(.required, for: .horizontal)
 
+        hourUnitLabel.text = "小时"
+        hourUnitLabel.font = .preferredFont(forTextStyle: .body)
+        hourUnitLabel.adjustsFontForContentSizeCategory = true
+        hourUnitLabel.textColor = .label
+        // The value label already exposes "N 小时" to VoiceOver; avoid reading the unit twice.
+        hourUnitLabel.isAccessibilityElement = false
+        hourUnitLabel.setContentHuggingPriority(.required, for: .horizontal)
+
         for (button, symbol, label) in [
-            (decreaseButton, "minus", "减少日志保留小时数"),
-            (increaseButton, "plus", "增加日志保留小时数"),
+            (decreaseButton, "minus", "减少日志保留"),
+            (increaseButton, "plus", "增加日志保留"),
         ] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(
@@ -306,9 +322,12 @@ private final class LogRetentionCell: UITableViewCell {
         decreaseButton.addTarget(self, action: #selector(decreaseHours), for: .touchUpInside)
         increaseButton.addTarget(self, action: #selector(increaseHours), for: .touchUpInside)
 
-        let controlStack = UIStackView(arrangedSubviews: [decreaseButton, valueLabel, increaseButton])
+        let controlStack = UIStackView(arrangedSubviews: [
+            decreaseButton, valueLabel, increaseButton, hourUnitLabel
+        ])
         controlStack.alignment = .center
         controlStack.spacing = 13
+        controlStack.setCustomSpacing(4, after: increaseButton)
         controlStack.translatesAutoresizingMaskIntoConstraints = false
 
         // Let the container absorb spare row width, keeping the number snug to its content.
@@ -321,7 +340,12 @@ private final class LogRetentionCell: UITableViewCell {
             controlStack.bottomAnchor.constraint(equalTo: controlContainer.bottomAnchor),
         ])
 
-        rowStack.addArrangedSubview(titleLabel)
+        let titleStack = UIStackView(arrangedSubviews: [iconImageView, titleLabel])
+        titleStack.axis = .horizontal
+        titleStack.alignment = .center
+        titleStack.spacing = 12
+
+        rowStack.addArrangedSubview(titleStack)
         rowStack.addArrangedSubview(controlContainer)
         rowStack.spacing = 12
         rowStack.translatesAutoresizingMaskIntoConstraints = false

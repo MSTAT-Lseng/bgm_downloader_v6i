@@ -1,0 +1,70 @@
+# FSPlayer Integration
+
+`BgmSourceModule` uses the official `FSPlayer` binary product from
+`https://github.com/debugly/fsplayer-spm.git`, pinned to `1.1.5-beta-5`.
+The release was published on December 14, 2026. Its Objective-C framework uses
+FFmpeg for playback, not AVPlayer. The framework is dynamic; FFmpeg is linked
+statically inside it. The official XCFramework includes iOS arm64 and iOS
+Simulator arm64/x86_64 slices and requires iOS 12 or later.
+
+## Bridge Contract
+
+- `SourcePlayerBridge` owns the FSPlayer instance and native UIKit controls.
+  Call its public API on the main thread. Swift continues to use
+  `SourceNativePlayerView` without importing upstream Objective-C APIs.
+- Creation uses `initWithContent:options:` with a string URL or local file path.
+  All bridge playback times and durations are **seconds**. The release's
+  `FSMediaPlayback.h` duration comment incorrectly says milliseconds; the actual
+  getter divides the engine's milliseconds by 1000.
+- Header names must be HTTP tokens; values containing control characters are
+  rejected. Duplicate case-insensitive names are rejected. `User-Agent` maps to
+  the format option `user_agent`; `Referer` maps to `referer`. Other fields use
+  one CRLF-terminated `headers` block. An explicit `Cookie` header takes
+  precedence over supplied cookies. Otherwise cookies are filtered by the
+  app's existing normalized domain/subdomain rules, path boundary, secure flag,
+  and expiry before forming the request header.
+- A common-run-loop timer updates progress every 250 ms. Duration must be
+  positive and finite before seeking is enabled. Player notifications and
+  delayed callbacks are checked against both player identity and generation.
+- The bridge disables FSPlayer's automatic AVAudioSession management and owns
+  interruption, route-loss, visibility, and foreground policy. Resume requires
+  retained user play intent, a visible player, an active app, and no active
+  interruption. Interruption completion also requires the system's
+  `AVAudioSessionInterruptionOptionShouldResume`. Manual pause is not undone by
+  returning from a browser or foreground transition.
+- Fullscreen is a public `UIViewController` presentation that reparents the
+  same host/rendering surface and restores its original constraints on exit.
+  The AppDelegate orientation hook returns landscape only while this window
+  contains that fullscreen controller. No UIDevice orientation mutation,
+  swizzling, or private rotation APIs are used.
+- Replacing or stopping playback removes per-player observers, invalidates
+  timers and callback generations, removes the rendering view, and calls
+  `shutdown`. Stop also exits fullscreen, including a pending presentation.
+
+## Distribution License
+
+FSPlayer is **LGPL-2.1-or-later**, not MIT. The release includes statically linked
+FFmpeg and other dependencies. Before distributing an app containing this
+binary, review the exact release's license/notice files and dependency build
+configuration. Preserve copyright and license notices, include the required
+license texts, and meet corresponding-source and library-modification/relinking
+requirements for the applicable licenses. A dynamic framework alone does not
+establish compliance, especially when its dependencies are statically linked.
+
+App Store distribution, code signing, and the ability to replace/relink a
+modified library need a specific compliance review before release. This
+integration note is not a legal determination or a substitute for that review.
+
+## Official Evidence
+
+- [Release and binary assets](https://github.com/debugly/fsplayer/releases/tag/1.1.5-beta-5)
+- [Pinned package manifest](https://github.com/debugly/fsplayer-spm/blob/1.1.5-beta-5/Package.swift)
+- [Public playback API](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSMediaPlayback.h)
+- [Actual timing/lifecycle implementation](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSPlayer.m)
+- [Options API](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSOptions.h)
+- [LGPL text](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/COPYING.LGPLv2.1)
+- [Third-party notices](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/NOTICE)
+
+Only syntax/file-format and package-resolution checks were used during the
+migration. App builds, tests, simulator actions, and runtime playback/fullscreen
+verification require separate user approval.
