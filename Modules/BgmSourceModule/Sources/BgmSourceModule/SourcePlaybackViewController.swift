@@ -21,6 +21,8 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private let statusLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retryButton = UIButton(type: .system)
+    private let feedback = UIStackView()
+    private var collectionTopConstraint: NSLayoutConstraint?
     private var sections: [EpisodeSection] = []
     private var selectedEpisode: IndexPath?
     private var pendingEpisode: IndexPath?
@@ -92,6 +94,12 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         }
     }
 
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        guard isViewLoaded else { return }
+        collectionView.contentInset.bottom = view.safeAreaInsets.bottom
+    }
+
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -109,12 +117,17 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         retryButton.addTarget(self, action: #selector(retry), for: .touchUpInside)
-        let feedback = UIStackView(arrangedSubviews: [spinner, statusLabel, retryButton])
+        for subview in [spinner, statusLabel, retryButton] {
+            feedback.addArrangedSubview(subview)
+        }
         feedback.alignment = .center
         feedback.spacing = 12
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         collectionView.backgroundColor = .systemGroupedBackground
+        collectionView.contentInsetAdjustmentBehavior = .never
+        // Add scrollable space after the final episode while keeping the grid edge-to-edge.
+        collectionView.contentInset.bottom = view.safeAreaInsets.bottom
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(EpisodeCell.self, forCellWithReuseIdentifier: EpisodeCell.reuseIdentifier)
@@ -130,6 +143,8 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         // Keep episode controls reachable in short windows without distorting the video itself.
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
         aspect.priority = .defaultHigh
+        let collectionTop = collectionView.topAnchor.constraint(equalTo: feedback.bottomAnchor)
+        collectionTopConstraint = collectionTop
         NSLayoutConstraint.activate([
             playerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             playerView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
@@ -139,39 +154,40 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             feedback.topAnchor.constraint(equalTo: playerView.bottomAnchor, constant: 12),
             feedback.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             feedback.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            collectionView.topAnchor.constraint(equalTo: feedback.bottomAnchor, constant: 8),
+            collectionTop,
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
     private func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { _, environment in
+        let configuration = UICollectionViewCompositionalLayoutConfiguration()
+        configuration.contentInsetsReference = .none
+        return UICollectionViewCompositionalLayout(sectionProvider: { _, environment in
             let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             let available = environment.container.effectiveContentSize.width - 32
-            let minimumWidth: CGFloat = accessible ? 200 : 88
-            let columns = max(1, Int((available + 8) / (minimumWidth + 8)))
-            let width = (available - CGFloat(columns - 1) * 8) / CGFloat(columns)
+            let minimumWidth: CGFloat = accessible ? 200 : 64
+            let columns = max(1, Int((available + 6) / (minimumWidth + 6)))
             let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: .estimated(max(56, width))
+                widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)
             ))
             let group = NSCollectionLayoutGroup.horizontal(
                 layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(max(56, width))
+                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)
                 ), subitem: item, count: columns
             )
-            group.interItemSpacing = .fixed(8)
+            group.interItemSpacing = .fixed(6)
             let section = NSCollectionLayoutSection(group: group)
-            section.interGroupSpacing = 8
-            section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 20, trailing: 16)
+            section.interGroupSpacing = 6
+            section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
             let header = NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(52)),
                 elementKind: UICollectionView.elementKindSectionHeader, alignment: .top
             )
             section.boundarySupplementaryItems = [header]
             return section
-        }
+        }, configuration: configuration)
     }
 
     public func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
@@ -237,10 +253,16 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
 
     @objc private func retry() { run(retryOperation) }
 
-    private func showStatus(_ text: String, canRetry: Bool = false, loading: Bool = false) {
+    private func showStatus(_ text: String?, canRetry: Bool = false, loading: Bool = false) {
         statusLabel.text = text
         retryButton.isHidden = !canRetry
         if loading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        feedback.isHidden = text == nil
+        collectionTopConstraint?.isActive = false
+        collectionTopConstraint = collectionView.topAnchor.constraint(
+            equalTo: text == nil ? playerView.bottomAnchor : feedback.bottomAnchor
+        )
+        collectionTopConstraint?.isActive = true
     }
 
     private func run(_ operation: Operation, allowsVerification: Bool = true) {
@@ -292,7 +314,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                         self.collectionView.reloadData()
                         self.showStatus(self.sections.isEmpty
                             ? "该搜索源未返回剧集，请返回选择其他结果或搜索源。"
-                            : "选择下方线路或剧集开始播放")
+                            : nil)
                     case .openInBrowser(let action):
                         self.showBrowser(action, title: self.item.title)
                     case .requiresCookieVerification(let challenge):
@@ -324,7 +346,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                             url: stream.url, headers: headers, cookies: cookies,
                             title: "\(self.item.title) · \(episode.title)"
                         )
-                        self.showStatus("\(self.sections[indexPath.section].title) · \(episode.title)")
+                        self.showStatus(nil)
                     case .openInBrowser(let action):
                         self.showBrowser(action, title: episode.title)
                     case .requiresCookieVerification(let challenge):
@@ -374,7 +396,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
 private final class EpisodeCell: UICollectionViewCell {
     static let reuseIdentifier = "PlaybackEpisode"
     private let label = UILabel()
-    private let stateIcon = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -382,25 +403,16 @@ private final class EpisodeCell: UICollectionViewCell {
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         label.textAlignment = .center
-        stateIcon.contentMode = .scaleAspectFit
-        stateIcon.tintColor = .label
-        stateIcon.isAccessibilityElement = false
-        let stack = UIStackView(arrangedSubviews: [stateIcon, label])
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(stack)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(label)
         contentView.layer.cornerRadius = 10
         contentView.layer.borderWidth = 1
         NSLayoutConstraint.activate([
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            stateIcon.heightAnchor.constraint(equalToConstant: 16),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
         ])
         isAccessibilityElement = true
     }
@@ -408,19 +420,8 @@ private final class EpisodeCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func preferredLayoutAttributesFitting(
-        _ layoutAttributes: UICollectionViewLayoutAttributes
-    ) -> UICollectionViewLayoutAttributes {
-        let fitted = super.preferredLayoutAttributesFitting(layoutAttributes)
-        // Short titles keep square tiles; long titles and larger text can grow vertically.
-        fitted.size.height = max(fitted.size.width, fitted.size.height)
-        return fitted
-    }
-
     func configure(title: String, playing: Bool, pending: Bool) {
         label.text = title
-        stateIcon.image = UIImage(systemName: pending ? "hourglass" : "play.fill")
-        stateIcon.isHidden = !playing && !pending
         contentView.backgroundColor = playing || pending ? .tertiarySystemGroupedBackground : .secondarySystemGroupedBackground
         contentView.layer.borderColor = (playing || pending ? tintColor : .separator).cgColor
         accessibilityLabel = title
@@ -468,7 +469,10 @@ private final class EpisodeHeader: UICollectionReusableView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(title: String, onTap: @escaping () -> Void) {
-        button.setTitle("  \(title)", for: .normal)
+        UIView.performWithoutAnimation {
+            button.setTitle("  \(title)", for: .normal)
+            button.layoutIfNeeded()
+        }
         button.accessibilityLabel = title
         button.accessibilityHint = "切换到此线路并开始播放"
         self.onTap = onTap
