@@ -10,7 +10,8 @@ public struct SourceJSRuntimeConfiguration: Sendable {
     /// Default timeout (in seconds) for `http.*` calls initiated by JavaScript.
     public var defaultRequestTimeout: TimeInterval
 
-    /// Optional callback receiving `console.log` / `info` / `warn` / `error` messages from module scripts.
+    /// Optional observer for `console.log` / `debug` / `info` / `warn` / `error` messages.
+    /// Messages are also persisted to the application's log store without configuring this callback.
     public var onConsoleLog: (@Sendable (_ level: String, _ message: String) -> Void)?
 
     public init(
@@ -39,6 +40,7 @@ enum SourceJSExecutionResult: Sendable {
 /// - `codec` & `atob`/`btoa`: Base64, Hex, URL encoding, MD5, SHA-1, SHA-256, HMAC-SHA256
 /// - `url`: Relative URL resolution and query string utilities
 /// - `require`: CommonJS module loader across `.js` files packaged inside the `.zip` archive
+/// - `console`: Persistent diagnostic logging visible in Settings
 /// - `bgm.requireCookieVerification(reason?)`: Mid-execution cookie challenge trigger
 final class SourceJSRuntime: @unchecked Sendable {
     private let package: SourcePackage
@@ -80,6 +82,10 @@ final class SourceJSRuntime: @unchecked Sendable {
                     )
                     continuation.resume(returning: result)
                 } catch {
+                    BgmSourceParser.logger.e(
+                        "[\(self.package.manifest.packageName)][JS][\(functionName)] Script execution failed",
+                        error: error
+                    )
                     continuation.resume(throwing: error)
                 }
             }
@@ -114,15 +120,28 @@ final class SourceJSRuntime: @unchecked Sendable {
         let htmlSession = htmlBridgeFactory.makeSession()
 
         var latestJSExceptionMessage: String?
+        var isDescribingJSException = false
         context.exceptionHandler = { _, exception in
-            if let exception {
-                let message = exception.toString() ?? "Unknown JavaScript exception"
-                if let line = exception.forProperty("line")?.toNumber(), line.intValue > 0 {
-                    latestJSExceptionMessage = "\(message) (line \(line.intValue))"
-                } else {
-                    latestJSExceptionMessage = message
-                }
+            // Reading exception properties may execute getters that throw again.
+            guard let exception, !isDescribingJSException else { return }
+            isDescribingJSException = true
+            defer { isDescribingJSException = false }
+
+            var message = exception.toString() ?? "Unknown JavaScript exception"
+            if let sourceURL = exception.forProperty("sourceURL"),
+               !sourceURL.isUndefined, !sourceURL.isNull,
+               let source = sourceURL.toString(), !source.isEmpty {
+                message += " (\(source))"
             }
+            if let line = exception.forProperty("line")?.toNumber(), line.intValue > 0 {
+                message += " (line \(line.intValue))"
+            }
+            if let stack = exception.forProperty("stack"),
+               !stack.isUndefined, !stack.isNull,
+               let trace = stack.toString(), !trace.isEmpty {
+                message += "\n\(trace)"
+            }
+            latestJSExceptionMessage = message
         }
 
         func throwJS(_ context: JSContext, _ message: String) {
@@ -132,7 +151,7 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         // 1. Install native bridge primitives
-        installConsoleBridge(in: context)
+        installConsoleBridge(in: context, functionName: functionName)
         installStorageBridge(in: context, state: state, throwJS: throwJS)
         installCookieBridge(in: context, state: state, throwJS: throwJS)
         installCodecAndURLBridge(in: context)
@@ -244,11 +263,9 @@ final class SourceJSRuntime: @unchecked Sendable {
             return .cookieVerificationRequested(reason: state.cookieVerificationReason)
         }
         if let fatal = state.fatalError {
-            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' fatal runtime error", error: fatal)
             throw fatal
         }
         if let err = latestJSExceptionMessage {
-            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' threw exception: \(err)")
             throw SourceParserError.scriptExecutionFailed(function: functionName, message: err)
         }
 
@@ -259,7 +276,6 @@ final class SourceJSRuntime: @unchecked Sendable {
             let decoded = try SourceValue.fromJSONString(jsonText)
             return .value(decoded)
         } catch {
-            BgmSourceParser.logger.e("[\(package.manifest.packageName)] JS '\(functionName)' returned non-JSON output", error: error)
             throw SourceParserError.invalidScriptOutput(
                 function: functionName,
                 message: "Unable to serialize return value as JSON: \(error.localizedDescription)"
@@ -269,12 +285,12 @@ final class SourceJSRuntime: @unchecked Sendable {
 
     // MARK: - Native Bridges
 
-    private func installConsoleBridge(in context: JSContext) {
+    private func installConsoleBridge(in context: JSContext, functionName: String) {
         let logHandler = configuration.onConsoleLog
         let packageName = package.manifest.packageName
         let logBlock: @convention(block) (String, String) -> Void = { level, message in
             let normalized = level.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let formatted = "[\(packageName)][JS] \(message)"
+            let formatted = "[\(packageName)][JS][\(functionName)] \(message)"
             switch normalized {
             case "error":
                 BgmSourceParser.logger.e(formatted)
@@ -775,15 +791,38 @@ final class SourceJSRuntime: @unchecked Sendable {
         globalObj.env = Object.freeze(JSON.parse(__bgm_env_json));
 
         // Console
-        function formatArgs(args) {
-            return Array.prototype.slice.call(args).map(function(item) {
+        function formatError(error) {
+            const message = String(error);
+            const stack = error.stack;
+            return stack ? message + '\n' + String(stack) : message;
+        }
+        function formatValue(item) {
+            try {
                 if (typeof item === 'string') return item;
-                if (item instanceof Error) return item.message || String(item);
-                try { return JSON.stringify(item); } catch (_) { return String(item); }
-            }).join(' ');
+                if (item instanceof Error) return formatError(item);
+                const ancestors = [];
+                const json = JSON.stringify(item, function(key, value) {
+                    if (typeof value === 'bigint') return String(value) + 'n';
+                    if (value instanceof Error) return formatError(value);
+                    if (value === null || typeof value !== 'object') return value;
+                    while (ancestors.length && ancestors[ancestors.length - 1] !== this) {
+                        ancestors.pop();
+                    }
+                    if (ancestors.indexOf(value) >= 0) return '[Circular]';
+                    ancestors.push(value);
+                    return value;
+                });
+                return json === undefined ? String(item) : json;
+            } catch (_) {
+                try { return String(item); } catch (_) { return '[Unprintable]'; }
+            }
+        }
+        function formatArgs(args) {
+            return Array.prototype.slice.call(args).map(formatValue).join(' ');
         }
         globalObj.console = {
             log: function() { __native_console_log('log', formatArgs(arguments)); },
+            debug: function() { __native_console_log('debug', formatArgs(arguments)); },
             info: function() { __native_console_log('info', formatArgs(arguments)); },
             warn: function() { __native_console_log('warn', formatArgs(arguments)); },
             error: function() { __native_console_log('error', formatArgs(arguments)); }

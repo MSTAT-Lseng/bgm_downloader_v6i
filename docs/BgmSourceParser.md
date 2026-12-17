@@ -48,6 +48,7 @@ For authoring `.zip` source modules, see:
 ## Dependencies
 
 - `BgmCore`
+- `BgmLogger` (persistent script diagnostics shared with the Settings log viewer)
 - `SwiftSoup` (`2.7.0+`)
 - Apple system frameworks: `Foundation`, `UIKit`, `WebKit`, `JavaScriptCore`, `CryptoKit`, `zlib`
 
@@ -69,6 +70,8 @@ For authoring `.zip` source modules, see:
 - Feature dependency validation enforces: `features.search` is always required; `features.episodes` is required when `supportsNativeSearch == true`; `features.video` is required when `supportsNativeEpisodes == true`.
 - `URLSessionSourceHTTPTransport` uses an ephemeral `URLSessionConfiguration` with `httpShouldSetCookies = false` so global `HTTPCookieStorage.shared` never leaks state across modules.
 - Each JS execution enforces a sub-request budget (`maxHTTPRequestsPerExecution`, default `25`) and runs off the main thread.
+- Module scripts can call `console.log/debug/info/warn/error(...args)` from the entry script, feature functions, and CommonJS helpers. Messages are persisted through `BgmLogger` under `BgmSourceParser`, tagged with `[packageName][JS][functionName]`, and visible in Settings → 查看日志 without configuring `onConsoleLog`. The optional callback remains an additional observer of the original console level and formatted message.
+- `console.log/debug` map to verbose (`v`), `info` to `i`, `warn` to `w`, and `error` to `e`. Formatting preserves `undefined`, serializes objects/arrays (including circular references), and includes error stacks when available. Uncaught script loading and invocation failures are also logged at error level with available JavaScript source, line, and stack details.
 
 ## Validation Policy
 

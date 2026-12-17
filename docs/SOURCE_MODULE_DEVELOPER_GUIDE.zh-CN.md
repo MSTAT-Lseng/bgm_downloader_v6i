@@ -685,12 +685,19 @@ const { extractPlayerJSON } = require("./utils/playerHelper"); // `.js` 后缀�
 
 ```javascript
 console.log("解析到条目数:", items.length);
+console.debug("响应信息:", { status: ctx.status, url: ctx.url });
 console.info("命中接口节点:", apiHost);
 console.warn("主选择器未命中，启用备用选择器");
 console.error("播放器配置异常:", rawText);
 ```
 
-所有输出会转发至宿主 `SourceJSRuntimeConfiguration.onConsoleLog` 回调，便于开发联调。
+这些方法支持多个参数，可在入口脚本、解析函数和通过 `require()` 加载的辅助脚本中使用。对象和数组会序列化为 JSON，循环引用显示为 `[Circular]`，`Error` 对象会在可用时附带调用堆栈，`undefined` 会保留为文字 `undefined`。
+
+日志会自动写入应用日志存储。触发搜索源功能后，进入 **设置 → 查看日志**，选择模块 **BgmSourceParser**，再搜索源的 `packageName` 或日志内容。每条日志带有 `[packageName][JS][functionName]` 前缀，其中 `functionName` 表示当前解析器调用的函数，脚本加载期间打印的日志也使用这一标记。`console.log/debug` 对应 **v**，`info` 对应 **i**，`warn` 对应 **w**，`error` 对应 **e**；选择 **全部** 可以看到所有级别。点击日志可查看包含多行堆栈的完整内容，也可以通过分享按钮导出日志。日志遵循设置中的保留时长。
+
+宿主无需额外配置。若提供 `SourceJSRuntimeConfiguration.onConsoleLog`，回调还会收到原始方法名（`log`、`debug`、`info`、`warn` 或 `error`）和不带宿主前缀的格式化消息。脚本加载或函数执行中的未捕获异常也会以错误级别记录，并在可用时附带脚本来源、行号和调用堆栈；这些运行时异常不会触发 console 回调。
+
+日志页展示打开时的快照。打印新日志后，请返回设置并重新打开“查看日志”，以加载最新记录。
 
 ---
 

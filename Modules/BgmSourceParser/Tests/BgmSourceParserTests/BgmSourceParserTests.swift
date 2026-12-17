@@ -348,6 +348,108 @@ final class BgmSourceParserTests: XCTestCase {
         XCTAssertEqual(session.store.value(forKey: "seenByEpisodes")?.stringValue, "孤独摇滚:ok")
     }
 
+    // MARK: - Script Diagnostics
+
+    func testConsoleLogsFromEntryHelpersAndFeaturePreserveDiagnosticValues() async throws {
+        let logs = ConsoleLogRecorder()
+        let script = """
+        console.info('entry loaded');
+        require('./helper');
+        function diagnose() {
+            const cyclic = { name: 'root' };
+            cyclic.self = cyclic;
+            const shared = { value: 1 };
+            console.log('values', undefined, null, false, 0);
+            console.debug({ items: [1, 2] }, cyclic, { a: shared, b: shared });
+            const error = new Error('selector failed');
+            error.stack = 'parseItems@bgm://module/script.js:12:3';
+            console.warn(error);
+            console.error('payload', { error: error });
+            const unprintable = Object.create(null);
+            Object.defineProperty(unprintable, 'value', {
+                enumerable: true,
+                get: function() { throw new Error('getter failed'); }
+            });
+            console.log(unprintable);
+            return 'completed';
+        }
+        """
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let runtime = try Self.makeDiagnosticRuntime(
+            script: script,
+            helper: "console.info('helper loaded');",
+            directory: directory,
+            onConsoleLog: { level, message in logs.append(level: level, message: message) }
+        )
+
+        let result = try await runtime.invoke(functionName: "diagnose", argument: .null, effectiveUserAgent: "TestAgent")
+        guard case .value(.string("completed")) = result else {
+            return XCTFail("Logging must not interrupt script execution")
+        }
+        let entries = logs.entries
+        XCTAssertEqual(entries.map(\.level), ["info", "info", "log", "debug", "warn", "error", "log"])
+        XCTAssertEqual(entries.map(\.message), [
+            "entry loaded",
+            "helper loaded",
+            "values undefined null false 0",
+            #"{"items":[1,2]} {"name":"root","self":"[Circular]"} {"a":{"value":1},"b":{"value":1}}"#,
+            "Error: selector failed\nparseItems@bgm://module/script.js:12:3",
+            #"payload {"error":"Error: selector failed\nparseItems@bgm://module/script.js:12:3"}"#,
+            "[Unprintable]",
+        ])
+    }
+
+    func testScriptDiagnosticsIncludeLoadingAndInvocationExceptions() async throws {
+        let scripts = [
+            ("throw new Error('entry failed');", "entry failed"),
+            ("require('./helper');", "helper failed"),
+            ("function diagnose() { throw new Error('feature failed'); }", "feature failed"),
+        ]
+        for (script, expectedMessage) in scripts {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let runtime = try Self.makeDiagnosticRuntime(
+                script: script,
+                helper: "throw new Error('helper failed');",
+                directory: directory
+            )
+            do {
+                _ = try await runtime.invoke(functionName: "diagnose", argument: .null, effectiveUserAgent: "TestAgent")
+                XCTFail("Expected a script failure")
+            } catch SourceParserError.scriptExecutionFailed(_, let message) {
+                XCTAssertTrue(message.contains(expectedMessage))
+                XCTAssertTrue(message.contains("line "))
+                XCTAssertTrue(message.contains("\n"), "JavaScript stack should be preserved")
+            }
+        }
+    }
+
+    func testExceptionDiagnosticsTolerateThrowingGettersAndPrimitiveValues() async throws {
+        let scripts = [
+            ("""
+            function diagnose() {
+                const error = new Error('original failure');
+                Object.defineProperty(error, 'stack', { get: function() { throw error; } });
+                throw error;
+            }
+            """, "original failure"),
+            ("function diagnose() { throw 'plain failure'; }", "plain failure"),
+            ("function diagnose() { throw null; }", "null"),
+        ]
+        for (script, expectedMessage) in scripts {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let runtime = try Self.makeDiagnosticRuntime(script: script, helper: "", directory: directory)
+            do {
+                _ = try await runtime.invoke(functionName: "diagnose", argument: .null, effectiveUserAgent: "TestAgent")
+                XCTFail("Expected a script failure")
+            } catch SourceParserError.scriptExecutionFailed(_, let message) {
+                XCTAssertTrue(message.contains(expectedMessage))
+            }
+        }
+    }
+
     // MARK: - Ed25519 Cryptographic Signature & Update Pinning
 
     func testEd25519DetachedSignatureAndUpdateVerification() throws {
@@ -379,6 +481,42 @@ final class BgmSourceParserTests: XCTestCase {
     }
 
     // MARK: - Test Helpers
+
+    private static func makeDiagnosticRuntime(
+        script: String,
+        helper: String,
+        directory: URL,
+        onConsoleLog: (@Sendable (String, String) -> Void)? = nil
+    ) throws -> SourceJSRuntime {
+        let manifest = """
+        name: "诊断测试源"
+        packageName: com.example.diagnostics
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: false
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+        """
+        let package = try SourcePackage.load(fromZipData: makeZip(entries: [
+            "manifest.yaml": Data(manifest.utf8),
+            "script.js": Data(script.utf8),
+            "helper.js": Data(helper.utf8),
+        ]))
+        return SourceJSRuntime(
+            package: package,
+            store: try SourceStorageRegistry(directoryURL: directory).store(forPackageName: package.manifest.packageName),
+            httpTransport: MockHTTPTransport { _ in
+                throw SourceParserError.networkFailure("Unexpected network request during diagnostics")
+            },
+            htmlBridgeFactory: SwiftSoupHTMLBridgeFactory(),
+            configuration: SourceJSRuntimeConfiguration(onConsoleLog: onConsoleLog)
+        )
+    }
 
     private static func makeSignedPackage(
         packageName: String,
@@ -551,6 +689,23 @@ final class BgmSourceParserTests: XCTestCase {
 }
 
 // MARK: - Mock Transport
+
+private final class ConsoleLogRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedEntries: [(level: String, message: String)] = []
+
+    var entries: [(level: String, message: String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedEntries
+    }
+
+    func append(level: String, message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        recordedEntries.append((level, message))
+    }
+}
 
 private struct MockHTTPTransport: SourceHTTPTransport {
     let handler: @Sendable (SourceHTTPRequestSpec) throws -> SourceHTTPResponseData

@@ -691,12 +691,19 @@ const { extractPlayerConfig } = require("./utils/decryptPlayer"); // `.js` suffi
 
 ```javascript
 console.log("Parsed items:", items.length);
+console.debug("Response:", { status: ctx.status, url: ctx.url });
 console.info("Selected API mirror:", mirror);
 console.warn("Fallback selector used");
 console.error("Unexpected player payload:", raw);
 ```
 
-Messages are forwarded to `SourceJSRuntimeConfiguration.onConsoleLog` during development and testing.
+These methods accept multiple arguments and work in entry scripts, feature functions, and helpers loaded with `require()`. Objects and arrays are serialized as JSON, circular references appear as `[Circular]`, and `Error` values include their stack when available. Logging `undefined` preserves the literal `undefined`.
+
+Logs are automatically saved to the application's log store. After triggering the source feature, open **设置 → 查看日志**, select module **BgmSourceParser**, and search for the source's `packageName` or your message. Each message starts with `[packageName][JS][functionName]`; `functionName` identifies the current parser invocation, including messages printed while its scripts load. `console.log/debug` use level **v**, `info` uses **i**, `warn` uses **w**, and `error` uses **e**. Select **全部** to see all levels. Tap an entry to inspect the full message, including multiline stacks, or export logs using the viewer's share button. Logs follow the retention period configured in Settings.
+
+No host configuration is required. `SourceJSRuntimeConfiguration.onConsoleLog`, when supplied, additionally receives the original console method name (`log`, `debug`, `info`, `warn`, or `error`) and the formatted message without the host prefix. Uncaught script loading or invocation errors are also saved at error level with available source, line, and stack details; these runtime failures do not trigger the console callback.
+
+The viewer shows a snapshot captured when opened. After producing additional logs, return to Settings and reopen 查看日志 to load the latest entries.
 
 ---
 
