@@ -323,11 +323,11 @@ private final class LogRetentionCell: UITableViewCell {
         increaseButton.addTarget(self, action: #selector(increaseHours), for: .touchUpInside)
 
         let controlStack = UIStackView(arrangedSubviews: [
-            decreaseButton, valueLabel, increaseButton, hourUnitLabel
+            decreaseButton, valueLabel, hourUnitLabel, increaseButton
         ])
         controlStack.alignment = .center
         controlStack.spacing = 13
-        controlStack.setCustomSpacing(4, after: increaseButton)
+        controlStack.setCustomSpacing(4, after: valueLabel)
         controlStack.translatesAutoresizingMaskIntoConstraints = false
 
         // Let the container absorb spare row width, keeping the number snug to its content.
