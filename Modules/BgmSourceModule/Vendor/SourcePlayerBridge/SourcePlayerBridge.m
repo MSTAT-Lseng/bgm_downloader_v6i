@@ -125,6 +125,8 @@
 @property (nonatomic, strong) UIView *renderContainer;
 @property (nonatomic, strong) UIView *titleBar;
 @property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIButton *backButton;
+@property (nonatomic, strong) NSLayoutConstraint *titleLeadingPadding;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
@@ -135,6 +137,8 @@
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic, strong) UIButton *retryButton;
 @property (nonatomic, strong) UIView *controlBar;
+@property (nonatomic, strong) NSLayoutConstraint *controlsTopPadding;
+@property (nonatomic, strong) NSLayoutConstraint *controlsBottomPadding;
 @property (nonatomic, weak) UIGestureRecognizer *navigationPopGesture;
 @property (nonatomic, weak) UIGestureRecognizer *navigationContentPopGesture;
 @property (nonatomic, strong) BGMSourceFullscreenController *fullscreenController;
@@ -369,7 +373,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.titleLabel.adjustsFontForContentSizeCategory = YES;
     self.titleLabel.numberOfLines = 2;
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.titleBar addSubview:self.titleLabel];
+    self.backButton = [self controlWithSymbol:@"chevron.backward" label:@"退出全屏" action:@selector(exitFullscreen)];
+    self.backButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.backButton.hidden = YES;
+    UIView *heading = [[UIView alloc] init];
+    heading.translatesAutoresizingMaskIntoConstraints = NO;
+    [heading addSubview:self.backButton];
+    [heading addSubview:self.titleLabel];
+    [self.titleBar addSubview:heading];
     self.playButton = [self controlWithSymbol:@"play.fill" label:@"播放" action:@selector(togglePlayback)];
     self.fullscreenButton = [self controlWithSymbol:@"arrow.up.left.and.arrow.down.right" label:@"全屏播放" action:@selector(toggleFullscreen)];
     self.seekSlider = [[BGMSourceSeekBar alloc] initWithFrame:CGRectZero];
@@ -402,21 +413,30 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self addSubview:self.spinner];
     [self configureStatusOverlay];
     UILayoutGuide *safe = self.safeAreaLayoutGuide;
+    self.controlsTopPadding = [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor];
+    self.controlsBottomPadding = [self.playButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor];
+    self.titleLeadingPadding = [self.titleLabel.leadingAnchor constraintEqualToAnchor:heading.leadingAnchor];
     [NSLayoutConstraint activateConstraints:@[
         [self.titleBar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [self.titleBar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [self.titleBar.topAnchor constraintEqualToAnchor:self.topAnchor],
-        [self.titleLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
-        [self.titleLabel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
-        [self.titleLabel.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [self.titleLabel.bottomAnchor constraintEqualToAnchor:self.titleBar.bottomAnchor],
-        [self.titleLabel.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [heading.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
+        [heading.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+        [heading.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [heading.bottomAnchor constraintEqualToAnchor:self.titleBar.bottomAnchor],
+        [heading.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [self.backButton.leadingAnchor constraintEqualToAnchor:heading.leadingAnchor],
+        [self.backButton.centerYAnchor constraintEqualToAnchor:heading.centerYAnchor],
+        self.titleLeadingPadding,
+        [self.titleLabel.trailingAnchor constraintEqualToAnchor:heading.trailingAnchor],
+        [self.titleLabel.topAnchor constraintEqualToAnchor:heading.topAnchor],
+        [self.titleLabel.bottomAnchor constraintEqualToAnchor:heading.bottomAnchor],
         [bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [bar.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
         [self.playButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:4],
-        [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor constant:4],
-        [self.playButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-4],
+        self.controlsTopPadding,
+        self.controlsBottomPadding,
         [self.fullscreenButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-4],
         [self.fullscreenButton.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
         [self.timeLabel.trailingAnchor constraintEqualToAnchor:self.fullscreenButton.leadingAnchor constant:-6],
@@ -428,7 +448,19 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [self.spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
     ]];
+    [self updateControlsForFullscreen:NO];
     [self refreshControls];
+}
+
+- (void)updateControlsForFullscreen:(BOOL)fullscreen {
+    self.controlsTopPadding.constant = fullscreen ? 4 : 0;
+    self.controlsBottomPadding.constant = fullscreen ? -4 : 0;
+    UIImageSymbolConfiguration *symbols = [UIImageSymbolConfiguration configurationWithPointSize:fullscreen ? 17 : 14 weight:UIImageSymbolWeightRegular];
+    [self.playButton setPreferredSymbolConfiguration:symbols forImageInState:UIControlStateNormal];
+    [self.fullscreenButton setPreferredSymbolConfiguration:symbols forImageInState:UIControlStateNormal];
+    self.titleLeadingPadding.constant = fullscreen ? 44 : 0;
+    self.backButton.hidden = !fullscreen;
+    [self setNeedsLayout];
 }
 
 - (void)didMoveToWindow {
@@ -687,7 +719,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay];
+    return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay]
+        && ![touch.view isDescendantOfView:self.backButton];
 }
 
 - (void)toggleControls {
@@ -840,6 +873,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)toggleFullscreen { [self setPlayerFullScreen:self.fullscreenController == nil animated:YES]; }
+- (void)exitFullscreen { [self setPlayerFullScreen:NO animated:YES]; }
 
 - (UIViewController *)owningViewController {
     UIResponder *responder = self.nextResponder;
@@ -886,6 +920,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     controller.transitioningDelegate = controller;
     controller.modalPresentationCapturesStatusBarAppearance = YES;
     self.fullscreenController = controller;
+    [self updateControlsForFullscreen:YES];
     [controller.view addSubview:self];
     self.translatesAutoresizingMaskIntoConstraints = NO;
     self.fullscreenConstraints = @[
@@ -932,6 +967,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     }
     controller.host = nil;
     self.fullscreenController = nil;
+    [self updateControlsForFullscreen:NO];
     self.inlineConstraints = nil;
     self.inlineSuperview = nil;
     self.fullscreenCovered = NO;
