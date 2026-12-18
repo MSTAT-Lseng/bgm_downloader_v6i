@@ -101,6 +101,7 @@ public final class SettingsViewController: UITableViewController {
         view.backgroundColor = .systemGroupedBackground
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
+        tableView.delaysContentTouches = false
         Self.logger.v("SettingsViewController loaded (version=\(versionDescription))")
     }
 
@@ -267,8 +268,8 @@ private final class LogRetentionCell: UITableViewCell {
 
     private let valueLabel = UILabel()
     private let hourUnitLabel = UILabel()
-    private let decreaseButton = UIButton(type: .system)
-    private let increaseButton = UIButton(type: .system)
+    private let decreaseButton = RetentionStepperButton(symbolName: "minus", accessibilityLabel: "减少日志保留")
+    private let increaseButton = RetentionStepperButton(symbolName: "plus", accessibilityLabel: "增加日志保留")
     private let rowStack = UIStackView()
     private let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
     private var hours = 1
@@ -299,39 +300,8 @@ private final class LogRetentionCell: UITableViewCell {
         hourUnitLabel.isAccessibilityElement = false
         hourUnitLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        for (button, symbol, label) in [
-            (decreaseButton, "minus", "减少日志保留"),
-            (increaseButton, "plus", "增加日志保留"),
-        ] {
-            var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(
-                systemName: symbol,
-                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-            )
-            configuration.baseForegroundColor = .systemBlue
-            configuration.contentInsets = .zero
-            configuration.background.backgroundColor = .tertiarySystemFill
-            configuration.background.cornerRadius = 6
-            // Horizontal spacing is supplied by the control stack.
-            configuration.background.backgroundInsets = NSDirectionalEdgeInsets(
-                top: 8, leading: 0, bottom: 8, trailing: 0
-            )
-            button.configuration = configuration
-            button.configurationUpdateHandler = { button in
-                var updated = button.configuration ?? UIButton.Configuration.plain()
-                updated.background.backgroundColor = button.isHighlighted
-                    ? .systemFill
-                    : .tertiarySystemFill
-                button.configuration = updated
-            }
-            button.addTarget(self, action: #selector(prepareHaptics), for: .touchDown)
-            button.accessibilityLabel = label
-            button.accessibilityHint = "每次调整 1 小时，超时日志自动删除"
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 28),
-                button.heightAnchor.constraint(equalToConstant: 44),
-            ])
-        }
+        decreaseButton.addTarget(self, action: #selector(prepareHaptics), for: .touchDown)
+        increaseButton.addTarget(self, action: #selector(prepareHaptics), for: .touchDown)
         decreaseButton.addTarget(self, action: #selector(decreaseHours), for: .touchUpInside)
         increaseButton.addTarget(self, action: #selector(increaseHours), for: .touchUpInside)
 
@@ -419,6 +389,89 @@ private final class LogRetentionCell: UITableViewCell {
         hapticGenerator.impactOccurred()
         updateValue()
         onChange?(hours)
+    }
+}
+
+private final class RetentionStepperButton: UIButton {
+    private static let normalFillColor: UIColor = .tertiarySystemFill
+    private static let pressedFillColor = UIColor { traits in
+        let alpha: CGFloat = traits.userInterfaceStyle == .dark ? 0.42 : 0.28
+        return UIColor(red: 118.0 / 255.0, green: 118.0 / 255.0, blue: 128.0 / 255.0, alpha: alpha)
+    }
+
+    private let pillView = UIView()
+    private let symbolImageView = UIImageView()
+
+    init(symbolName: String, accessibilityLabel: String) {
+        super.init(frame: .zero)
+        pillView.backgroundColor = Self.normalFillColor
+        pillView.layer.cornerRadius = 6
+        pillView.isUserInteractionEnabled = false
+        pillView.translatesAutoresizingMaskIntoConstraints = false
+
+        symbolImageView.image = UIImage(
+            systemName: symbolName,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        )
+        symbolImageView.contentMode = .center
+        symbolImageView.tintColor = .systemBlue
+        symbolImageView.isUserInteractionEnabled = false
+        symbolImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(pillView)
+        pillView.addSubview(symbolImageView)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: 44),
+            pillView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            pillView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            pillView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            pillView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            symbolImageView.centerXAnchor.constraint(equalTo: pillView.centerXAnchor),
+            symbolImageView.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
+        ])
+
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = "每次调整 1 小时，超时日志自动删除"
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            guard oldValue != isHighlighted else { return }
+            updateAppearance()
+        }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            guard oldValue != isEnabled else { return }
+            updateAppearance()
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
+            updateAppearance()
+        }
+    }
+
+    private func updateAppearance() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation {
+            pillView.backgroundColor = (isHighlighted && isEnabled)
+                ? Self.pressedFillColor
+                : Self.normalFillColor
+            symbolImageView.tintColor = isEnabled ? .systemBlue : .tertiaryLabel
+        }
+        CATransaction.commit()
     }
 }
 #endif
