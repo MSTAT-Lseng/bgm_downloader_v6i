@@ -2,6 +2,57 @@
 @import FSPlayer;
 @import AVFAudio;
 #import <math.h>
+#import <os/log.h>
+#import <pthread.h>
+#import <time.h>
+
+static NSTimeInterval BGMPlayerClock(void) {
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return time.tv_sec + time.tv_nsec / 1000000000.0;
+}
+
+static void BGMPlayerLog(NSString *message) {
+    // Capture time on the emitting thread, without a dispatch through the main queue.
+    NSTimeInterval monotonic = BGMPlayerClock();
+    NSDate *date = NSDate.date;
+    uint64_t threadID = 0;
+    pthread_threadid_np(NULL, &threadID);
+    static os_log_t log;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        log = os_log_create("m20.bgm.downloader.v5", "NativePlayer");
+    });
+    NSMutableDictionary *threadDictionary = NSThread.currentThread.threadDictionary;
+    NSISO8601DateFormatter *formatter = threadDictionary[@"BGMPlayerLogDateFormatter"];
+    if (!formatter) {
+        formatter = [[NSISO8601DateFormatter alloc] init];
+        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+        threadDictionary[@"BGMPlayerLogDateFormatter"] = formatter;
+    }
+    os_log_with_type(log, OS_LOG_TYPE_DEFAULT,
+        "[NativePlayer] %{public}@ mono=%.6f thread=0x%llx main=%d %{public}@",
+        [formatter stringFromDate:date], monotonic, (unsigned long long)threadID, NSThread.isMainThread, message);
+}
+
+static void BGMPlayerTrace(NSString *traceID, NSTimeInterval startedAt, NSString *event) {
+    if (!traceID) return;
+    BGMPlayerLog([NSString stringWithFormat:@"trace=%@ elapsed=%.3fms %@",
+        traceID, (BGMPlayerClock() - startedAt) * 1000, event]);
+}
+
+static void BGMInstallPlayerLogging(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        // FSPlayer's handler is process-wide. Do not capture a host or accumulate
+        // fragments: av_dump_format emits partial lines on multiple threads.
+        [FSPlayer setLogHandler:^(FSLogLevel level, NSString *tag, NSString *message) {
+            @autoreleasepool {
+                BGMPlayerLog([NSString stringWithFormat:@"[FSPlayer][%@][level=%d] %@", tag, level, message]);
+            }
+        }];
+    });
+}
 
 /// A slim video scrubber with a full-height hit region and adjustable accessibility support.
 @interface BGMSourceSeekBar : UIControl
@@ -132,6 +183,8 @@
 @property (nonatomic, strong) NSTimer *progressTimer;
 @property (nonatomic, strong) NSTimer *controlsTimer;
 @property (nonatomic) NSUInteger playbackGeneration;
+@property (nonatomic, copy) NSString *playbackTraceID;
+@property (nonatomic) NSTimeInterval playbackTraceStartedAt;
 @property (nonatomic) BOOL wantsPlayback;
 @property (nonatomic) BOOL playerVisible;
 @property (nonatomic) BOOL appActive;
@@ -605,7 +658,13 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)applyPlaybackRate {
-    self.player.playbackRate = self.temporaryDoubleSpeed ? 2 : self.selectedPlaybackRate;
+    FSPlayer *player = self.player;
+    if (!player) return;
+    float rate = self.temporaryDoubleSpeed ? 2 : self.selectedPlaybackRate;
+    [self logPlaybackEvent:[NSString stringWithFormat:@"playbackRate begin rate=%.2f", rate]];
+    NSTimeInterval startedAt = BGMPlayerClock();
+    player.playbackRate = rate;
+    [self logPlaybackEvent:[NSString stringWithFormat:@"playbackRate end duration=%.3fms", (BGMPlayerClock() - startedAt) * 1000]];
 }
 
 - (void)holdDoubleSpeed:(UILongPressGestureRecognizer *)gesture {
@@ -744,7 +803,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)playURL:(NSURL *)URL headers:(NSDictionary<NSString *,NSString *> *)headers cookies:(NSArray<NSHTTPCookie *> *)cookies title:(NSString *)title {
+    BGMInstallPlayerLogging();
+    NSString *traceID = NSUUID.UUID.UUIDString;
+    NSTimeInterval traceStartedAt = BGMPlayerClock();
+    BGMPlayerTrace(traceID, traceStartedAt, @"playURL begin");
     [self clearPlayer];
+    self.playbackTraceID = traceID;
+    self.playbackTraceStartedAt = traceStartedAt;
+    [self logPlaybackEvent:@"previous player cleanup returned"];
     self.titleLabel.text = title;
     self.finished = NO;
     self.seeking = NO;
@@ -752,6 +818,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.wantsPlayback = YES;
     FSOptions *options = [self optionsForURL:URL headers:headers cookies:cookies];
     if (!options) {
+        [self logPlaybackEvent:@"playURL rejected invalid headers"];
         self.wantsPlayback = NO;
         NSUInteger generation = self.playbackGeneration;
         __weak typeof(self) weakSelf = self;
@@ -762,7 +829,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self refreshControls];
         return;
     }
+    [self logPlaybackEvent:@"FSPlayer init begin"];
+    NSTimeInterval startedAt = BGMPlayerClock();
     self.player = [[FSPlayer alloc] initWithContent:URL.isFileURL ? URL.path : URL.absoluteString options:options];
+    [self logPlaybackEvent:[NSString stringWithFormat:@"FSPlayer init end duration=%.3fms success=%d",
+        (BGMPlayerClock() - startedAt) * 1000, self.player != nil]];
     if (!self.player) {
         self.wantsPlayback = NO;
         NSUInteger generation = self.playbackGeneration;
@@ -783,15 +854,42 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.renderContainer addSubview:surface];
     [self observePlayer:self.player];
     [self.spinner startAnimating];
+    [self logPlaybackEvent:@"prepareToPlay begin"];
+    startedAt = BGMPlayerClock();
     [self.player prepareToPlay];
+    [self logPlaybackEvent:[NSString stringWithFormat:@"prepareToPlay returned duration=%.3fms (preparation is asynchronous)",
+        (BGMPlayerClock() - startedAt) * 1000]];
     [self showControls];
     [self refreshControls];
+    [self logPlaybackEvent:@"playURL returned"];
+}
+
+- (void)logPlaybackEvent:(NSString *)event {
+    BGMPlayerTrace(self.playbackTraceID, self.playbackTraceStartedAt, event);
 }
 
 - (void)observePlayer:(FSPlayer *)player {
     __weak typeof(self) weakSelf = self;
     __weak FSPlayer *weakPlayer = player;
     NSUInteger generation = self.playbackGeneration;
+    NSString *traceID = self.playbackTraceID;
+    NSTimeInterval traceStartedAt = self.playbackTraceStartedAt;
+    NSArray<NSNotificationName> *diagnosticNames = @[
+        FSPlayerOpenInputNotification, FSPlayerFindStreamInfoNotification, FSPlayerComponentOpenNotification,
+        FSPlayerVideoDecoderOpenNotification, FSPlayerIsPreparedToPlayNotification,
+        FSPlayerFirstVideoFrameDecodedNotification, FSPlayerFirstAudioFrameDecodedNotification,
+        FSPlayerFirstVideoFrameRenderedNotification, FSPlayerFirstAudioFrameRenderedNotification,
+        FSPlayerLoadStateDidChangeNotification, FSPlayerPlaybackStateDidChangeNotification,
+        FSPlayerDidFinishNotification, FSPlayerVideoDecoderFatalNotification
+    ];
+    for (NSNotificationName name in diagnosticNames) {
+        // Observe inline to avoid attributing a main-queue wait to the engine.
+        // Only immutable trace data is captured; no UIKit or player state is read.
+        id token = [NSNotificationCenter.defaultCenter addObserverForName:name object:player queue:nil usingBlock:^(NSNotification *note) {
+            BGMPlayerTrace(traceID, traceStartedAt, [NSString stringWithFormat:@"notification received %@", note.name]);
+        }];
+        [self.playerObservers addObject:token];
+    }
     NSArray<NSNotificationName> *names = @[FSPlayerIsPreparedToPlayNotification, FSPlayerLoadStateDidChangeNotification,
         FSPlayerPlaybackStateDidChangeNotification, FSPlayerDidFinishNotification, FSPlayerVideoDecoderFatalNotification];
     for (NSNotificationName name in names) {
@@ -799,7 +897,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             __strong typeof(weakSelf) self = weakSelf;
             FSPlayer *current = weakPlayer;
             if (!self || !current || self.player != current || self.playbackGeneration != generation) return;
-            if ([note.name isEqualToString:FSPlayerIsPreparedToPlayNotification]) [self reconcilePlayback];
+            if ([note.name isEqualToString:FSPlayerIsPreparedToPlayNotification]) {
+                [self logPlaybackEvent:@"prepared handler begin"];
+                [self reconcilePlayback];
+                [self logPlaybackEvent:@"prepared handler end"];
+            }
             BOOL fatalDecoderError = [note.name isEqualToString:FSPlayerVideoDecoderFatalNotification];
             if ([note.name isEqualToString:FSPlayerDidFinishNotification] || fatalDecoderError) {
                 self.wantsPlayback = NO;
@@ -840,27 +942,57 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)reconcilePlayback {
     FSPlayer *player = self.player;
     BOOL allowed = self.wantsPlayback && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered;
+    [self logPlaybackEvent:[NSString stringWithFormat:
+        @"reconcilePlayback begin allowed=%d wants=%d visible=%d active=%d interrupted=%d covered=%d",
+        allowed, self.wantsPlayback, self.playerVisible, self.appActive, self.audioInterrupted, self.fullscreenCovered]];
     player.shouldAutoplay = NO;
     if (allowed && player.isPreparedToPlay) {
         [self applyPlaybackRate];
-        if (!player.isPlaying) {
+        FSPlayerPlaybackSchedule schedule = player.playbackSchedule;
+        // FSPlayer reports isPlaying=YES for Prepared even with autoplay disabled.
+        // Prepared still needs an explicit play command; paused playback needs one to resume.
+        BOOL needsStart = schedule == FSPlayerPlaybackSchedulePrepared || !player.isPlaying;
+        [self logPlaybackEvent:[NSString stringWithFormat:@"playback start decision schedule=%ld needsStart=%d",
+            (long)schedule, needsStart]];
+        if (needsStart) {
             NSError *error = nil;
             AVAudioSession *session = AVAudioSession.sharedInstance;
+            [self logPlaybackEvent:@"setCategory(Playback) begin"];
+            NSTimeInterval startedAt = BGMPlayerClock();
             BOOL configured = [session setCategory:AVAudioSessionCategoryPlayback error:&error];
-            BOOL activated = configured && [session setActive:YES error:&error];
+            [self logPlaybackEvent:[NSString stringWithFormat:@"setCategory(Playback) end duration=%.3fms success=%d errorDomain=%@ errorCode=%ld",
+                (BGMPlayerClock() - startedAt) * 1000, configured, error.domain ?: @"none", (long)error.code]];
+            BOOL activated = NO;
+            if (configured) {
+                [self logPlaybackEvent:@"setActive(YES) begin"];
+                startedAt = BGMPlayerClock();
+                activated = [session setActive:YES error:&error];
+                [self logPlaybackEvent:[NSString stringWithFormat:@"setActive(YES) end duration=%.3fms success=%d errorDomain=%@ errorCode=%ld",
+                    (BGMPlayerClock() - startedAt) * 1000, activated, error.domain ?: @"none", (long)error.code]];
+            } else {
+                [self logPlaybackEvent:@"setActive(YES) skipped because setCategory failed"];
+            }
             if (!activated) {
                 self.wantsPlayback = NO;
                 [self reportFailure:@"无法启用音频播放，请重试" player:player];
             } else {
                 self.audioSessionActive = YES;
+                [self logPlaybackEvent:@"play begin"];
+                startedAt = BGMPlayerClock();
                 [player play];
+                [self logPlaybackEvent:[NSString stringWithFormat:@"play returned duration=%.3fms (not a first-frame signal)",
+                    (BGMPlayerClock() - startedAt) * 1000]];
             }
+        } else {
+            [self logPlaybackEvent:@"play skipped because playback has already started"];
         }
     } else {
+        [self logPlaybackEvent:@"pause branch (playback disallowed or not prepared)"];
         [self endTemporaryDoubleSpeed];
         [player pause];
     }
     [self refreshControls];
+    [self logPlaybackEvent:@"reconcilePlayback end"];
 }
 
 - (void)refreshControls {
@@ -967,6 +1099,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)pause { self.wantsPlayback = NO; [self reconcilePlayback]; }
 
 - (void)clearPlayer {
+    [self logPlaybackEvent:@"clearPlayer begin"];
     [self endTemporaryDoubleSpeed];
     self.playbackGeneration += 1;
     [self.controlsTimer invalidate];
@@ -979,13 +1112,25 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.player = nil;
     [old.view removeFromSuperview];
     [old pause];
+    [self logPlaybackEvent:@"shutdown begin"];
+    NSTimeInterval startedAt = BGMPlayerClock();
     [old shutdown];
+    [self logPlaybackEvent:[NSString stringWithFormat:@"shutdown returned duration=%.3fms",
+        (BGMPlayerClock() - startedAt) * 1000]];
     if (self.audioSessionActive) {
-        [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+        [self logPlaybackEvent:@"setActive(NO) begin"];
+        NSError *error = nil;
+        startedAt = BGMPlayerClock();
+        BOOL deactivated = [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:&error];
+        [self logPlaybackEvent:[NSString stringWithFormat:@"setActive(NO) end duration=%.3fms success=%d errorDomain=%@ errorCode=%ld",
+            (BGMPlayerClock() - startedAt) * 1000, deactivated, error.domain ?: @"none", (long)error.code]];
         self.audioSessionActive = NO;
     }
     self.seeking = NO;
     [self.spinner stopAnimating];
+    [self logPlaybackEvent:@"clearPlayer end"];
+    self.playbackTraceID = nil;
+    self.playbackTraceStartedAt = 0;
 }
 
 - (void)stop {

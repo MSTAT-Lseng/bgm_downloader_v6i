@@ -54,6 +54,10 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   interruption. Interruption completion also requires the system's
   `AVAudioSessionInterruptionOptionShouldResume`. Manual pause is not undone by
   returning from a browser or foreground transition.
+- With autoplay disabled, the `Prepared` schedule explicitly enters audio-session
+  activation and `play`, even though FSPlayer's `isPlaying` also returns true for
+  that schedule. Subsequent reconciliation retains the existing running-player
+  guard and pause/resume policy.
 - Fullscreen is a public `UIViewController` presentation that reparents the
   same host/rendering surface and restores its original constraints on exit.
   A custom UIKit animator maps the inline view's corners into the transition
@@ -66,6 +70,33 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
 - Replacing or stopping playback removes per-player observers, invalidates
   timers and callback generations, removes the rendering view, and calls
   `shutdown`. Stop also exits fullscreen, including a pending presentation.
+
+## Playback Timing Diagnostics
+
+The bridge installs FSPlayer's process-wide `setLogHandler` once, before creating
+the first player. Engine log fragments are forwarded immediately on their emitting
+threads to unified logging (subsystem `m20.bgm.downloader.v5`, category
+`NativePlayer`), retaining the current FSPlayer log level. Each entry includes an
+explicit ISO 8601 timestamp, monotonic seconds (`mono`), thread ID, and main-thread
+flag. Fragments are not accumulated until a newline, so partial `Duration` output
+keeps its original timing. These diagnostics are console logs, not entries in the
+Settings log export.
+
+Bridge events include a per-request `trace` UUID and monotonic `elapsed`
+milliseconds from `playURL` entry, including previous-player cleanup. Start/return
+markers measure player creation, preparation dispatch, playback-rate assignment,
+audio category/activation/deactivation calls, playback dispatch, and shutdown
+dispatch. Audio session results include success and error domain/code. Reconcile
+logs record lifecycle gates, playback schedule, and the resulting start decision.
+Preparation, `play`, and shutdown returns do not imply asynchronous completion.
+
+Inline notification observers record input opening, stream discovery, component
+and decoder opening, prepared, first audio/video decode, first audio/video render,
+and playback/load-state changes without dispatching logging to the main queue.
+Prepared handling also has separate main-queue begin/end markers. These timestamps
+measure notification delivery from FSPlayer's wrapper; delays before the wrapper
+posts a notification must be interpreted alongside the engine logs. Raw engine
+logs are process-wide and have no per-player trace ID; correlate them by `mono`.
 
 ## Distribution License
 
