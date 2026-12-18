@@ -31,7 +31,18 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   edge-pop and iOS 26+ content-pop recognizers wait for its pan to fail, so drags
   starting on the scrubber seek instead of navigating back. Inline and fullscreen
   use the same single row: playback button, flexible-width scrubber, intrinsic-width
-  timestamps, and fullscreen button. The scrubber redraws when its bounds change.
+  timestamps, and fullscreen button, with no extra gap after the playback button
+  or before the fullscreen button. A system speed menu sits between the timestamps
+  and fullscreen button only when the window's interface orientation is landscape;
+  it collapses without reserving space in portrait. It offers 0.5, 0.75, 1, 1.25,
+  1.5, and 2 times playback via FSPlayer's `playbackRate`. The selected rate stays
+  with the host across episode changes and fullscreen transitions (initially 1).
+  Holding the video for 0.5 seconds temporarily plays at 2 times in either orientation,
+  with inline feedback; release, cancellation, pause, interruption, disappearance,
+  playback completion, replacement, and fullscreen transitions restore the selected
+  rate. Control and seek-bar touches do not trigger the hold gesture. Controls stay
+  visible while holding or using the speed menu. Buttons retain 44-point hit regions.
+  The scrubber redraws when its bounds change.
   The control bar background extends to the host edges, with controls inside the
   safe area. Source loading,
   resolution, failure, and retry feedback belongs to an overlay inside the host,

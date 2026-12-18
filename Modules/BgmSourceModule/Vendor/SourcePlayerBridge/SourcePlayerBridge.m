@@ -103,6 +103,26 @@
 - (void)accessibilityDecrement { [self adjustValue:-0.05]; }
 @end
 
+/// Keep playback controls visible for the lifetime of the system speed menu.
+@interface BGMSourceSpeedButton : UIButton
+@property (nonatomic, copy) void (^menuVisibilityChanged)(BOOL visible);
+@end
+
+@implementation BGMSourceSpeedButton
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willDisplayMenuForConfiguration:configuration animator:animator];
+    if (self.menuVisibilityChanged) self.menuVisibilityChanged(YES);
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
+    [super contextMenuInteraction:interaction willEndForConfiguration:configuration animator:animator];
+    __weak typeof(self) weakSelf = self;
+    void (^completion)(void) = ^{
+        if (weakSelf.menuVisibilityChanged) weakSelf.menuVisibilityChanged(NO);
+    };
+    if (animator) [animator addCompletion:completion]; else completion();
+}
+@end
+
 @class BGMSourceFullscreenController;
 
 @interface BGMSourcePlayerHost () <UIGestureRecognizerDelegate>
@@ -122,6 +142,10 @@
 @property (nonatomic) BOOL fullscreenTransition;
 @property (nonatomic) BOOL pendingFullscreenExit;
 @property (nonatomic) BOOL audioSessionActive;
+@property (nonatomic) float selectedPlaybackRate;
+@property (nonatomic) BOOL temporaryDoubleSpeed;
+@property (nonatomic) BOOL speedMenuVisible;
+@property (nonatomic, strong) UILongPressGestureRecognizer *speedLongPress;
 @property (nonatomic, strong) UIView *renderContainer;
 @property (nonatomic, strong) UIView *titleBar;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -130,6 +154,10 @@
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
+@property (nonatomic, strong) BGMSourceSpeedButton *speedButton;
+@property (nonatomic, strong) NSLayoutConstraint *speedMinimumWidth;
+@property (nonatomic, strong) NSLayoutConstraint *speedCollapsedWidth;
+@property (nonatomic, strong) UILabel *speedFeedbackLabel;
 @property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIView *statusOverlay;
@@ -316,6 +344,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     if (self) {
         self.backgroundColor = UIColor.blackColor;
         self.playerVisible = YES;
+        self.selectedPlaybackRate = 1;
         self.appActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         self.playerObservers = [NSMutableArray array];
         self.lifecycleObservers = [NSMutableArray array];
@@ -363,6 +392,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleControls)];
     tap.delegate = self;
     [self addGestureRecognizer:tap];
+    self.speedLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdDoubleSpeed:)];
+    self.speedLongPress.minimumPressDuration = 0.5;
+    self.speedLongPress.delegate = self;
+    [self addGestureRecognizer:self.speedLongPress];
+    [tap requireGestureRecognizerToFail:self.speedLongPress];
     self.titleBar = [[UIView alloc] init];
     self.titleBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
     self.titleBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -383,6 +417,35 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.titleBar addSubview:heading];
     self.playButton = [self controlWithSymbol:@"play.fill" label:@"播放" action:@selector(togglePlayback)];
     self.fullscreenButton = [self controlWithSymbol:@"arrow.up.left.and.arrow.down.right" label:@"全屏播放" action:@selector(toggleFullscreen)];
+    self.speedButton = [BGMSourceSpeedButton buttonWithType:UIButtonTypeSystem];
+    self.speedButton.tintColor = UIColor.whiteColor;
+    UIButtonConfiguration *speedConfiguration = [UIButtonConfiguration plainButtonConfiguration];
+    speedConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(0, 4, 0, 4);
+    speedConfiguration.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *attributes) {
+        NSMutableDictionary *result = [attributes mutableCopy];
+        result[NSFontAttributeName] = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1]
+            scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium]];
+        return result;
+    };
+    self.speedButton.configuration = speedConfiguration;
+    self.speedButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    self.speedButton.accessibilityLabel = @"播放倍速";
+    self.speedButton.showsMenuAsPrimaryAction = YES;
+    self.speedButton.hidden = YES;
+    [self.speedButton.heightAnchor constraintEqualToConstant:44].active = YES;
+    self.speedMinimumWidth = [self.speedButton.widthAnchor constraintGreaterThanOrEqualToConstant:44];
+    self.speedCollapsedWidth = [self.speedButton.widthAnchor constraintEqualToConstant:0];
+    self.speedCollapsedWidth.active = YES;
+    [self.speedButton setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+    // Allow the hidden button's intrinsic content to collapse to zero in portrait.
+    [self.speedButton setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+    __weak typeof(self) weakSelf = self;
+    self.speedButton.menuVisibilityChanged = ^(BOOL visible) {
+        __strong typeof(weakSelf) self = weakSelf;
+        self.speedMenuVisible = visible;
+        [self showControls];
+    };
+    [self updateSpeedMenu];
     self.seekSlider = [[BGMSourceSeekBar alloc] initWithFrame:CGRectZero];
     self.seekSlider.accessibilityLabel = @"播放进度";
     [self.seekSlider.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
@@ -402,7 +465,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     self.controlBar = bar;
     [self addSubview:bar];
-    for (UIView *control in @[self.playButton, self.seekSlider, self.timeLabel, self.fullscreenButton]) {
+    for (UIView *control in @[self.playButton, self.seekSlider, self.timeLabel, self.speedButton, self.fullscreenButton]) {
         control.translatesAutoresizingMaskIntoConstraints = NO;
         [bar addSubview:control];
     }
@@ -411,6 +474,19 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.spinner.accessibilityLabel = @"正在缓冲";
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:self.spinner];
+    self.speedFeedbackLabel = [[UILabel alloc] init];
+    self.speedFeedbackLabel.text = @"2 倍速播放中";
+    self.speedFeedbackLabel.textColor = UIColor.whiteColor;
+    self.speedFeedbackLabel.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
+    self.speedFeedbackLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.speedFeedbackLabel.adjustsFontForContentSizeCategory = YES;
+    self.speedFeedbackLabel.textAlignment = NSTextAlignmentCenter;
+    self.speedFeedbackLabel.layer.cornerRadius = 6;
+    self.speedFeedbackLabel.clipsToBounds = YES;
+    self.speedFeedbackLabel.hidden = YES;
+    self.speedFeedbackLabel.userInteractionEnabled = NO;
+    self.speedFeedbackLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:self.speedFeedbackLabel];
     [self configureStatusOverlay];
     UILayoutGuide *safe = self.safeAreaLayoutGuide;
     self.controlsTopPadding = [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor];
@@ -439,14 +515,20 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.controlsBottomPadding,
         [self.fullscreenButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-4],
         [self.fullscreenButton.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
-        [self.timeLabel.trailingAnchor constraintEqualToAnchor:self.fullscreenButton.leadingAnchor constant:-6],
+        [self.speedButton.trailingAnchor constraintEqualToAnchor:self.fullscreenButton.leadingAnchor],
+        [self.speedButton.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
+        [self.timeLabel.trailingAnchor constraintEqualToAnchor:self.speedButton.leadingAnchor],
         [self.timeLabel.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
-        [self.seekSlider.leadingAnchor constraintEqualToAnchor:self.playButton.trailingAnchor constant:6],
+        [self.seekSlider.leadingAnchor constraintEqualToAnchor:self.playButton.trailingAnchor],
         [self.seekSlider.trailingAnchor constraintEqualToAnchor:self.timeLabel.leadingAnchor constant:-6],
         [self.seekSlider.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
         [self.seekSlider.heightAnchor constraintEqualToConstant:44],
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-        [self.spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
+        [self.spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [self.speedFeedbackLabel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [self.speedFeedbackLabel.bottomAnchor constraintEqualToAnchor:bar.topAnchor constant:-12],
+        [self.speedFeedbackLabel.widthAnchor constraintGreaterThanOrEqualToConstant:128],
+        [self.speedFeedbackLabel.heightAnchor constraintGreaterThanOrEqualToConstant:32]
     ]];
     [self updateControlsForFullscreen:NO];
     [self refreshControls];
@@ -465,7 +547,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) return;
+    if (!self.window) {
+        [self endTemporaryDoubleSpeed];
+        return;
+    }
+    [self setNeedsLayout];
     UINavigationController *navigation = [self owningViewController].navigationController;
     UIGestureRecognizer *pop = navigation.interactivePopGestureRecognizer;
     if (pop && self.navigationPopGesture != pop) {
@@ -479,6 +565,74 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             self.navigationContentPopGesture = contentPop;
         }
     }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // The inline video is wide even in portrait; use the window's interface orientation.
+    BOOL landscape = UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation);
+    if (self.speedButton.hidden == !landscape) return;
+    self.speedMinimumWidth.active = NO;
+    self.speedCollapsedWidth.active = NO;
+    self.speedButton.hidden = !landscape;
+    if (landscape) self.speedMinimumWidth.active = YES;
+    else {
+        [self.speedButton.contextMenuInteraction dismissMenu];
+        self.speedCollapsedWidth.active = YES;
+    }
+}
+
+- (void)updateSpeedMenu {
+    NSString *value = [NSString stringWithFormat:@"%g 倍", self.selectedPlaybackRate];
+    [self.speedButton setTitle:value forState:UIControlStateNormal];
+    self.speedButton.accessibilityValue = value;
+    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    for (NSNumber *rate in @[@0.5f, @0.75f, @1.0f, @1.25f, @1.5f, @2.0f]) {
+        UIAction *action = [UIAction actionWithTitle:[NSString stringWithFormat:@"%g 倍", rate.floatValue]
+            image:nil identifier:nil handler:^(__kindof UIAction *action) {
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return;
+                self.selectedPlaybackRate = rate.floatValue;
+                [self applyPlaybackRate];
+                [self updateSpeedMenu];
+                [self showControls];
+            }];
+        action.state = self.selectedPlaybackRate == rate.floatValue ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }
+    self.speedButton.menu = [UIMenu menuWithTitle:@"播放倍速" children:actions];
+}
+
+- (void)applyPlaybackRate {
+    self.player.playbackRate = self.temporaryDoubleSpeed ? 2 : self.selectedPlaybackRate;
+}
+
+- (void)holdDoubleSpeed:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        self.temporaryDoubleSpeed = YES;
+        [self applyPlaybackRate];
+        self.speedFeedbackLabel.hidden = NO;
+        [self showControls];
+    } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled
+        || gesture.state == UIGestureRecognizerStateFailed) {
+        [self endTemporaryDoubleSpeed];
+    }
+}
+
+- (void)endTemporaryDoubleSpeed {
+    if (!self.temporaryDoubleSpeed) return;
+    self.temporaryDoubleSpeed = NO;
+    self.speedFeedbackLabel.hidden = YES;
+    [self applyPlaybackRate];
+    [self showControls];
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (gestureRecognizer != self.speedLongPress) return YES;
+    return self.player.isPreparedToPlay && self.player.isPlaying && self.wantsPlayback && !self.finished
+        && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered
+        && !self.fullscreenTransition && !self.seeking && self.statusOverlay.hidden;
 }
 
 - (void)configureStatusOverlay {
@@ -547,6 +701,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     BOOL changed = ![self.statusLabel.text isEqualToString:message];
     self.statusLabel.text = message;
     self.statusOverlay.hidden = message.length == 0;
+    if (message.length) [self endTemporaryDoubleSpeed];
     self.retryButton.hidden = !canRetry;
     if (loading && message.length) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
     [self refreshControls];
@@ -621,6 +776,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     }
     self.player.scalingMode = FSScalingModeAspectFit;
     self.player.shouldAutoplay = NO;
+    [self applyPlaybackRate];
     UIView *surface = self.player.view;
     surface.frame = self.renderContainer.bounds;
     surface.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -648,6 +804,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             if ([note.name isEqualToString:FSPlayerDidFinishNotification] || fatalDecoderError) {
                 self.wantsPlayback = NO;
                 self.finished = YES;
+                [self endTemporaryDoubleSpeed];
                 [current pause];
                 [self.spinner stopAnimating];
                 [self refreshControls];
@@ -685,6 +842,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     BOOL allowed = self.wantsPlayback && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered;
     player.shouldAutoplay = NO;
     if (allowed && player.isPreparedToPlay) {
+        [self applyPlaybackRate];
         if (!player.isPlaying) {
             NSError *error = nil;
             AVAudioSession *session = AVAudioSession.sharedInstance;
@@ -699,6 +857,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             }
         }
     } else {
+        [self endTemporaryDoubleSpeed];
         [player pause];
     }
     [self refreshControls];
@@ -707,6 +866,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)refreshControls {
     BOOL hasPlayer = self.player != nil;
     self.playButton.enabled = hasPlayer;
+    self.speedButton.enabled = hasPlayer;
     BOOL requested = hasPlayer && self.wantsPlayback && !self.finished;
     [self.playButton setImage:[UIImage systemImageNamed:requested ? @"pause.fill" : @"play.fill"] forState:UIControlStateNormal];
     self.playButton.accessibilityLabel = requested ? @"暂停" : (self.finished ? @"重新播放" : @"播放");
@@ -719,6 +879,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == self.speedLongPress && [touch.view isDescendantOfView:self.titleBar]) return NO;
     return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay]
         && ![touch.view isDescendantOfView:self.backButton];
 }
@@ -743,7 +904,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)scheduleControlsHide {
-    if (self.controlsTimer || self.controlBar.hidden || !self.player.isPlaying || !self.wantsPlayback || self.seeking || UIAccessibilityIsVoiceOverRunning()) return;
+    if (self.controlsTimer || self.controlBar.hidden || !self.player.isPlaying || !self.wantsPlayback || self.seeking
+        || self.temporaryDoubleSpeed || self.speedMenuVisible || UIAccessibilityIsVoiceOverRunning()) return;
     __weak typeof(self) weakSelf = self;
     __weak FSPlayer *weakPlayer = self.player;
     NSUInteger generation = self.playbackGeneration;
@@ -751,7 +913,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || self.player != weakPlayer || self.playbackGeneration != generation) return;
         self.controlsTimer = nil;
-        if (!self.player.isPlaying || !self.wantsPlayback || self.seeking || UIAccessibilityIsVoiceOverRunning()) return;
+        if (!self.player.isPlaying || !self.wantsPlayback || self.seeking || self.temporaryDoubleSpeed
+            || self.speedMenuVisible || UIAccessibilityIsVoiceOverRunning()) return;
         self.titleBar.hidden = YES;
         self.controlBar.hidden = YES;
     }];
@@ -804,6 +967,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)pause { self.wantsPlayback = NO; [self reconcilePlayback]; }
 
 - (void)clearPlayer {
+    [self endTemporaryDoubleSpeed];
     self.playbackGeneration += 1;
     [self.controlsTimer invalidate];
     self.controlsTimer = nil;
@@ -882,6 +1046,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)setPlayerFullScreen:(BOOL)fullScreen animated:(BOOL)animated {
+    [self endTemporaryDoubleSpeed];
     if (self.fullscreenTransition) {
         if (!fullScreen) self.pendingFullscreenExit = YES;
         return;
