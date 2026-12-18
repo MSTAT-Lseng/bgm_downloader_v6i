@@ -190,10 +190,9 @@ public final class SettingsViewController: UITableViewController {
 
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
-            content.text = row.title
-            content.image = UIImage(systemName: row.symbolName)
-
-            cell.contentConfiguration = content
+            cell.contentConfiguration = LogRowContent.configuration(
+                title: row.title, symbolName: row.symbolName
+            )
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
             cell.isAccessibilityElement = true
@@ -249,12 +248,23 @@ public final class SettingsViewController: UITableViewController {
     }
 }
 
+private enum LogRowContent {
+    static func configuration(title: String, symbolName: String) -> UIListContentConfiguration {
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = title
+        content.textProperties.font = .preferredFont(forTextStyle: .body)
+        content.textProperties.numberOfLines = 0
+        content.image = UIImage(systemName: symbolName)
+        content.imageProperties.tintColor = .systemBlue
+        content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 0)
+        return content
+    }
+}
+
 private final class LogRetentionCell: UITableViewCell {
     static let reuseIdentifier = "LogRetentionCell"
     static let minimumRowHeight: CGFloat = 56
 
-    private let titleLabel = UILabel()
-    private let iconImageView = UIImageView()
     private let valueLabel = UILabel()
     private let hourUnitLabel = UILabel()
     private let decreaseButton = UIButton(type: .system)
@@ -268,16 +278,10 @@ private final class LogRetentionCell: UITableViewCell {
         selectionStyle = .none
         isAccessibilityElement = false
 
-        titleLabel.text = "日志保留"
-        titleLabel.font = .preferredFont(forTextStyle: .body)
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.numberOfLines = 0
-
-        iconImageView.image = UIImage(systemName: "clock")
-        iconImageView.tintColor = .systemBlue
-        iconImageView.isAccessibilityElement = false
-        iconImageView.setContentHuggingPriority(.required, for: .horizontal)
-        iconImageView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        var titleContent = LogRowContent.configuration(title: "日志保留", symbolName: "clock")
+        // The surrounding row already supplies the cell's layout margins.
+        titleContent.directionalLayoutMargins = .zero
+        let titleContentView = UIListContentView(configuration: titleContent)
 
         valueLabel.font = .preferredFont(forTextStyle: .body)
         valueLabel.adjustsFontForContentSizeCategory = true
@@ -340,12 +344,7 @@ private final class LogRetentionCell: UITableViewCell {
             controlStack.bottomAnchor.constraint(equalTo: controlContainer.bottomAnchor),
         ])
 
-        let titleStack = UIStackView(arrangedSubviews: [iconImageView, titleLabel])
-        titleStack.axis = .horizontal
-        titleStack.alignment = .center
-        titleStack.spacing = 12
-
-        rowStack.addArrangedSubview(titleStack)
+        rowStack.addArrangedSubview(titleContentView)
         rowStack.addArrangedSubview(controlContainer)
         rowStack.spacing = 12
         rowStack.translatesAutoresizingMaskIntoConstraints = false
