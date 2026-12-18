@@ -91,8 +91,11 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
 - Fullscreen is a public `UIViewController` presentation that reparents the
   same host/rendering surface and restores its original constraints on exit.
   A custom UIKit animator maps the inline view's corners into the transition
-  container to expand/rotate the live player and reverse the transition on exit.
-  Reduce Motion uses a short crossfade instead.
+  container and uses a black clipping wrapper with uniform video scaling (based
+  on `naturalSize`, defaulting to 16:9) and pre-sized target host bounds. On exit,
+  the host is restored into its inline container synchronously before completing
+  the transition, preventing aspect-ratio squash and post-rotation Metal drawable
+  resize flashes. Reduce Motion uses a short crossfade instead.
   The AppDelegate orientation hook returns landscape only while this window
   contains that fullscreen controller and it is not being dismissed, allowing
   the returning page to rotate during dismissal. No UIDevice orientation

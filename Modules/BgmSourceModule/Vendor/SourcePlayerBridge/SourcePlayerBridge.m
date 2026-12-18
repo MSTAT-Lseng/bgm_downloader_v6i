@@ -265,7 +265,16 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 - (void)reconcilePlayback;
 - (void)restoreInlineHost;
 - (void)fullscreenVisibilityChanged:(BOOL)visible;
+- (void)hideControls;
+- (void)updateControlsForFullscreen:(BOOL)fullscreen;
+- (void)refreshVideoRenderer;
 @end
+
+static CGSize BGMSizeAspectFit(CGSize content, CGSize container) {
+    if (content.width <= 0 || content.height <= 0 || container.width <= 0 || container.height <= 0) return container;
+    CGFloat scale = MIN(container.width / content.width, container.height / content.height);
+    return CGSizeMake(content.width * scale, content.height * scale);
+}
 
 @interface BGMSourceFullscreenAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic, weak) BGMSourcePlayerHost *host;
@@ -310,42 +319,126 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
     CGPoint horizontal = [inlineParent convertPoint:CGPointMake(CGRectGetMaxX(inlineRect), CGRectGetMinY(inlineRect)) toView:container];
     CGPoint vertical = [inlineParent convertPoint:CGPointMake(CGRectGetMinX(inlineRect), CGRectGetMaxY(inlineRect)) toView:container];
     CGPoint inlineCenter = CGPointMake((horizontal.x + vertical.x) / 2, (horizontal.y + vertical.y) / 2);
-    CGSize size = playerView.bounds.size;
-    BOOL hasInlineTarget = inlineParent.window && size.width > 0 && size.height > 0
-        && inlineRect.size.width > 0 && inlineRect.size.height > 0;
-    CGAffineTransform inlineTransform = hasInlineTarget ? CGAffineTransformMake(
-        (horizontal.x - origin.x) / size.width, (horizontal.y - origin.y) / size.width,
-        (vertical.x - origin.x) / size.height, (vertical.y - origin.y) / size.height, 0, 0) : fullscreenTransform;
-    BOOL fadeOnly = UIAccessibilityIsReduceMotionEnabled() || !hasInlineTarget;
+    CGSize fullscreenSize = playerView.bounds.size;
+    CGFloat inlineWidth = hypot(horizontal.x - origin.x, horizontal.y - origin.y);
+    CGFloat inlineHeight = hypot(vertical.x - origin.x, vertical.y - origin.y);
+    BOOL hasInlineTarget = inlineParent.window && fullscreenSize.width > 0 && fullscreenSize.height > 0
+        && inlineWidth > 0 && inlineHeight > 0 && inlineRect.size.width > 0 && inlineRect.size.height > 0;
+    BOOL fadeOnly = UIAccessibilityIsReduceMotionEnabled() || !hasInlineTarget || !self.host;
     UIView *dimmingView = [[UIView alloc] initWithFrame:container.bounds];
     dimmingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     dimmingView.backgroundColor = UIColor.blackColor;
     dimmingView.alpha = self.presenting ? 0 : 1;
     [container insertSubview:dimmingView belowSubview:playerView];
-    if (self.presenting) {
-        if (fadeOnly) playerView.alpha = 0;
-        else {
-            playerView.transform = inlineTransform;
-            playerView.center = inlineCenter;
-        }
+    if (fadeOnly) {
+        if (self.presenting) playerView.alpha = 0;
+        [UIView animateWithDuration:[self transitionDuration:context] delay:0
+            options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
+            animations:^{
+                dimmingView.alpha = self.presenting ? 1 : 0;
+                playerView.alpha = self.presenting ? 1 : 0;
+            } completion:^(BOOL finished) {
+                BOOL completed = !context.transitionWasCancelled;
+                [UIView performWithoutAnimation:^{
+                    if (!self.presenting && completed) [self.host restoreInlineHost];
+                    [dimmingView removeFromSuperview];
+                    if (!self.presenting && completed) [playerView removeFromSuperview];
+                    playerView.alpha = 1;
+                    if (self.presenting && !completed) [self.host restoreInlineHost];
+                }];
+                [context completeTransition:completed];
+            }];
+        return;
     }
+
+    // Use a black clipping wrapper with uniform video scaling and pre-sized target
+    // bounds so the video never squashes mid-transition or resizes its Metal drawable
+    // after landing in portrait.
+    CGAffineTransform inlineRotation = CGAffineTransformMake(
+        (horizontal.x - origin.x) / inlineWidth, (horizontal.y - origin.y) / inlineWidth,
+        (vertical.x - origin.x) / inlineHeight, (vertical.y - origin.y) / inlineHeight, 0, 0);
+    CGSize videoSize = self.host.player.naturalSize;
+    if (videoSize.width <= 0 || videoSize.height <= 0 || !isfinite(videoSize.width) || !isfinite(videoSize.height)) {
+        videoSize = CGSizeMake(16, 9);
+    }
+    CGSize fitFullscreen = BGMSizeAspectFit(videoSize, fullscreenSize);
+    CGSize fitInline = BGMSizeAspectFit(videoSize, inlineRect.size);
+    CGFloat inlineToFullscreenScale = (fitFullscreen.width > 0 && fitInline.width > 0)
+        ? (fitInline.width / fitFullscreen.width)
+        : MIN(inlineRect.size.width / fullscreenSize.width, inlineRect.size.height / fullscreenSize.height);
+    if (!isfinite(inlineToFullscreenScale) || inlineToFullscreenScale <= 0) inlineToFullscreenScale = 1;
+
+    UIView *clipView = [[UIView alloc] init];
+    clipView.backgroundColor = UIColor.blackColor;
+    clipView.clipsToBounds = YES;
+    [container insertSubview:clipView aboveSubview:playerView];
+
+    BGMSourcePlayerHost *host = self.host;
+    [host hideControls];
+    if (!self.presenting) [host updateControlsForFullscreen:NO];
+    [NSLayoutConstraint deactivateConstraints:host.fullscreenConstraints];
+    [host removeFromSuperview];
+    host.translatesAutoresizingMaskIntoConstraints = YES;
+    host.autoresizingMask = UIViewAutoresizingNone;
+    host.transform = CGAffineTransformIdentity;
+    playerView.hidden = YES;
+
+    CGSize targetHostSize = self.presenting ? fullscreenSize : inlineRect.size;
+    host.bounds = CGRectMake(0, 0, targetHostSize.width, targetHostSize.height);
+    [clipView addSubview:host];
+    [host layoutIfNeeded];
+    [host refreshVideoRenderer];
+
+    CGFloat initialHostScale = self.presenting ? inlineToFullscreenScale : (1.0 / inlineToFullscreenScale);
+    if (self.presenting) {
+        clipView.bounds = CGRectMake(0, 0, inlineWidth, inlineHeight);
+        clipView.center = inlineCenter;
+        clipView.transform = inlineRotation;
+        host.center = CGPointMake(inlineWidth / 2, inlineHeight / 2);
+    } else {
+        clipView.bounds = CGRectMake(0, 0, fullscreenSize.width, fullscreenSize.height);
+        clipView.center = fullscreenCenter;
+        clipView.transform = fullscreenTransform;
+        host.center = CGPointMake(fullscreenSize.width / 2, fullscreenSize.height / 2);
+    }
+    host.transform = CGAffineTransformMakeScale(initialHostScale, initialHostScale);
+
     [UIView animateWithDuration:[self transitionDuration:context] delay:0
         options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
         animations:^{
             dimmingView.alpha = self.presenting ? 1 : 0;
-            if (fadeOnly) playerView.alpha = self.presenting ? 1 : 0;
-            else {
-                playerView.transform = self.presenting ? fullscreenTransform : inlineTransform;
-                playerView.center = self.presenting ? fullscreenCenter : inlineCenter;
+            if (self.presenting) {
+                clipView.bounds = CGRectMake(0, 0, fullscreenSize.width, fullscreenSize.height);
+                clipView.center = fullscreenCenter;
+                clipView.transform = fullscreenTransform;
+                host.center = CGPointMake(fullscreenSize.width / 2, fullscreenSize.height / 2);
+            } else {
+                clipView.bounds = CGRectMake(0, 0, inlineWidth, inlineHeight);
+                clipView.center = inlineCenter;
+                clipView.transform = inlineRotation;
+                host.center = CGPointMake(inlineWidth / 2, inlineHeight / 2);
             }
+            host.transform = CGAffineTransformIdentity;
         } completion:^(BOOL finished) {
             BOOL completed = !context.transitionWasCancelled;
-            [dimmingView removeFromSuperview];
-            if (!self.presenting && completed) [playerView removeFromSuperview];
-            playerView.transform = fullscreenTransform;
-            playerView.center = fullscreenCenter;
-            playerView.alpha = 1;
-            if (self.presenting && !completed) [self.host restoreInlineHost];
+            [UIView performWithoutAnimation:^{
+                if ((self.presenting && completed) || (!self.presenting && !completed)) {
+                    [host removeFromSuperview];
+                    host.transform = CGAffineTransformIdentity;
+                    host.translatesAutoresizingMaskIntoConstraints = NO;
+                    [playerView addSubview:host];
+                    [NSLayoutConstraint activateConstraints:host.fullscreenConstraints];
+                    if (!self.presenting) [host updateControlsForFullscreen:YES];
+                    [playerView layoutIfNeeded];
+                    [host refreshVideoRenderer];
+                } else {
+                    [host restoreInlineHost];
+                }
+                playerView.hidden = NO;
+                [clipView removeFromSuperview];
+                [dimmingView removeFromSuperview];
+                if (!self.presenting && completed) [playerView removeFromSuperview];
+            }];
             [context completeTransition:completed];
         }];
 }
@@ -1642,6 +1735,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self reconcilePlayback];
 }
 
+- (void)refreshVideoRenderer {
+    id<FSVideoRenderingProtocol> renderer = (id<FSVideoRenderingProtocol>)self.player.view;
+    if ([renderer respondsToSelector:@selector(setNeedsRefreshCurrentPic)]) [renderer setNeedsRefreshCurrentPic];
+}
+
 - (void)recoverDecoderIfNeeded {
     FSPlayer *player = self.player;
     if (!self.needsDecoderRecovery || !player.isPreparedToPlay || self.finished) return;
@@ -1657,8 +1755,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             [self reportFailure:@"无法恢复视频解码，请重试" errorCode:@"DECODER_RECOVERY" player:player];
         }
     }
-    id<FSVideoRenderingProtocol> renderer = (id<FSVideoRenderingProtocol>)player.view;
-    if ([renderer respondsToSelector:@selector(setNeedsRefreshCurrentPic)]) [renderer setNeedsRefreshCurrentPic];
+    [self refreshVideoRenderer];
 }
 
 - (void)audioInterruption:(NSNotification *)notification {
@@ -1710,8 +1807,12 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.fullscreenTransition = YES;
         __weak typeof(self) weakSelf = self;
         [controller dismissViewControllerAnimated:animated completion:^{
-            [weakSelf restoreInlineHost];
-            [UIViewController attemptRotationToDeviceOrientation];
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            [self restoreInlineHost];
+            if (UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation)) {
+                [UIViewController attemptRotationToDeviceOrientation];
+            }
         }];
         return;
     }
@@ -1777,11 +1878,13 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [NSLayoutConstraint deactivateConstraints:self.fullscreenConstraints];
     self.fullscreenConstraints = nil;
     [self removeFromSuperview];
+    self.transform = CGAffineTransformIdentity;
     self.translatesAutoresizingMaskIntoConstraints = self.inlineTranslatesMask;
     self.frame = self.inlineFrame;
     if (parent) {
         [parent insertSubview:self atIndex:MIN(self.inlineIndex, parent.subviews.count)];
         [NSLayoutConstraint activateConstraints:self.inlineConstraints];
+        [parent layoutIfNeeded];
     }
     controller.host = nil;
     self.fullscreenController = nil;
