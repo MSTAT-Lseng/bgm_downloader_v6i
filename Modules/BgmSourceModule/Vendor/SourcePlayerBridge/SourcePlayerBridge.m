@@ -244,6 +244,9 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIView *statusOverlay;
+@property (nonatomic, strong) UIImageView *statusImageView;
+@property (nonatomic, strong) NSLayoutConstraint *statusImageWidth;
+@property (nonatomic, strong) NSLayoutConstraint *statusImageHeight;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic, strong) UIButton *retryButton;
@@ -716,6 +719,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     BOOL landscape = UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation);
     if (self.speedButton.hidden == !landscape) return;
     self.titleLabel.font = [UIFont preferredFontForTextStyle:landscape ? UIFontTextStyleSubheadline : UIFontTextStyleFootnote];
+    CGFloat statusImageSize = landscape ? 172 : 124;
+    self.statusImageWidth.constant = statusImageSize;
+    self.statusImageHeight.constant = statusImageSize;
     self.speedMinimumWidth.active = NO;
     self.speedCollapsedWidth.active = NO;
     self.speedButton.hidden = !landscape;
@@ -1047,6 +1053,16 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.statusOverlay.translatesAutoresizingMaskIntoConstraints = NO;
     self.statusOverlay.hidden = YES;
     [self addSubview:self.statusOverlay];
+    self.statusImageView = [[UIImageView alloc] init];
+    self.statusImageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.statusImageView.clipsToBounds = YES;
+    self.statusImageView.hidden = YES;
+    self.statusImageView.isAccessibilityElement = NO;
+    self.statusImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusImageWidth = [self.statusImageView.widthAnchor constraintEqualToConstant:124];
+    self.statusImageHeight = [self.statusImageView.heightAnchor constraintEqualToConstant:124];
+    self.statusImageWidth.active = YES;
+    self.statusImageHeight.active = YES;
     self.statusSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.statusSpinner.color = UIColor.whiteColor;
     self.statusSpinner.isAccessibilityElement = NO;
@@ -1064,10 +1080,10 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.retryButton.widthAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
     [self.retryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [self.retryButton addTarget:self action:@selector(retryStatus) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusSpinner, self.statusLabel, self.retryButton]];
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusImageView, self.statusSpinner, self.statusLabel, self.retryButton]];
     content.axis = UILayoutConstraintAxisVertical;
     content.alignment = UIStackViewAlignmentCenter;
-    content.spacing = 8;
+    content.spacing = 6;
     content.translatesAutoresizingMaskIntoConstraints = NO;
     // Long error messages and accessibility text can scroll within the video instead of pushing the episode grid.
     UIScrollView *scroll = [[UIScrollView alloc] init];
@@ -1086,8 +1102,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self.statusOverlay.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.leadingAnchor constant:16],
         [scroll.trailingAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [scroll.topAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.topAnchor constant:8],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.bottomAnchor constant:-8],
+        [scroll.topAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.topAnchor constant:4],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.bottomAnchor constant:-4],
         [body.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [body.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [body.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
@@ -1103,16 +1119,20 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     ]];
 }
 
-- (void)setStatus:(NSString *)message loading:(BOOL)loading canRetry:(BOOL)canRetry {
+- (void)setStatus:(NSString *)message image:(UIImage *)image loading:(BOOL)loading canRetry:(BOOL)canRetry {
+    BOOL visible = message.length > 0 || image != nil;
     BOOL changed = ![self.statusLabel.text isEqualToString:message];
     self.statusLabel.text = message;
-    self.statusOverlay.hidden = message.length == 0;
-    if (message.length) {
+    self.statusLabel.hidden = message.length == 0;
+    self.statusImageView.image = image;
+    self.statusImageView.hidden = image == nil;
+    self.statusOverlay.hidden = !visible;
+    if (visible) {
         [self endTemporaryDoubleSpeed];
         [self cancelPlayerPanGesture];
     }
     self.retryButton.hidden = !canRetry;
-    if (loading && message.length) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
+    if (loading && visible) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
     [self refreshControls];
     [self showControls];
     if (changed && message.length) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
@@ -1175,7 +1195,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         __weak typeof(self) weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (self && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(@"视频请求头格式无效");
+            if (self && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(@"视频请求头格式无效", @"INVALID_HEADERS");
         });
         [self refreshControls];
         return;
@@ -1191,7 +1211,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         __weak typeof(self) weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (self && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(@"无法创建视频播放器，请重试");
+            if (self && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(@"无法创建视频播放器，请重试", @"PLAYER_INIT");
         });
         [self refreshControls];
         return;
@@ -1283,8 +1303,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
                 [self refreshControls];
                 if (fatalDecoderError || [note.userInfo[FSPlayerDidFinishReasonUserInfoKey] integerValue] == FSFinishReasonPlaybackError) {
                     NSNumber *code = note.userInfo[@"code"];
+                    NSString *errorCode = code ? code.stringValue : (fatalDecoderError ? @"DECODER_FATAL" : @"PLAYBACK_ERROR");
                     NSString *message = code ? [NSString stringWithFormat:@"视频播放失败（错误码 %@）", code] : @"视频播放失败，请重试";
-                    [self reportFailure:message player:current];
+                    [self reportFailure:message errorCode:errorCode player:current];
                 }
                 return;
             }
@@ -1300,13 +1321,13 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [NSRunLoop.mainRunLoop addTimer:self.progressTimer forMode:NSRunLoopCommonModes];
 }
 
-- (void)reportFailure:(NSString *)message player:(FSPlayer *)player {
+- (void)reportFailure:(NSString *)message errorCode:(NSString *)errorCode player:(FSPlayer *)player {
     NSUInteger generation = self.playbackGeneration;
     __weak typeof(self) weakSelf = self;
     __weak FSPlayer *weakPlayer = player;
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
-        if (self && weakPlayer && self.player == weakPlayer && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(message);
+        if (self && weakPlayer && self.player == weakPlayer && self.playbackGeneration == generation && self.failureHandler) self.failureHandler(message, errorCode);
     });
 }
 
@@ -1347,7 +1368,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             }
             if (!activated) {
                 self.wantsPlayback = NO;
-                [self reportFailure:@"无法启用音频播放，请重试" player:player];
+                NSString *errorCode = error ? [NSString stringWithFormat:@"%ld", (long)error.code] : @"AUDIO_SESSION";
+                [self reportFailure:@"无法启用音频播放，请重试" errorCode:errorCode player:player];
             } else {
                 self.audioSessionActive = YES;
                 [self logPlaybackEvent:@"play begin"];
@@ -1632,7 +1654,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self logPlaybackEvent:[NSString stringWithFormat:@"foreground video decoder recovery accepted=%d", recovered]];
         if (!recovered) {
             self.wantsPlayback = NO;
-            [self reportFailure:@"无法恢复视频解码，请重试" player:player];
+            [self reportFailure:@"无法恢复视频解码，请重试" errorCode:@"DECODER_RECOVERY" player:player];
         }
     }
     id<FSVideoRenderingProtocol> renderer = (id<FSVideoRenderingProtocol>)player.view;

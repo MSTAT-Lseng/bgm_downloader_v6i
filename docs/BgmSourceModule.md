@@ -31,7 +31,8 @@ Manages installed `.zip` search source modules on device:
   - `SourceManagementViewController.swift` — Entry view controller for the `源` tab (import menu, drag-to-reorder mode, swipe actions, empty state).
   - `SourceDetailViewController.swift` — Inset-grouped detail controller for inspecting metadata, triggering Cookie verification, checking updates, clearing persistent storage, or uninstalling.
   - `SourceWatchViewController.swift` — Bottom-sheet source selection with cached icons, per-source sessions and inline results, a keyboard-aware bottom search field, result selection callback, and verification/retry flow.
-  - `SourcePlaybackViewController.swift` — Independent screen combining a fixed native player, line selection, and a dense episode collection grid, with stream resolution and cookie verification/retry flow.
+  - `SourcePlaybackViewController.swift` — Independent screen combining a fixed native player, line selection, and a dense episode collection grid, with stream resolution, bundled select-episode/load-failed player status illustrations, and cookie verification/retry flow.
+  - `Resources/` — Bundled player status images (`player_select_episode.png`, `player_load_failed.png`) loaded via `Bundle.module`.
   - `SourceNativePlayerView.swift` — Internal native player view backed by the Objective-C `SourcePlayerBridge` adapter and official FSPlayer binary package. `SourceNativePlayerOrientation.supportedInterfaceOrientations(for:)` exposes the orientation hook used by the App delegate for the fullscreen controller.
   - `SourceBrowserViewController.swift` — Isolated WebKit fallback for source capabilities that explicitly request browser navigation, preserving HTTP request method, headers, body, and per-source cookies.
 - `Modules/BgmSourceModule/Tests/BgmSourceModuleTests/` — Install, reorder, toggle, storage cleanup, uninstall, and signed remote YAML update tests.

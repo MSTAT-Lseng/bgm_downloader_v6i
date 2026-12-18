@@ -5,7 +5,7 @@ import UIKit
 
 /// Native playback controls backed by FSPlayer's FFmpeg engine.
 final class SourceNativePlayerView: UIView {
-    var onFailure: ((String) -> Void)?
+    var onFailure: ((String, String?) -> Void)?
     var onRetry: (() -> Void)?
 
     private let host = BGMSourcePlayerHost(frame: .zero)
@@ -21,8 +21,8 @@ final class SourceNativePlayerView: UIView {
             host.topAnchor.constraint(equalTo: topAnchor),
             host.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        host.failureHandler = { [weak self] message in
-            self?.onFailure?(message)
+        host.failureHandler = { [weak self] message, errorCode in
+            self?.onFailure?(message, errorCode)
         }
         host.retryHandler = { [weak self] in
             self?.onRetry?()
@@ -46,8 +46,8 @@ final class SourceNativePlayerView: UIView {
         host.stop()
     }
 
-    func showStatus(_ message: String?, loading: Bool, canRetry: Bool) {
-        host.setStatus(message, loading: loading, canRetry: canRetry)
+    func showStatus(_ message: String?, image: UIImage? = nil, loading: Bool, canRetry: Bool) {
+        host.setStatus(message, image: image, loading: loading, canRetry: canRetry)
     }
 
     func setVisible(_ visible: Bool) {

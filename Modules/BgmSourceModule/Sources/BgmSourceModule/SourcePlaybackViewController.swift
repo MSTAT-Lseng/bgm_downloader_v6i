@@ -15,6 +15,9 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         let episodes: [SourceEpisode]
     }
 
+    private static let selectEpisodeImage: UIImage? = loadBundledImage(named: "player_select_episode")
+    private static let loadFailedImage: UIImage? = loadBundledImage(named: "player_load_failed")
+
     private let session: SourceParserSession
     private let item: SourceSearchItem
     private let playerView = SourceNativePlayerView()
@@ -59,14 +62,15 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         }
         configureViews()
         playerView.onRetry = { [weak self] in self?.retry() }
-        playerView.onFailure = { [weak self] message in
+        playerView.onFailure = { [weak self] message, errorCode in
             guard let self, !self.hasLeft else { return }
             self.playerView.stop()
             if let selected = self.selectedEpisode { self.retryOperation = .episode(selected) }
             self.selectedEpisode = nil
             self.collectionView.reloadData()
-            self.showStatus("播放失败：\(message)", canRetry: true)
-            BgmSourceModule.logger.e("Native playback failed: \(message)")
+            let code = (errorCode?.isEmpty == false ? errorCode : nil) ?? "UNKNOWN"
+            self.showFailure(code: code)
+            BgmSourceModule.logger.e("Native playback failed [\(code)]: \(message)")
         }
         run(.catalog)
     }
@@ -228,8 +232,52 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
 
     @objc private func retry() { run(retryOperation) }
 
-    private func showStatus(_ text: String?, canRetry: Bool = false, loading: Bool = false) {
-        playerView.showStatus(text, loading: loading, canRetry: canRetry)
+    private func showStatus(_ text: String?, image: UIImage? = nil, canRetry: Bool = false, loading: Bool = false) {
+        playerView.showStatus(text, image: image, loading: loading, canRetry: canRetry)
+    }
+
+    private func showFailure(code: String) {
+        showStatus("加载失败了 (\(code))", image: Self.loadFailedImage, canRetry: true)
+    }
+
+    private static func loadBundledImage(named name: String) -> UIImage? {
+        if let image = UIImage(named: "\(name).png", in: .module, compatibleWith: nil) {
+            return image
+        }
+        guard let url = Bundle.module.url(forResource: name, withExtension: "png") else {
+            return nil
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private static func failureCode(for error: Error) -> String {
+        if let parserError = error as? SourceParserError {
+            switch parserError {
+            case .networkFailure: return "NETWORK_ERROR"
+            case .httpRequestLimitExceeded: return "HTTP_LIMIT"
+            case .scriptExecutionFailed: return "SCRIPT_ERROR"
+            case .invalidScriptOutput: return "INVALID_OUTPUT"
+            case .invalidRequestConfiguration: return "INVALID_REQUEST"
+            case .featureNotConfigured: return "UNSUPPORTED_FEATURE"
+            case .cookieVerificationNotConfigured: return "COOKIE_UNCONFIGURED"
+            case .storageFailure: return "STORAGE_ERROR"
+            default: return "PARSER_ERROR"
+            }
+        }
+        if let moduleError = error as? SourceModuleError {
+            switch moduleError {
+            case .parserError(let underlying):
+                return failureCode(for: underlying)
+            case .networkFailure:
+                return "NETWORK_ERROR"
+            case .invalidURL:
+                return "INVALID_URL"
+            default:
+                return "SOURCE_ERROR"
+            }
+        }
+        let nsError = error as NSError
+        return "\(nsError.code)"
     }
 
     private func run(_ operation: Operation, allowsVerification: Bool = true) {
@@ -278,9 +326,11 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                             }
                         }
                         self.collectionView.reloadData()
-                        self.showStatus(self.sections.isEmpty
-                            ? "该搜索源未返回剧集，请返回选择其他结果或搜索源。"
-                            : nil)
+                        if self.sections.isEmpty {
+                            self.showStatus("该搜索源未返回剧集，请返回选择其他结果或搜索源。")
+                        } else {
+                            self.showStatus("播放器将在用户选集后进行加载", image: Self.selectEpisodeImage)
+                        }
                     case .openInBrowser(let action):
                         self.showBrowser(action, title: self.item.title)
                     case .requiresCookieVerification(let challenge):
@@ -294,7 +344,8 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                     switch outcome {
                     case .stream(let stream):
                         guard let scheme = stream.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
-                            self.showStatus("该搜索源返回了不支持的视频链接，请选择其他线路。", canRetry: true)
+                            BgmSourceModule.logger.w("Unsupported video URL scheme: \(stream.url.absoluteString)")
+                            self.showFailure(code: "UNSUPPORTED_URL")
                             return
                         }
                         var headers = stream.headers
@@ -322,7 +373,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             } catch {
                 guard !Task.isCancelled, self.operationID == id, !self.hasLeft else { return }
                 BgmSourceModule.logger.e("Playback source operation failed", error: error)
-                self.showStatus(error.localizedDescription, canRetry: true)
+                self.showFailure(code: Self.failureCode(for: error))
             }
         }
     }

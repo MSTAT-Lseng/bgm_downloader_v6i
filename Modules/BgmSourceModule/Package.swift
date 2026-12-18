@@ -28,6 +28,9 @@ let package = Package(
                 "BgmLogger",
                 "BgmSourceParser",
                 "SourcePlayerBridge",
+            ],
+            resources: [
+                .process("Resources"),
             ]
         ),
         .testTarget(
