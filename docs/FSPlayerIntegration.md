@@ -26,6 +26,11 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
 - A common-run-loop timer updates progress every 250 ms. Duration must be
   positive and finite before seeking is enabled. Player notifications and
   delayed callbacks are checked against both player identity and generation.
+- The scrubber is a custom-drawn `UIControl` with a 44-point touch region,
+  touch preview/commit/cancellation, and VoiceOver adjustment. Source loading,
+  resolution, failure, and retry feedback belongs to an overlay inside the host,
+  so it follows fullscreen reparenting without resizing the episode collection.
+  The title bar background reaches the host edges; its text respects safe areas.
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns
   interruption, route-loss, visibility, and foreground policy. Resume requires
   retained user play intent, a visible player, an active app, and no active
@@ -34,9 +39,13 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   returning from a browser or foreground transition.
 - Fullscreen is a public `UIViewController` presentation that reparents the
   same host/rendering surface and restores its original constraints on exit.
+  A custom UIKit animator maps the inline view's corners into the transition
+  container to expand/rotate the live player and reverse the transition on exit.
+  Reduce Motion uses a short crossfade instead.
   The AppDelegate orientation hook returns landscape only while this window
-  contains that fullscreen controller. No UIDevice orientation mutation,
-  swizzling, or private rotation APIs are used.
+  contains that fullscreen controller and it is not being dismissed, allowing
+  the returning page to rotate during dismissal. No UIDevice orientation
+  mutation, swizzling, or private rotation APIs are used.
 - Replacing or stopping playback removes per-player observers, invalidates
   timers and callback generations, removes the rendering view, and calls
   `shutdown`. Stop also exits fullscreen, including a pending presentation.

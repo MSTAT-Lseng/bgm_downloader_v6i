@@ -18,11 +18,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private let session: SourceParserSession
     private let item: SourceSearchItem
     private let playerView = SourceNativePlayerView()
-    private let statusLabel = UILabel()
-    private let spinner = UIActivityIndicatorView(style: .medium)
-    private let retryButton = UIButton(type: .system)
-    private let feedback = UIStackView()
-    private var collectionTopConstraint: NSLayoutConstraint?
     private var sections: [EpisodeSection] = []
     private var selectedEpisode: IndexPath?
     private var pendingEpisode: IndexPath?
@@ -63,6 +58,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             )
         }
         configureViews()
+        playerView.onRetry = { [weak self] in self?.retry() }
         playerView.onFailure = { [weak self] message in
             guard let self, !self.hasLeft else { return }
             self.playerView.stop()
@@ -108,22 +104,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     }
 
     private func configureViews() {
-        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
-        statusLabel.adjustsFontForContentSizeCategory = true
-        statusLabel.textColor = .secondaryLabel
-        statusLabel.numberOfLines = 0
-        retryButton.setTitle("重试", for: .normal)
-        retryButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
-        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        retryButton.addTarget(self, action: #selector(retry), for: .touchUpInside)
-        for subview in [spinner, statusLabel, retryButton] {
-            feedback.addArrangedSubview(subview)
-        }
-        feedback.alignment = .center
-        feedback.spacing = 12
-        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
         collectionView.backgroundColor = .systemGroupedBackground
         collectionView.contentInsetAdjustmentBehavior = .never
         // Add scrollable space after the final episode while keeping the grid edge-to-edge.
@@ -136,25 +116,20 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
             withReuseIdentifier: EpisodeHeader.reuseIdentifier
         )
-        for subview in [playerView, feedback, collectionView] {
+        for subview in [playerView, collectionView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
         // Keep episode controls reachable in short windows without distorting the video itself.
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
         aspect.priority = .defaultHigh
-        let collectionTop = collectionView.topAnchor.constraint(equalTo: feedback.bottomAnchor)
-        collectionTopConstraint = collectionTop
         NSLayoutConstraint.activate([
             playerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             playerView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
             aspect,
-            feedback.topAnchor.constraint(equalTo: playerView.bottomAnchor, constant: 12),
-            feedback.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            feedback.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            collectionTop,
+            collectionView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -254,15 +229,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     @objc private func retry() { run(retryOperation) }
 
     private func showStatus(_ text: String?, canRetry: Bool = false, loading: Bool = false) {
-        statusLabel.text = text
-        retryButton.isHidden = !canRetry
-        if loading { spinner.startAnimating() } else { spinner.stopAnimating() }
-        feedback.isHidden = text == nil
-        collectionTopConstraint?.isActive = false
-        collectionTopConstraint = collectionView.topAnchor.constraint(
-            equalTo: text == nil ? playerView.bottomAnchor : feedback.bottomAnchor
-        )
-        collectionTopConstraint?.isActive = true
+        playerView.showStatus(text, loading: loading, canRetry: canRetry)
     }
 
     private func run(_ operation: Operation, allowsVerification: Bool = true) {
@@ -286,7 +253,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             defer {
                 if self.operationID == id {
                     self.pendingEpisode = nil
-                    self.spinner.stopAnimating()
                     self.collectionView.reloadData()
                 }
             }

@@ -3,6 +3,93 @@
 @import AVFAudio;
 #import <math.h>
 
+/// A slim video scrubber with a full-height hit region and adjustable accessibility support.
+@interface BGMSourceSeekBar : UIControl
+@property (nonatomic) float value;
+@property (nonatomic, getter=isScrubbing) BOOL scrubbing;
+@end
+
+@implementation BGMSourceSeekBar
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = UIColor.clearColor;
+        self.opaque = NO;
+        self.tintColor = UIColor.whiteColor;
+        self.isAccessibilityElement = YES;
+        self.accessibilityTraits = UIAccessibilityTraitAdjustable;
+        [self setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    }
+    return self;
+}
+- (CGSize)intrinsicContentSize { return CGSizeMake(80, 44); }
+- (void)setValue:(float)value {
+    _value = isfinite(value) ? fmaxf(0, fminf(1, value)) : 0;
+    [self setNeedsDisplay];
+}
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    self.accessibilityTraits = UIAccessibilityTraitAdjustable | (enabled ? 0 : UIAccessibilityTraitNotEnabled);
+    [self setNeedsDisplay];
+}
+- (void)tintColorDidChange { [super tintColorDidChange]; [self setNeedsDisplay]; }
+- (void)drawRect:(CGRect)rect {
+    CGFloat inset = 7;
+    CGFloat width = MAX(0, CGRectGetWidth(self.bounds) - inset * 2);
+    CGFloat height = self.isScrubbing ? 5 : 3;
+    CGFloat centerY = CGRectGetMidY(self.bounds);
+    CGRect track = CGRectMake(inset, centerY - height / 2, width, height);
+    [[UIColor.whiteColor colorWithAlphaComponent:self.enabled ? 0.3 : 0.15] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:track cornerRadius:height / 2] fill];
+    CGFloat progress = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? 1 - self.value : self.value;
+    CGFloat thumbX = inset + width * progress;
+    CGRect fill = track;
+    fill.origin.x = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? thumbX : inset;
+    fill.size.width = width * self.value;
+    [[self.tintColor colorWithAlphaComponent:self.enabled ? 1 : 0.4] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:fill cornerRadius:height / 2] fill];
+    CGFloat radius = self.isScrubbing ? 7 : 4;
+    if (self.enabled) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(thumbX - radius, centerY - radius, radius * 2, radius * 2)] fill];
+}
+- (void)updateTouch:(UITouch *)touch {
+    CGFloat width = CGRectGetWidth(self.bounds) - 14;
+    if (width <= 0) return;
+    float value = (float)(([touch locationInView:self].x - 7) / width);
+    self.value = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? 1 - value : value;
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+- (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (!self.enabled) return NO;
+    self.scrubbing = YES;
+    [self sendActionsForControlEvents:UIControlEventTouchDown];
+    [self updateTouch:touch];
+    return YES;
+}
+- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    [self updateTouch:touch];
+    return YES;
+}
+- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
+    if (touch) [self updateTouch:touch];
+    self.scrubbing = NO;
+    [self sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [self setNeedsDisplay];
+}
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    [super cancelTrackingWithEvent:event];
+    self.scrubbing = NO;
+    [self sendActionsForControlEvents:UIControlEventTouchCancel];
+    [self setNeedsDisplay];
+}
+- (void)adjustValue:(float)delta {
+    if (!self.enabled) return;
+    self.value += delta;
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+- (void)accessibilityIncrement { [self adjustValue:0.05]; }
+- (void)accessibilityDecrement { [self adjustValue:-0.05]; }
+@end
+
 @class BGMSourceFullscreenController;
 
 @interface BGMSourcePlayerHost () <UIGestureRecognizerDelegate>
@@ -23,12 +110,17 @@
 @property (nonatomic) BOOL pendingFullscreenExit;
 @property (nonatomic) BOOL audioSessionActive;
 @property (nonatomic, strong) UIView *renderContainer;
+@property (nonatomic, strong) UIView *titleBar;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIButton *fullscreenButton;
-@property (nonatomic, strong) UISlider *seekSlider;
+@property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UIView *statusOverlay;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
+@property (nonatomic, strong) UIButton *retryButton;
 @property (nonatomic, strong) UIView *controlBar;
 @property (nonatomic, strong) BGMSourceFullscreenController *fullscreenController;
 @property (nonatomic, weak) UIView *inlineSuperview;
@@ -42,8 +134,88 @@
 - (void)fullscreenVisibilityChanged:(BOOL)visible;
 @end
 
-@interface BGMSourceFullscreenController : UIViewController
+@interface BGMSourceFullscreenAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic, weak) BGMSourcePlayerHost *host;
+@property (nonatomic) BOOL presenting;
+@end
+
+@interface BGMSourceFullscreenController : UIViewController <UIViewControllerTransitioningDelegate>
+@property (nonatomic, weak) BGMSourcePlayerHost *host;
+@end
+
+@implementation BGMSourceFullscreenAnimator
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)transitionContext {
+    if (!transitionContext.isAnimated) return 0;
+    return UIAccessibilityIsReduceMotionEnabled() ? 0.2 : 0.5;
+}
+
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+    UIView *container = context.containerView;
+    UIViewController *from = [context viewControllerForKey:UITransitionContextFromViewControllerKey];
+    UIViewController *to = [context viewControllerForKey:UITransitionContextToViewControllerKey];
+    UIView *fromView = [context viewForKey:UITransitionContextFromViewKey] ?: from.view;
+    UIView *toView = [context viewForKey:UITransitionContextToViewKey] ?: to.view;
+    UIView *playerView = self.presenting ? toView : fromView;
+    if (self.presenting) {
+        toView.frame = [context finalFrameForViewController:to];
+        [container addSubview:toView];
+    } else {
+        // UIKit supplies the returning portrait view and its rotation transform.
+        toView.frame = [context finalFrameForViewController:to];
+        [container insertSubview:toView belowSubview:fromView];
+    }
+    [toView layoutIfNeeded];
+    [playerView layoutIfNeeded];
+    CGPoint fullscreenCenter = playerView.center;
+    CGAffineTransform fullscreenTransform = playerView.transform;
+    UIView *inlineParent = self.host.inlineSuperview;
+    [inlineParent layoutIfNeeded];
+    CGRect inlineRect = self.host.inlineFrame;
+    // Map all three corners, preserving UIKit's orientation transform instead of
+    // reducing the portrait player to an axis-aligned rectangle in landscape.
+    CGPoint origin = [inlineParent convertPoint:inlineRect.origin toView:container];
+    CGPoint horizontal = [inlineParent convertPoint:CGPointMake(CGRectGetMaxX(inlineRect), CGRectGetMinY(inlineRect)) toView:container];
+    CGPoint vertical = [inlineParent convertPoint:CGPointMake(CGRectGetMinX(inlineRect), CGRectGetMaxY(inlineRect)) toView:container];
+    CGPoint inlineCenter = CGPointMake((horizontal.x + vertical.x) / 2, (horizontal.y + vertical.y) / 2);
+    CGSize size = playerView.bounds.size;
+    BOOL hasInlineTarget = inlineParent.window && size.width > 0 && size.height > 0
+        && inlineRect.size.width > 0 && inlineRect.size.height > 0;
+    CGAffineTransform inlineTransform = hasInlineTarget ? CGAffineTransformMake(
+        (horizontal.x - origin.x) / size.width, (horizontal.y - origin.y) / size.width,
+        (vertical.x - origin.x) / size.height, (vertical.y - origin.y) / size.height, 0, 0) : fullscreenTransform;
+    BOOL fadeOnly = UIAccessibilityIsReduceMotionEnabled() || !hasInlineTarget;
+    UIView *dimmingView = [[UIView alloc] initWithFrame:container.bounds];
+    dimmingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    dimmingView.backgroundColor = UIColor.blackColor;
+    dimmingView.alpha = self.presenting ? 0 : 1;
+    [container insertSubview:dimmingView belowSubview:playerView];
+    if (self.presenting) {
+        if (fadeOnly) playerView.alpha = 0;
+        else {
+            playerView.transform = inlineTransform;
+            playerView.center = inlineCenter;
+        }
+    }
+    [UIView animateWithDuration:[self transitionDuration:context] delay:0
+        options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
+        animations:^{
+            dimmingView.alpha = self.presenting ? 1 : 0;
+            if (fadeOnly) playerView.alpha = self.presenting ? 1 : 0;
+            else {
+                playerView.transform = self.presenting ? fullscreenTransform : inlineTransform;
+                playerView.center = self.presenting ? fullscreenCenter : inlineCenter;
+            }
+        } completion:^(BOOL finished) {
+            BOOL completed = !context.transitionWasCancelled;
+            [dimmingView removeFromSuperview];
+            if (!self.presenting && completed) [playerView removeFromSuperview];
+            playerView.transform = fullscreenTransform;
+            playerView.center = fullscreenCenter;
+            playerView.alpha = 1;
+            if (self.presenting && !completed) [self.host restoreInlineHost];
+            [context completeTransition:completed];
+        }];
+}
 @end
 
 @implementation BGMSourceFullscreenController
@@ -55,6 +227,21 @@
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation { return UIInterfaceOrientationLandscapeRight; }
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+- (id<UIViewControllerAnimatedTransitioning>)animationControllerForPresentedController:(UIViewController *)presented
+    presentingController:(UIViewController *)presenting sourceController:(UIViewController *)source {
+    BGMSourceFullscreenAnimator *animator = [[BGMSourceFullscreenAnimator alloc] init];
+    animator.host = self.host;
+    animator.presenting = YES;
+    return animator;
+}
+- (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed {
+    BGMSourceFullscreenAnimator *animator = [[BGMSourceFullscreenAnimator alloc] init];
+    animator.host = self.host;
+    animator.presenting = NO;
+    return animator;
+}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.host fullscreenVisibilityChanged:YES];
@@ -157,18 +344,20 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleControls)];
     tap.delegate = self;
     [self addGestureRecognizer:tap];
+    self.titleBar = [[UIView alloc] init];
+    self.titleBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
+    self.titleBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:self.titleBar];
     self.titleLabel = [[UILabel alloc] init];
     self.titleLabel.textColor = UIColor.whiteColor;
     self.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     self.titleLabel.adjustsFontForContentSizeCategory = YES;
     self.titleLabel.numberOfLines = 2;
-    self.titleLabel.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:self.titleLabel];
+    [self.titleBar addSubview:self.titleLabel];
     self.playButton = [self controlWithSymbol:@"play.fill" label:@"播放" action:@selector(togglePlayback)];
     self.fullscreenButton = [self controlWithSymbol:@"arrow.up.left.and.arrow.down.right" label:@"全屏播放" action:@selector(toggleFullscreen)];
-    self.seekSlider = [[UISlider alloc] init];
-    self.seekSlider.tintColor = UIColor.systemBlueColor;
+    self.seekSlider = [[BGMSourceSeekBar alloc] initWithFrame:CGRectZero];
     self.seekSlider.accessibilityLabel = @"播放进度";
     [self.seekSlider.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [self.seekSlider addTarget:self action:@selector(beginSeeking) forControlEvents:UIControlEventTouchDown];
@@ -195,11 +384,16 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.spinner.accessibilityLabel = @"正在缓冲";
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:self.spinner];
+    [self configureStatusOverlay];
     UILayoutGuide *safe = self.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
+        [self.titleBar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [self.titleBar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [self.titleBar.topAnchor constraintEqualToAnchor:self.topAnchor],
         [self.titleLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
         [self.titleLabel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
-        [self.titleLabel.topAnchor constraintEqualToAnchor:safe.topAnchor constant:4],
+        [self.titleLabel.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [self.titleLabel.bottomAnchor constraintEqualToAnchor:self.titleBar.bottomAnchor],
         [self.titleLabel.heightAnchor constraintGreaterThanOrEqualToConstant:44],
         [bar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [bar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
@@ -210,6 +404,81 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     ]];
     [self refreshControls];
 }
+
+- (void)configureStatusOverlay {
+    self.statusOverlay = [[UIView alloc] init];
+    self.statusOverlay.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
+    self.statusOverlay.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusOverlay.hidden = YES;
+    [self addSubview:self.statusOverlay];
+    self.statusSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.statusSpinner.color = UIColor.whiteColor;
+    self.statusSpinner.isAccessibilityElement = NO;
+    self.statusLabel = [[UILabel alloc] init];
+    self.statusLabel.textColor = UIColor.whiteColor;
+    self.statusLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.statusLabel.adjustsFontForContentSizeCategory = YES;
+    self.statusLabel.numberOfLines = 0;
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.retryButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.retryButton setTitle:@"重试" forState:UIControlStateNormal];
+    [self.retryButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.retryButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.retryButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    [self.retryButton.widthAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
+    [self.retryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [self.retryButton addTarget:self action:@selector(retryStatus) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusSpinner, self.statusLabel, self.retryButton]];
+    content.axis = UILayoutConstraintAxisVertical;
+    content.alignment = UIStackViewAlignmentCenter;
+    content.spacing = 8;
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    // Long error messages and accessibility text can scroll within the video instead of pushing the episode grid.
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.statusOverlay addSubview:scroll];
+    UIView *body = [[UIView alloc] init];
+    body.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:body];
+    [body addSubview:content];
+    NSLayoutConstraint *height = [body.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor];
+    height.priority = UILayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.statusOverlay.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [self.statusOverlay.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [self.statusOverlay.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [self.statusOverlay.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [scroll.topAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.topAnchor constant:8],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.statusOverlay.safeAreaLayoutGuide.bottomAnchor constant:-8],
+        [body.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [body.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [body.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [body.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [body.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+        [body.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:body.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:body.trailingAnchor],
+        [content.topAnchor constraintGreaterThanOrEqualToAnchor:body.topAnchor],
+        [content.bottomAnchor constraintLessThanOrEqualToAnchor:body.bottomAnchor],
+        [content.centerYAnchor constraintEqualToAnchor:body.centerYAnchor],
+        height
+    ]];
+}
+
+- (void)setStatus:(NSString *)message loading:(BOOL)loading canRetry:(BOOL)canRetry {
+    BOOL changed = ![self.statusLabel.text isEqualToString:message];
+    self.statusLabel.text = message;
+    self.statusOverlay.hidden = message.length == 0;
+    self.retryButton.hidden = !canRetry;
+    if (loading && message.length) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
+    [self refreshControls];
+    [self showControls];
+    if (changed && message.length) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
+}
+
+- (void)retryStatus { if (self.retryHandler) self.retryHandler(); }
 
 - (FSOptions *)optionsForURL:(NSURL *)URL headers:(NSDictionary<NSString *, NSString *> *)headers cookies:(NSArray<NSHTTPCookie *> *)cookies {
     FSOptions *options = [FSOptions optionsByDefault];
@@ -367,14 +636,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.playButton.accessibilityLabel = requested ? @"暂停" : (self.finished ? @"重新播放" : @"播放");
     BOOL loading = requested && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered
         && (!self.player.isPreparedToPlay || (self.player.loadState & FSPlayerLoadStateStalled) != 0);
-    if (loading) [self.spinner startAnimating]; else [self.spinner stopAnimating];
+    if (loading && self.statusOverlay.hidden) [self.spinner startAnimating]; else [self.spinner stopAnimating];
     if (!requested || !self.player.isPlaying || UIAccessibilityIsVoiceOverRunning()) [self showControls];
     else [self scheduleControlsHide];
     [self refreshProgress];
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    return ![touch.view isDescendantOfView:self.controlBar];
+    return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay];
 }
 
 - (void)toggleControls {
@@ -383,14 +652,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     } else {
         [self.controlsTimer invalidate];
         self.controlsTimer = nil;
-        self.titleLabel.hidden = YES;
+        self.titleBar.hidden = YES;
         self.controlBar.hidden = YES;
     }
 }
 
 - (void)showControls {
-    self.titleLabel.hidden = NO;
-    self.controlBar.hidden = NO;
+    self.titleBar.hidden = !self.statusOverlay.hidden;
+    self.controlBar.hidden = !self.statusOverlay.hidden;
     [self.controlsTimer invalidate];
     self.controlsTimer = nil;
     [self scheduleControlsHide];
@@ -406,7 +675,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         if (!self || self.player != weakPlayer || self.playbackGeneration != generation) return;
         self.controlsTimer = nil;
         if (!self.player.isPlaying || !self.wantsPlayback || self.seeking || UIAccessibilityIsVoiceOverRunning()) return;
-        self.titleLabel.hidden = YES;
+        self.titleBar.hidden = YES;
         self.controlBar.hidden = YES;
     }];
     [NSRunLoop.mainRunLoop addTimer:self.controlsTimer forMode:NSRunLoopCommonModes];
@@ -437,12 +706,12 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 - (void)beginSeeking { self.seeking = YES; [self showControls]; }
 - (void)previewSeek {
-    if (self.seekSlider.isTracking) self.seeking = YES;
+    if (self.seekSlider.isScrubbing) self.seeking = YES;
     NSTimeInterval target = self.seekSlider.value * self.player.duration;
     self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", BGMTimeString(target), BGMTimeString(self.player.duration)];
     self.seekSlider.accessibilityValue = self.timeLabel.text;
     // VoiceOver changes the value without a touch-down/up sequence.
-    if (!self.seekSlider.isTracking) [self commitSeek];
+    if (!self.seekSlider.isScrubbing) [self commitSeek];
 }
 - (void)commitSeek {
     NSTimeInterval duration = self.player.duration;
@@ -570,6 +839,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     BGMSourceFullscreenController *controller = [[BGMSourceFullscreenController alloc] init];
     controller.host = self;
     controller.modalPresentationStyle = UIModalPresentationFullScreen;
+    controller.transitioningDelegate = controller;
+    controller.modalPresentationCapturesStatusBarAppearance = YES;
     self.fullscreenController = controller;
     [controller.view addSubview:self];
     self.translatesAutoresizingMaskIntoConstraints = NO;
@@ -632,7 +903,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 + (BOOL)controllerContainsFullscreen:(UIViewController *)controller {
     if (!controller) return NO;
-    if ([controller isKindOfClass:BGMSourceFullscreenController.class]) return YES;
+    if ([controller isKindOfClass:BGMSourceFullscreenController.class]) return !controller.isBeingDismissed;
     if ([self controllerContainsFullscreen:controller.presentedViewController]) return YES;
     for (UIViewController *child in controller.childViewControllers) if ([self controllerContainsFullscreen:child]) return YES;
     return NO;
