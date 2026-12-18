@@ -27,7 +27,13 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   positive and finite before seeking is enabled. Player notifications and
   delayed callbacks are checked against both player identity and generation.
 - The scrubber is a custom-drawn `UIControl` with a 44-point touch region,
-  touch preview/commit/cancellation, and VoiceOver adjustment. Source loading,
+  pan/tap preview/commit/cancellation, and VoiceOver adjustment. Navigation's
+  edge-pop and iOS 26+ content-pop recognizers wait for its pan to fail, so drags
+  starting on the scrubber seek instead of navigating back. Inline and fullscreen
+  use the same single row: playback button, flexible-width scrubber, intrinsic-width
+  timestamps, and fullscreen button. The scrubber redraws when its bounds change.
+  The control bar background extends to the host edges, with controls inside the
+  safe area. Source loading,
   resolution, failure, and retry feedback belongs to an overlay inside the host,
   so it follows fullscreen reparenting without resizing the episode collection.
   The title bar background reaches the host edges; its text respects safe areas.

@@ -7,6 +7,7 @@
 @interface BGMSourceSeekBar : UIControl
 @property (nonatomic) float value;
 @property (nonatomic, getter=isScrubbing) BOOL scrubbing;
+@property (nonatomic, strong) UIPanGestureRecognizer *scrubPan;
 @end
 
 @implementation BGMSourceSeekBar
@@ -15,20 +16,28 @@
     if (self) {
         self.backgroundColor = UIColor.clearColor;
         self.opaque = NO;
+        self.contentMode = UIViewContentModeRedraw;
         self.tintColor = UIColor.whiteColor;
         self.isAccessibilityElement = YES;
         self.accessibilityTraits = UIAccessibilityTraitAdjustable;
+        self.scrubPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrub:)];
+        self.scrubPan.maximumNumberOfTouches = 1;
+        [self addGestureRecognizer:self.scrubPan];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(seekToTap:)];
+        [tap requireGestureRecognizerToFail:self.scrubPan];
+        [self addGestureRecognizer:tap];
         [self setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     }
     return self;
 }
-- (CGSize)intrinsicContentSize { return CGSizeMake(80, 44); }
+- (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, 44); }
 - (void)setValue:(float)value {
     _value = isfinite(value) ? fmaxf(0, fminf(1, value)) : 0;
     [self setNeedsDisplay];
 }
 - (void)setEnabled:(BOOL)enabled {
     [super setEnabled:enabled];
+    self.scrubPan.enabled = enabled;
     self.accessibilityTraits = UIAccessibilityTraitAdjustable | (enabled ? 0 : UIAccessibilityTraitNotEnabled);
     [self setNeedsDisplay];
 }
@@ -51,34 +60,38 @@
     CGFloat radius = self.isScrubbing ? 7 : 4;
     if (self.enabled) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(thumbX - radius, centerY - radius, radius * 2, radius * 2)] fill];
 }
-- (void)updateTouch:(UITouch *)touch {
+- (void)updateLocation:(CGPoint)location {
     CGFloat width = CGRectGetWidth(self.bounds) - 14;
     if (width <= 0) return;
-    float value = (float)(([touch locationInView:self].x - 7) / width);
+    float value = (float)((location.x - 7) / width);
     self.value = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? 1 - value : value;
     [self sendActionsForControlEvents:UIControlEventValueChanged];
 }
 - (BOOL)beginTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    if (!self.enabled) return NO;
+    // Gesture recognizers own the sequence, including arbitration with navigation gestures.
+    return NO;
+}
+- (void)scrub:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.scrubbing = YES;
+        [self sendActionsForControlEvents:UIControlEventTouchDown];
+    }
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged || pan.state == UIGestureRecognizerStateEnded) {
+        [self updateLocation:[pan locationInView:self]];
+    }
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        self.scrubbing = NO;
+        [self sendActionsForControlEvents:pan.state == UIGestureRecognizerStateEnded ? UIControlEventTouchUpInside : UIControlEventTouchCancel];
+        [self setNeedsDisplay];
+    }
+}
+- (void)seekToTap:(UITapGestureRecognizer *)tap {
+    if (!self.enabled || tap.state != UIGestureRecognizerStateRecognized) return;
     self.scrubbing = YES;
     [self sendActionsForControlEvents:UIControlEventTouchDown];
-    [self updateTouch:touch];
-    return YES;
-}
-- (BOOL)continueTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    [self updateTouch:touch];
-    return YES;
-}
-- (void)endTracking:(UITouch *)touch withEvent:(UIEvent *)event {
-    if (touch) [self updateTouch:touch];
+    [self updateLocation:[tap locationInView:self]];
     self.scrubbing = NO;
     [self sendActionsForControlEvents:UIControlEventTouchUpInside];
-    [self setNeedsDisplay];
-}
-- (void)cancelTrackingWithEvent:(UIEvent *)event {
-    [super cancelTrackingWithEvent:event];
-    self.scrubbing = NO;
-    [self sendActionsForControlEvents:UIControlEventTouchCancel];
     [self setNeedsDisplay];
 }
 - (void)adjustValue:(float)delta {
@@ -122,6 +135,8 @@
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
 @property (nonatomic, strong) UIButton *retryButton;
 @property (nonatomic, strong) UIView *controlBar;
+@property (nonatomic, weak) UIGestureRecognizer *navigationPopGesture;
+@property (nonatomic, weak) UIGestureRecognizer *navigationContentPopGesture;
 @property (nonatomic, strong) BGMSourceFullscreenController *fullscreenController;
 @property (nonatomic, weak) UIView *inlineSuperview;
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *inlineConstraints;
@@ -146,7 +161,7 @@
 @implementation BGMSourceFullscreenAnimator
 - (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)transitionContext {
     if (!transitionContext.isAnimated) return 0;
-    return UIAccessibilityIsReduceMotionEnabled() ? 0.2 : 0.5;
+    return UIAccessibilityIsReduceMotionEnabled() ? 0.15 : 0.32;
 }
 
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
@@ -367,18 +382,19 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.timeLabel = [[UILabel alloc] init];
     self.timeLabel.textColor = UIColor.whiteColor;
     self.timeLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
+    // Keep timestamps at their intrinsic width and give all remaining space to the scrubber.
+    [self.timeLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.timeLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     self.timeLabel.isAccessibilityElement = NO;
-    UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[self.playButton, self.seekSlider, self.timeLabel, self.fullscreenButton]];
-    bar.axis = UILayoutConstraintAxisHorizontal;
-    bar.alignment = UIStackViewAlignmentCenter;
-    bar.spacing = 6;
-    bar.layoutMargins = UIEdgeInsetsMake(0, 4, 0, 4);
-    bar.layoutMarginsRelativeArrangement = YES;
+    UIView *bar = [[UIView alloc] init];
     bar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     self.controlBar = bar;
     [self addSubview:bar];
+    for (UIView *control in @[self.playButton, self.seekSlider, self.timeLabel, self.fullscreenButton]) {
+        control.translatesAutoresizingMaskIntoConstraints = NO;
+        [bar addSubview:control];
+    }
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
     self.spinner.color = UIColor.whiteColor;
     self.spinner.accessibilityLabel = @"正在缓冲";
@@ -395,14 +411,42 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self.titleLabel.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [self.titleLabel.bottomAnchor constraintEqualToAnchor:self.titleBar.bottomAnchor],
         [self.titleLabel.heightAnchor constraintGreaterThanOrEqualToConstant:44],
-        [bar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-        [bar.heightAnchor constraintGreaterThanOrEqualToConstant:52],
+        [bar.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [bar.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [self.playButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:4],
+        [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor constant:4],
+        [self.playButton.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-4],
+        [self.fullscreenButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-4],
+        [self.fullscreenButton.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
+        [self.timeLabel.trailingAnchor constraintEqualToAnchor:self.fullscreenButton.leadingAnchor constant:-6],
+        [self.timeLabel.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
+        [self.seekSlider.leadingAnchor constraintEqualToAnchor:self.playButton.trailingAnchor constant:6],
+        [self.seekSlider.trailingAnchor constraintEqualToAnchor:self.timeLabel.leadingAnchor constant:-6],
+        [self.seekSlider.centerYAnchor constraintEqualToAnchor:self.playButton.centerYAnchor],
+        [self.seekSlider.heightAnchor constraintEqualToConstant:44],
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [self.spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
     ]];
     [self refreshControls];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) return;
+    UINavigationController *navigation = [self owningViewController].navigationController;
+    UIGestureRecognizer *pop = navigation.interactivePopGestureRecognizer;
+    if (pop && self.navigationPopGesture != pop) {
+        [pop requireGestureRecognizerToFail:self.seekSlider.scrubPan];
+        self.navigationPopGesture = pop;
+    }
+    if (@available(iOS 26.0, *)) {
+        UIGestureRecognizer *contentPop = navigation.interactiveContentPopGestureRecognizer;
+        if (contentPop && self.navigationContentPopGesture != contentPop) {
+            [contentPop requireGestureRecognizerToFail:self.seekSlider.scrubPan];
+            self.navigationContentPopGesture = contentPop;
+        }
+    }
 }
 
 - (void)configureStatusOverlay {
