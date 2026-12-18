@@ -270,6 +270,7 @@ private final class LogRetentionCell: UITableViewCell {
     private let decreaseButton = UIButton(type: .system)
     private let increaseButton = UIButton(type: .system)
     private let rowStack = UIStackView()
+    private let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
     private var hours = 1
     private var onChange: ((Int) -> Void)?
 
@@ -316,6 +317,14 @@ private final class LogRetentionCell: UITableViewCell {
                 top: 8, leading: 0, bottom: 8, trailing: 0
             )
             button.configuration = configuration
+            button.configurationUpdateHandler = { button in
+                var updated = button.configuration ?? UIButton.Configuration.plain()
+                updated.background.backgroundColor = button.isHighlighted
+                    ? .systemFill
+                    : .tertiarySystemFill
+                button.configuration = updated
+            }
+            button.addTarget(self, action: #selector(prepareHaptics), for: .touchDown)
             button.accessibilityLabel = label
             button.accessibilityHint = "每次调整 1 小时，超时日志自动删除"
             NSLayoutConstraint.activate([
@@ -392,9 +401,14 @@ private final class LogRetentionCell: UITableViewCell {
         increaseButton.accessibilityValue = accessibleValue
     }
 
+    @objc private func prepareHaptics() {
+        hapticGenerator.prepare()
+    }
+
     @objc private func decreaseHours() {
         guard hours > 1 else { return }
         hours -= 1
+        hapticGenerator.impactOccurred()
         updateValue()
         onChange?(hours)
     }
@@ -402,6 +416,7 @@ private final class LogRetentionCell: UITableViewCell {
     @objc private func increaseHours() {
         guard hours < Int.max else { return }
         hours += 1
+        hapticGenerator.impactOccurred()
         updateValue()
         onChange?(hours)
     }

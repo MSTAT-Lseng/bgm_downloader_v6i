@@ -80,6 +80,9 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         ])
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
+        tableView.sectionHeaderTopPadding = 0
+        tableView.estimatedSectionHeaderHeight = 0
+        tableView.estimatedSectionFooterHeight = 0
         tableView.keyboardDismissMode = .onDrag
         searchBar.placeholder = "输入番剧名称"
         searchBar.text = keyword
@@ -158,6 +161,23 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
 
     public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         sections[section].title
+    }
+
+    public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        guard sections[section].title == nil else { return UITableView.automaticDimension }
+        return section == 0 ? 12 : 5
+    }
+
+    public func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        section == sections.count - 1 ? 12 : 5
+    }
+
+    public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        sections[section].title == nil ? UIView() : nil
+    }
+
+    public func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+        UIView()
     }
 
     public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
