@@ -19,7 +19,7 @@ let package = Package(
             dependencies: [.product(name: "FSPlayer", package: "fsplayer-spm")],
             path: "Vendor/SourcePlayerBridge",
             publicHeadersPath: "include",
-            linkerSettings: [.linkedFramework("AVFoundation")]
+            linkerSettings: [.linkedFramework("AVFoundation"), .linkedFramework("MediaPlayer")]
         ),
         .target(
             name: "BgmSourceModule",

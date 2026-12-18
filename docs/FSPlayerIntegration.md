@@ -38,16 +38,23 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   1.5, and 2 times playback via FSPlayer's `playbackRate`. The selected rate stays
   with the host across episode changes and fullscreen transitions (initially 1).
   Holding the video for 0.5 seconds temporarily plays at 2 times in either orientation,
-  with inline feedback; release, cancellation, pause, interruption, disappearance,
-  playback completion, replacement, and fullscreen transitions restore the selected
-  rate. Control and seek-bar touches do not trigger the hold gesture. Controls stay
-  visible while holding or using the speed menu. Buttons retain 44-point hit regions.
-  The scrubber redraws when its bounds change.
+  hides the title and control bars, and shows a compact top badge ("正在二倍速快进");
+  release, cancellation, pause, interruption, disappearance, playback completion,
+  replacement, and fullscreen transitions restore the selected rate. Control, title-bar,
+  and seek-bar touches do not trigger the hold or pan gestures. Controls stay visible
+  while using the speed menu. Single-finger pan gestures on the video surface lock by
+  initial axis: vertical drags on the left half adjust screen brightness (`windowScene.screen.brightness`),
+  vertical drags on the right half adjust system volume (via `AVAudioSession.outputVolume`
+  and an offscreen `MPVolumeView` slider shown only during the drag), and horizontal
+  drags scrub playback progress (while preserving inline portrait leading-edge back
+  swipes). All three pan modes show a centered translucent HUD. Buttons retain 44-point
+  hit regions. The scrubber redraws when its bounds change.
   The control bar background extends to the host edges, with controls inside the
   safe area. Source loading,
   resolution, failure, and retry feedback belongs to an overlay inside the host,
   so it follows fullscreen reparenting without resizing the episode collection.
-  The title bar background reaches the host edges; its text respects safe areas.
+  The title bar background reaches the host edges; its text respects safe areas and
+  uses a smaller Dynamic Type style (`Footnote`) in portrait than in landscape (`Subheadline`).
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns
   interruption, route-loss, visibility, and foreground policy. FSPlayer's
   `autoResumeOnForeground:` is explicitly disabled to avoid competing resume

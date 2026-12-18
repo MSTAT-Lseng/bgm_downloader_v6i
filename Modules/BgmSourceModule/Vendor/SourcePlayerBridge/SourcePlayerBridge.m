@@ -1,6 +1,7 @@
 #import "SourcePlayerBridge.h"
 @import FSPlayer;
 @import AVFAudio;
+@import MediaPlayer;
 #import <math.h>
 #import <os/log.h>
 #import <pthread.h>
@@ -176,6 +177,13 @@ static void BGMInstallPlayerLogging(void) {
 
 @class BGMSourceFullscreenController;
 
+typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
+    BGMPlayerPanModeNone = 0,
+    BGMPlayerPanModeBrightness,
+    BGMPlayerPanModeVolume,
+    BGMPlayerPanModeSeek
+};
+
 @interface BGMSourcePlayerHost () <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) FSPlayer *player;
 @property (nonatomic, strong) NSMutableArray<id> *playerObservers;
@@ -206,6 +214,15 @@ static void BGMInstallPlayerLogging(void) {
 @property (nonatomic) BOOL temporaryDoubleSpeed;
 @property (nonatomic) BOOL speedMenuVisible;
 @property (nonatomic, strong) UILongPressGestureRecognizer *speedLongPress;
+@property (nonatomic, strong) UIPanGestureRecognizer *playerPan;
+@property (nonatomic) BGMPlayerPanMode activePanMode;
+@property (nonatomic) CGFloat panStartValue;
+@property (nonatomic) NSTimeInterval panStartTime;
+@property (nonatomic) NSTimeInterval panTargetTime;
+@property (nonatomic) BOOL panSeeking;
+@property (nonatomic, strong) MPVolumeView *volumeView;
+@property (nonatomic, weak) UISlider *volumeSlider;
+@property (nonatomic, strong) NSTimer *volumeViewHideTimer;
 @property (nonatomic, strong) UIView *renderContainer;
 @property (nonatomic, strong) UIView *titleBar;
 @property (nonatomic, strong) UILabel *titleLabel;
@@ -217,7 +234,13 @@ static void BGMInstallPlayerLogging(void) {
 @property (nonatomic, strong) BGMSourceSpeedButton *speedButton;
 @property (nonatomic, strong) NSLayoutConstraint *speedMinimumWidth;
 @property (nonatomic, strong) NSLayoutConstraint *speedCollapsedWidth;
+@property (nonatomic, strong) UIView *speedFeedbackBox;
 @property (nonatomic, strong) UILabel *speedFeedbackLabel;
+@property (nonatomic, strong) UIView *gestureFeedbackBox;
+@property (nonatomic, strong) UIImageView *gestureFeedbackIcon;
+@property (nonatomic, strong) UILabel *gestureFeedbackLabel;
+@property (nonatomic, strong) UIProgressView *gestureFeedbackProgress;
+@property (nonatomic, strong) NSTimer *gestureFeedbackTimer;
 @property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIView *statusOverlay;
@@ -457,14 +480,19 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.speedLongPress.minimumPressDuration = 0.5;
     self.speedLongPress.delegate = self;
     [self addGestureRecognizer:self.speedLongPress];
+    self.playerPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePlayerPan:)];
+    self.playerPan.maximumNumberOfTouches = 1;
+    self.playerPan.delegate = self;
+    [self addGestureRecognizer:self.playerPan];
     [tap requireGestureRecognizerToFail:self.speedLongPress];
+    [tap requireGestureRecognizerToFail:self.playerPan];
     self.titleBar = [[UIView alloc] init];
     self.titleBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
     self.titleBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:self.titleBar];
     self.titleLabel = [[UILabel alloc] init];
     self.titleLabel.textColor = UIColor.whiteColor;
-    self.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.titleLabel.adjustsFontForContentSizeCategory = YES;
     self.titleLabel.numberOfLines = 2;
     self.titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -535,19 +563,57 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.spinner.accessibilityLabel = @"正在缓冲";
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:self.spinner];
+    self.speedFeedbackBox = [[UIView alloc] init];
+    self.speedFeedbackBox.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
+    self.speedFeedbackBox.layer.cornerRadius = 6;
+    self.speedFeedbackBox.clipsToBounds = YES;
+    self.speedFeedbackBox.hidden = YES;
+    self.speedFeedbackBox.userInteractionEnabled = NO;
+    self.speedFeedbackBox.translatesAutoresizingMaskIntoConstraints = NO;
     self.speedFeedbackLabel = [[UILabel alloc] init];
-    self.speedFeedbackLabel.text = @"2 倍速播放中";
+    self.speedFeedbackLabel.text = @"正在二倍速快进";
     self.speedFeedbackLabel.textColor = UIColor.whiteColor;
-    self.speedFeedbackLabel.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
-    self.speedFeedbackLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.speedFeedbackLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.speedFeedbackLabel.adjustsFontForContentSizeCategory = YES;
     self.speedFeedbackLabel.textAlignment = NSTextAlignmentCenter;
-    self.speedFeedbackLabel.layer.cornerRadius = 6;
-    self.speedFeedbackLabel.clipsToBounds = YES;
-    self.speedFeedbackLabel.hidden = YES;
-    self.speedFeedbackLabel.userInteractionEnabled = NO;
     self.speedFeedbackLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:self.speedFeedbackLabel];
+    [self.speedFeedbackBox addSubview:self.speedFeedbackLabel];
+    [self addSubview:self.speedFeedbackBox];
+    self.gestureFeedbackBox = [[UIView alloc] init];
+    self.gestureFeedbackBox.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
+    self.gestureFeedbackBox.layer.cornerRadius = 8;
+    self.gestureFeedbackBox.clipsToBounds = YES;
+    self.gestureFeedbackBox.hidden = YES;
+    self.gestureFeedbackBox.userInteractionEnabled = NO;
+    self.gestureFeedbackBox.translatesAutoresizingMaskIntoConstraints = NO;
+    self.gestureFeedbackIcon = [[UIImageView alloc] init];
+    self.gestureFeedbackIcon.tintColor = UIColor.whiteColor;
+    self.gestureFeedbackIcon.contentMode = UIViewContentModeScaleAspectFit;
+    self.gestureFeedbackIcon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium];
+    [self.gestureFeedbackIcon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.gestureFeedbackIcon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    self.gestureFeedbackLabel = [[UILabel alloc] init];
+    self.gestureFeedbackLabel.textColor = UIColor.whiteColor;
+    self.gestureFeedbackLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
+        scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium]];
+    self.gestureFeedbackLabel.adjustsFontForContentSizeCategory = YES;
+    self.gestureFeedbackLabel.textAlignment = NSTextAlignmentCenter;
+    UIStackView *gestureHeader = [[UIStackView alloc] initWithArrangedSubviews:@[self.gestureFeedbackIcon, self.gestureFeedbackLabel]];
+    gestureHeader.axis = UILayoutConstraintAxisHorizontal;
+    gestureHeader.alignment = UIStackViewAlignmentCenter;
+    gestureHeader.spacing = 6;
+    self.gestureFeedbackProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.gestureFeedbackProgress.progressTintColor = UIColor.whiteColor;
+    self.gestureFeedbackProgress.trackTintColor = [UIColor.whiteColor colorWithAlphaComponent:0.3];
+    UIStackView *gestureStack = [[UIStackView alloc] initWithArrangedSubviews:@[gestureHeader, self.gestureFeedbackProgress]];
+    gestureStack.axis = UILayoutConstraintAxisVertical;
+    gestureStack.alignment = UIStackViewAlignmentCenter;
+    gestureStack.spacing = 6;
+    gestureStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.gestureFeedbackBox addSubview:gestureStack];
+    [self addSubview:self.gestureFeedbackBox];
+    NSLayoutConstraint *gestureProgressWidth = [self.gestureFeedbackProgress.widthAnchor constraintEqualToConstant:124];
+    gestureProgressWidth.priority = UILayoutPriorityDefaultHigh;
     [self configureStatusOverlay];
     UILayoutGuide *safe = self.safeAreaLayoutGuide;
     self.controlsTopPadding = [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor];
@@ -586,10 +652,23 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self.seekSlider.heightAnchor constraintEqualToConstant:44],
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
         [self.spinner.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-        [self.speedFeedbackLabel.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [self.speedFeedbackLabel.bottomAnchor constraintEqualToAnchor:bar.topAnchor constant:-12],
-        [self.speedFeedbackLabel.widthAnchor constraintGreaterThanOrEqualToConstant:128],
-        [self.speedFeedbackLabel.heightAnchor constraintGreaterThanOrEqualToConstant:32]
+        [self.speedFeedbackBox.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [self.speedFeedbackBox.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
+        [self.speedFeedbackBox.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:12],
+        [self.speedFeedbackBox.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-12],
+        [self.speedFeedbackLabel.topAnchor constraintEqualToAnchor:self.speedFeedbackBox.topAnchor constant:6],
+        [self.speedFeedbackLabel.bottomAnchor constraintEqualToAnchor:self.speedFeedbackBox.bottomAnchor constant:-6],
+        [self.speedFeedbackLabel.leadingAnchor constraintEqualToAnchor:self.speedFeedbackBox.leadingAnchor constant:12],
+        [self.speedFeedbackLabel.trailingAnchor constraintEqualToAnchor:self.speedFeedbackBox.trailingAnchor constant:-12],
+        [self.gestureFeedbackBox.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [self.gestureFeedbackBox.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [self.gestureFeedbackBox.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:16],
+        [self.gestureFeedbackBox.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-16],
+        [gestureStack.topAnchor constraintEqualToAnchor:self.gestureFeedbackBox.topAnchor constant:10],
+        [gestureStack.bottomAnchor constraintEqualToAnchor:self.gestureFeedbackBox.bottomAnchor constant:-10],
+        [gestureStack.leadingAnchor constraintEqualToAnchor:self.gestureFeedbackBox.leadingAnchor constant:14],
+        [gestureStack.trailingAnchor constraintEqualToAnchor:self.gestureFeedbackBox.trailingAnchor constant:-14],
+        gestureProgressWidth
     ]];
     [self updateControlsForFullscreen:NO];
     [self refreshControls];
@@ -610,6 +689,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [super didMoveToWindow];
     if (!self.window) {
         [self endTemporaryDoubleSpeed];
+        [self cancelPlayerPanGesture];
         return;
     }
     [self setNeedsLayout];
@@ -617,12 +697,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     UIGestureRecognizer *pop = navigation.interactivePopGestureRecognizer;
     if (pop && self.navigationPopGesture != pop) {
         [pop requireGestureRecognizerToFail:self.seekSlider.scrubPan];
+        [pop requireGestureRecognizerToFail:self.playerPan];
         self.navigationPopGesture = pop;
     }
     if (@available(iOS 26.0, *)) {
         UIGestureRecognizer *contentPop = navigation.interactiveContentPopGestureRecognizer;
         if (contentPop && self.navigationContentPopGesture != contentPop) {
             [contentPop requireGestureRecognizerToFail:self.seekSlider.scrubPan];
+            [contentPop requireGestureRecognizerToFail:self.playerPan];
             self.navigationContentPopGesture = contentPop;
         }
     }
@@ -633,6 +715,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     // The inline video is wide even in portrait; use the window's interface orientation.
     BOOL landscape = UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation);
     if (self.speedButton.hidden == !landscape) return;
+    self.titleLabel.font = [UIFont preferredFontForTextStyle:landscape ? UIFontTextStyleSubheadline : UIFontTextStyleFootnote];
     self.speedMinimumWidth.active = NO;
     self.speedCollapsedWidth.active = NO;
     self.speedButton.hidden = !landscape;
@@ -677,10 +760,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)holdDoubleSpeed:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self hideGestureFeedback];
         self.temporaryDoubleSpeed = YES;
         [self applyPlaybackRate];
-        self.speedFeedbackLabel.hidden = NO;
-        [self showControls];
+        [self hideControls];
+        self.speedFeedbackBox.hidden = NO;
     } else if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled
         || gesture.state == UIGestureRecognizerStateFailed) {
         [self endTemporaryDoubleSpeed];
@@ -690,16 +774,271 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)endTemporaryDoubleSpeed {
     if (!self.temporaryDoubleSpeed) return;
     self.temporaryDoubleSpeed = NO;
-    self.speedFeedbackLabel.hidden = YES;
+    self.speedFeedbackBox.hidden = YES;
     [self applyPlaybackRate];
-    [self showControls];
+    if (UIAccessibilityIsVoiceOverRunning()) [self showControls];
+}
+
+- (UISlider *)findSliderInView:(UIView *)view {
+    if ([view isKindOfClass:UISlider.class]) return (UISlider *)view;
+    for (UIView *subview in view.subviews) {
+        UISlider *slider = [self findSliderInView:subview];
+        if (slider) return slider;
+    }
+    return nil;
+}
+
+- (UISlider *)ensureVolumeSlider {
+    if (!self.volumeView) {
+        MPVolumeView *volumeView = [[MPVolumeView alloc] initWithFrame:CGRectMake(-2000, -2000, 100, 40)];
+        volumeView.alpha = 0.01;
+        volumeView.hidden = YES;
+        volumeView.userInteractionEnabled = NO;
+        volumeView.accessibilityElementsHidden = YES;
+        self.volumeView = volumeView;
+        [self insertSubview:volumeView atIndex:0];
+    }
+    if (!self.volumeSlider) {
+        self.volumeSlider = [self findSliderInView:self.volumeView];
+    }
+    return self.volumeSlider;
+}
+
+- (void)scheduleVolumeViewHide {
+    [self.volumeViewHideTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.volumeViewHideTimer = [NSTimer timerWithTimeInterval:0.4 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.volumeViewHideTimer = nil;
+        if (self.activePanMode != BGMPlayerPanModeVolume) self.volumeView.hidden = YES;
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.volumeViewHideTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)showGestureFeedbackWithSymbol:(NSString *)symbol text:(NSString *)text progress:(float)progress {
+    [self.gestureFeedbackTimer invalidate];
+    self.gestureFeedbackTimer = nil;
+    self.gestureFeedbackIcon.image = [UIImage systemImageNamed:symbol];
+    self.gestureFeedbackLabel.text = text;
+    self.gestureFeedbackProgress.progress = isfinite(progress) ? fmaxf(0, fminf(1, progress)) : 0;
+    self.gestureFeedbackBox.hidden = NO;
+}
+
+- (void)showGestureFeedbackForBrightness:(CGFloat)value {
+    float clamped = (float)fmax(0.0, fmin(1.0, value));
+    NSString *text = [NSString stringWithFormat:@"亮度 %d%%", (int)lroundf(clamped * 100)];
+    [self showGestureFeedbackWithSymbol:@"sun.max.fill" text:text progress:clamped];
+}
+
+- (void)showGestureFeedbackForVolume:(float)value {
+    float clamped = fmaxf(0, fminf(1, value));
+    NSString *symbol = clamped <= 0.001f ? @"speaker.slash.fill"
+        : (clamped < 0.34f ? @"speaker.wave.1.fill"
+        : (clamped < 0.67f ? @"speaker.wave.2.fill" : @"speaker.wave.3.fill"));
+    NSString *text = [NSString stringWithFormat:@"音量 %d%%", (int)lroundf(clamped * 100)];
+    [self showGestureFeedbackWithSymbol:symbol text:text progress:clamped];
+}
+
+- (void)showGestureFeedbackForSeekTarget:(NSTimeInterval)target duration:(NSTimeInterval)duration delta:(NSTimeInterval)delta {
+    float progress = duration > 0 ? (float)(target / duration) : 0;
+    NSString *symbol = delta < 0 ? @"backward.fill" : @"forward.fill";
+    NSString *text = [NSString stringWithFormat:@"%@ / %@", BGMTimeString(target), BGMTimeString(duration)];
+    [self showGestureFeedbackWithSymbol:symbol text:text progress:progress];
+}
+
+- (void)hideGestureFeedback {
+    [self.gestureFeedbackTimer invalidate];
+    self.gestureFeedbackTimer = nil;
+    self.gestureFeedbackBox.hidden = YES;
+}
+
+- (void)scheduleGestureFeedbackHide {
+    [self.gestureFeedbackTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.gestureFeedbackTimer = [NSTimer timerWithTimeInterval:0.35 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self.gestureFeedbackTimer = nil;
+        if (self.activePanMode == BGMPlayerPanModeNone) self.gestureFeedbackBox.hidden = YES;
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.gestureFeedbackTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)handlePlayerPan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        CGPoint velocity = [pan velocityInView:self];
+        CGPoint translation = [pan translationInView:self];
+        CGPoint location = [pan locationInView:self];
+        BOOL horizontal = (velocity.x != 0 || velocity.y != 0)
+            ? (fabs(velocity.x) >= fabs(velocity.y))
+            : (fabs(translation.x) >= fabs(translation.y));
+        if (horizontal) {
+            NSTimeInterval duration = self.player.duration;
+            if (!self.player.isPreparedToPlay || !isfinite(duration) || duration <= 0) {
+                self.activePanMode = BGMPlayerPanModeNone;
+                return;
+            }
+            NSTimeInterval current = self.player.currentPlaybackTime;
+            self.activePanMode = BGMPlayerPanModeSeek;
+            self.panStartTime = isfinite(current) ? fmax(0.0, fmin(duration, current)) : 0.0;
+            self.panTargetTime = self.panStartTime;
+            self.panSeeking = YES;
+            self.seeking = YES;
+            [self.controlsTimer invalidate];
+            self.controlsTimer = nil;
+            [self showGestureFeedbackForSeekTarget:self.panTargetTime duration:duration delta:0];
+        } else {
+            CGFloat startX = location.x - translation.x;
+            if (startX < CGRectGetMidX(self.bounds)) {
+                UIScreen *screen = self.window.windowScene.screen;
+                if (!screen) {
+                    self.activePanMode = BGMPlayerPanModeNone;
+                    return;
+                }
+                self.activePanMode = BGMPlayerPanModeBrightness;
+                self.panStartValue = screen.brightness;
+                [self showGestureFeedbackForBrightness:self.panStartValue];
+            } else {
+                self.activePanMode = BGMPlayerPanModeVolume;
+                [self.volumeViewHideTimer invalidate];
+                self.volumeViewHideTimer = nil;
+                [self ensureVolumeSlider];
+                self.volumeView.hidden = NO;
+                self.panStartValue = AVAudioSession.sharedInstance.outputVolume;
+                [self showGestureFeedbackForVolume:(float)self.panStartValue];
+            }
+        }
+        [pan setTranslation:CGPointZero inView:self];
+        return;
+    }
+    if (self.activePanMode == BGMPlayerPanModeNone) return;
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        CGPoint translation = [pan translationInView:self];
+        switch (self.activePanMode) {
+            case BGMPlayerPanModeBrightness: {
+                UIScreen *screen = self.window.windowScene.screen;
+                if (!screen) break;
+                CGFloat span = MAX(150.0, CGRectGetHeight(self.bounds) * 0.7);
+                CGFloat value = fmax(0.0, fmin(1.0, self.panStartValue - translation.y / span));
+                screen.brightness = value;
+                [self showGestureFeedbackForBrightness:value];
+                break;
+            }
+            case BGMPlayerPanModeVolume: {
+                CGFloat span = MAX(150.0, CGRectGetHeight(self.bounds) * 0.7);
+                float value = (float)fmax(0.0, fmin(1.0, self.panStartValue - translation.y / span));
+                UISlider *slider = [self ensureVolumeSlider];
+                [slider setValue:value animated:NO];
+                [self showGestureFeedbackForVolume:value];
+                break;
+            }
+            case BGMPlayerPanModeSeek: {
+                NSTimeInterval duration = self.player.duration;
+                if (!self.player.isPreparedToPlay || !isfinite(duration) || duration <= 0) {
+                    [self cancelPlayerPanGesture];
+                    return;
+                }
+                BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+                CGFloat horizontalDelta = rtl ? -translation.x : translation.x;
+                NSTimeInterval seekRange = MIN(duration, 180.0);
+                CGFloat width = MAX(1.0, CGRectGetWidth(self.bounds));
+                NSTimeInterval delta = (horizontalDelta / width) * seekRange;
+                NSTimeInterval target = fmax(0.0, fmin(duration, self.panStartTime + delta));
+                self.panTargetTime = target;
+                self.seekSlider.value = (float)(target / duration);
+                self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", BGMTimeString(target), BGMTimeString(duration)];
+                self.seekSlider.accessibilityValue = self.timeLabel.text;
+                [self showGestureFeedbackForSeekTarget:target duration:duration delta:(target - self.panStartTime)];
+                break;
+            }
+            case BGMPlayerPanModeNone:
+                break;
+        }
+        return;
+    }
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled
+        || pan.state == UIGestureRecognizerStateFailed) {
+        BOOL ended = pan.state == UIGestureRecognizerStateEnded;
+        BGMPlayerPanMode mode = self.activePanMode;
+        self.activePanMode = BGMPlayerPanModeNone;
+        if (mode == BGMPlayerPanModeVolume) {
+            if (ended) [self.volumeSlider sendActionsForControlEvents:UIControlEventTouchUpInside];
+            [self scheduleVolumeViewHide];
+        } else if (mode == BGMPlayerPanModeSeek) {
+            if (ended) {
+                NSTimeInterval duration = self.player.duration;
+                if (self.player.isPreparedToPlay && isfinite(duration) && duration > 0) {
+                    self.player.currentPlaybackTime = MIN(self.panTargetTime, MAX(0, duration - 0.1));
+                    self.finished = NO;
+                }
+            }
+            self.panSeeking = NO;
+            self.seeking = NO;
+            [self scheduleControlsHide];
+            [self refreshProgress];
+        }
+        if (ended) [self scheduleGestureFeedbackHide];
+        else [self hideGestureFeedback];
+    }
+}
+
+- (void)cancelPlayerPanGesture {
+    BOOL hadActivePan = self.activePanMode != BGMPlayerPanModeNone || self.panSeeking;
+    if (self.panSeeking) {
+        self.panSeeking = NO;
+        self.seeking = NO;
+    }
+    self.activePanMode = BGMPlayerPanModeNone;
+    [self hideGestureFeedback];
+    [self.volumeViewHideTimer invalidate];
+    self.volumeViewHideTimer = nil;
+    self.volumeView.hidden = YES;
+    if (self.playerPan.state == UIGestureRecognizerStateBegan || self.playerPan.state == UIGestureRecognizerStateChanged) {
+        self.playerPan.enabled = NO;
+        self.playerPan.enabled = YES;
+    }
+    if (hadActivePan) {
+        [self scheduleControlsHide];
+        [self refreshProgress];
+    }
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (gestureRecognizer != self.speedLongPress) return YES;
-    return self.player.isPreparedToPlay && self.player.isPlaying && self.wantsPlayback && !self.finished
-        && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered
-        && !self.fullscreenTransition && !self.seeking && self.statusOverlay.hidden;
+    if (gestureRecognizer == self.speedLongPress) {
+        return self.player.isPreparedToPlay && self.player.isPlaying && self.wantsPlayback && !self.finished
+            && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered
+            && !self.fullscreenTransition && !self.seeking && self.activePanMode == BGMPlayerPanModeNone
+            && self.statusOverlay.hidden;
+    }
+    if (gestureRecognizer == self.playerPan) {
+        if (!self.player || !self.playerVisible || !self.appActive || self.fullscreenCovered
+            || self.fullscreenTransition || self.temporaryDoubleSpeed || self.speedMenuVisible
+            || self.seeking || !self.statusOverlay.hidden) {
+            return NO;
+        }
+        CGPoint velocity = [self.playerPan velocityInView:self];
+        CGPoint translation = [self.playerPan translationInView:self];
+        CGPoint location = [self.playerPan locationInView:self];
+        BOOL horizontal = (velocity.x != 0 || velocity.y != 0)
+            ? (fabs(velocity.x) >= fabs(velocity.y))
+            : (fabs(translation.x) >= fabs(translation.y));
+        if (horizontal) {
+            // Preserve navigation edge-back swipe when inline in portrait.
+            BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+            CGFloat startX = location.x - translation.x;
+            CGFloat leadingDistance = rtl ? (CGRectGetWidth(self.bounds) - startX) : startX;
+            CGFloat horizontalDelta = velocity.x != 0 ? velocity.x : translation.x;
+            BOOL movingAwayFromLeadingEdge = rtl ? (horizontalDelta < 0) : (horizontalDelta > 0);
+            if (!self.fullscreenController && leadingDistance < 24 && movingAwayFromLeadingEdge) {
+                return NO;
+            }
+            NSTimeInterval duration = self.player.duration;
+            return self.player.isPreparedToPlay && isfinite(duration) && duration > 0;
+        }
+        return YES;
+    }
+    return YES;
 }
 
 - (void)configureStatusOverlay {
@@ -768,7 +1107,10 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     BOOL changed = ![self.statusLabel.text isEqualToString:message];
     self.statusLabel.text = message;
     self.statusOverlay.hidden = message.length == 0;
-    if (message.length) [self endTemporaryDoubleSpeed];
+    if (message.length) {
+        [self endTemporaryDoubleSpeed];
+        [self cancelPlayerPanGesture];
+    }
     self.retryButton.hidden = !canRetry;
     if (loading && message.length) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
     [self refreshControls];
@@ -935,6 +1277,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
                 self.wantsPlayback = NO;
                 self.finished = YES;
                 [self endTemporaryDoubleSpeed];
+                [self cancelPlayerPanGesture];
                 [current pause];
                 [self.spinner stopAnimating];
                 [self refreshControls];
@@ -1043,25 +1386,32 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (gestureRecognizer == self.speedLongPress && [touch.view isDescendantOfView:self.titleBar]) return NO;
+    if ((gestureRecognizer == self.speedLongPress || gestureRecognizer == self.playerPan)
+        && [touch.view isDescendantOfView:self.titleBar]) return NO;
     return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay]
         && ![touch.view isDescendantOfView:self.backButton];
 }
 
+- (void)hideControls {
+    [self.controlsTimer invalidate];
+    self.controlsTimer = nil;
+    self.titleBar.hidden = YES;
+    self.controlBar.hidden = YES;
+}
+
 - (void)toggleControls {
+    if (self.temporaryDoubleSpeed) return;
     if (self.controlBar.hidden || !self.player.isPlaying || UIAccessibilityIsVoiceOverRunning()) {
         [self showControls];
     } else {
-        [self.controlsTimer invalidate];
-        self.controlsTimer = nil;
-        self.titleBar.hidden = YES;
-        self.controlBar.hidden = YES;
+        [self hideControls];
     }
 }
 
 - (void)showControls {
-    self.titleBar.hidden = !self.statusOverlay.hidden;
-    self.controlBar.hidden = !self.statusOverlay.hidden;
+    BOOL hidden = !self.statusOverlay.hidden || self.temporaryDoubleSpeed;
+    self.titleBar.hidden = hidden;
+    self.controlBar.hidden = hidden;
     [self.controlsTimer invalidate];
     self.controlsTimer = nil;
     [self scheduleControlsHide];
@@ -1109,7 +1459,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     if (!self.wantsPlayback) self.restoringAfterInterruption = NO;
     [self reconcilePlayback];
 }
-- (void)beginSeeking { self.seeking = YES; [self showControls]; }
+- (void)beginSeeking { [self hideGestureFeedback]; self.seeking = YES; [self showControls]; }
 - (void)previewSeek {
     if (self.seekSlider.isScrubbing) self.seeking = YES;
     NSTimeInterval target = self.seekSlider.value * self.player.duration;
@@ -1134,6 +1484,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)clearPlayer {
     [self logPlaybackEvent:@"clearPlayer begin"];
     [self endTemporaryDoubleSpeed];
+    [self cancelPlayerPanGesture];
     self.playbackGeneration += 1;
     [self.controlsTimer invalidate];
     self.controlsTimer = nil;
@@ -1200,6 +1551,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     }
     self.appActive = NO;
     [self endTemporaryDoubleSpeed];
+    [self cancelPlayerPanGesture];
     [self reconcilePlayback];
 }
 - (void)applicationActive:(NSNotification *)notification {
@@ -1325,6 +1677,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)setPlayerFullScreen:(BOOL)fullScreen animated:(BOOL)animated {
     [self endTemporaryDoubleSpeed];
+    [self cancelPlayerPanGesture];
     if (self.fullscreenTransition) {
         if (!fullScreen) self.pendingFullscreenExit = YES;
         return;
@@ -1439,6 +1792,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self.progressTimer invalidate];
     [self.controlsTimer invalidate];
+    [self.gestureFeedbackTimer invalidate];
+    [self.volumeViewHideTimer invalidate];
     for (id token in self.playerObservers) [NSNotificationCenter.defaultCenter removeObserver:token];
     for (id token in self.lifecycleObservers) [NSNotificationCenter.defaultCenter removeObserver:token];
     [_player shutdown];
