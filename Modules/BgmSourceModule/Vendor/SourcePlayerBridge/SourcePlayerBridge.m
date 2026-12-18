@@ -188,7 +188,14 @@ static void BGMInstallPlayerLogging(void) {
 @property (nonatomic) BOOL wantsPlayback;
 @property (nonatomic) BOOL playerVisible;
 @property (nonatomic) BOOL appActive;
+@property (nonatomic) BOOL appInBackground;
+@property (nonatomic) BOOL needsDecoderRecovery;
+@property (nonatomic) BOOL firstVideoFrameRendered;
+@property (nonatomic) BOOL pictureInPicturePrepared;
+@property (nonatomic) BOOL pictureInPictureStartPending;
+@property (nonatomic) NSUInteger pictureInPictureStartAttempt;
 @property (nonatomic) BOOL audioInterrupted;
+@property (nonatomic) BOOL restoringAfterInterruption;
 @property (nonatomic) BOOL finished;
 @property (nonatomic) BOOL seeking;
 @property (nonatomic) BOOL fullscreenCovered;
@@ -399,6 +406,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.playerVisible = YES;
         self.selectedPlaybackRate = 1;
         self.appActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        self.appInBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
         self.playerObservers = [NSMutableArray array];
         self.lifecycleObservers = [NSMutableArray array];
         [self configureControls];
@@ -774,6 +782,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     FSOptions *options = [FSOptions optionsByDefault];
     // The host owns audio/lifecycle policy so invisible or manually paused media never resumes itself.
     options.automaticallySetupAudioSession = NO;
+    options.pictureInPictureEnabled = YES;
     NSMutableDictionary<NSString *, NSString *> *fields = [NSMutableDictionary dictionary];
     for (NSString *name in headers) {
         NSString *value = headers[name];
@@ -847,6 +856,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     }
     self.player.scalingMode = FSScalingModeAspectFit;
     self.player.shouldAutoplay = NO;
+    // Public pause clears the engine's automatic foreground-resume intent. Keep
+    // lifecycle policy here, including recovery for players paused before backgrounding.
+    [self.player autoResumeOnForeground:NO];
     [self applyPlaybackRate];
     UIView *surface = self.player.view;
     surface.frame = self.renderContainer.bounds;
@@ -891,12 +903,28 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self.playerObservers addObject:token];
     }
     NSArray<NSNotificationName> *names = @[FSPlayerIsPreparedToPlayNotification, FSPlayerLoadStateDidChangeNotification,
-        FSPlayerPlaybackStateDidChangeNotification, FSPlayerDidFinishNotification, FSPlayerVideoDecoderFatalNotification];
+        FSPlayerPlaybackStateDidChangeNotification, FSPlayerDidFinishNotification, FSPlayerVideoDecoderFatalNotification,
+        FSPlayerFirstVideoFrameRenderedNotification, FSPlayerPictureInPictureStateDidChangeNotification];
     for (NSNotificationName name in names) {
         id token = [NSNotificationCenter.defaultCenter addObserverForName:name object:player queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             __strong typeof(weakSelf) self = weakSelf;
             FSPlayer *current = weakPlayer;
             if (!self || !current || self.player != current || self.playbackGeneration != generation) return;
+            if ([note.name isEqualToString:FSPlayerFirstVideoFrameRenderedNotification]) {
+                self.firstVideoFrameRendered = YES;
+            }
+            if ([note.name isEqualToString:FSPlayerPictureInPictureStateDidChangeNotification]) {
+                [self pictureInPictureStateChanged:note];
+                return;
+            }
+            if ([note.name isEqualToString:FSPlayerPlaybackStateDidChangeNotification] && current.isPictureInPictureActive
+                && !self.audioInterrupted && !self.restoringAfterInterruption && self.playerVisible && !self.fullscreenCovered) {
+                // The system PiP controls call FSPlayer directly, bypassing our play button.
+                if (current.playbackSchedule == FSPlayerPlaybackSchedulePaused) self.wantsPlayback = NO;
+                else if (current.playbackSchedule == FSPlayerPlaybackScheduleStarted) self.wantsPlayback = YES;
+            }
+            if ([note.name isEqualToString:FSPlayerPlaybackStateDidChangeNotification] && !self.audioInterrupted
+                && current.playbackSchedule == FSPlayerPlaybackScheduleStarted) self.restoringAfterInterruption = NO;
             if ([note.name isEqualToString:FSPlayerIsPreparedToPlayNotification]) {
                 [self logPlaybackEvent:@"prepared handler begin"];
                 [self reconcilePlayback];
@@ -941,7 +969,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)reconcilePlayback {
     FSPlayer *player = self.player;
-    BOOL allowed = self.wantsPlayback && self.playerVisible && self.appActive && !self.audioInterrupted && !self.fullscreenCovered;
+    if (self.appActive) [self recoverDecoderIfNeeded];
+    BOOL presentationAllowsPlayback = self.appActive || player.isPictureInPictureActive || self.pictureInPictureStartPending;
+    BOOL allowed = self.wantsPlayback && self.playerVisible && presentationAllowsPlayback && !self.audioInterrupted && !self.fullscreenCovered;
     [self logPlaybackEvent:[NSString stringWithFormat:
         @"reconcilePlayback begin allowed=%d wants=%d visible=%d active=%d interrupted=%d covered=%d",
         allowed, self.wantsPlayback, self.playerVisible, self.appActive, self.audioInterrupted, self.fullscreenCovered]];
@@ -951,7 +981,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         FSPlayerPlaybackSchedule schedule = player.playbackSchedule;
         // FSPlayer reports isPlaying=YES for Prepared even with autoplay disabled.
         // Prepared still needs an explicit play command; paused playback needs one to resume.
-        BOOL needsStart = schedule == FSPlayerPlaybackSchedulePrepared || !player.isPlaying;
+        BOOL needsStart = self.restoringAfterInterruption || schedule == FSPlayerPlaybackSchedulePrepared || !player.isPlaying;
         [self logPlaybackEvent:[NSString stringWithFormat:@"playback start decision schedule=%ld needsStart=%d",
             (long)schedule, needsStart]];
         if (needsStart) {
@@ -990,12 +1020,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self logPlaybackEvent:@"pause branch (playback disallowed or not prepared)"];
         [self endTemporaryDoubleSpeed];
         [player pause];
+        if (self.appInBackground && !player.isPictureInPictureActive) self.needsDecoderRecovery = YES;
     }
     [self refreshControls];
     [self logPlaybackEvent:@"reconcilePlayback end"];
 }
 
 - (void)refreshControls {
+    [self updatePictureInPicturePreparation];
     BOOL hasPlayer = self.player != nil;
     self.playButton.enabled = hasPlayer;
     self.speedButton.enabled = hasPlayer;
@@ -1074,6 +1106,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.player.currentPlaybackTime = 0;
     }
     self.wantsPlayback = !self.wantsPlayback;
+    if (!self.wantsPlayback) self.restoringAfterInterruption = NO;
     [self reconcilePlayback];
 }
 - (void)beginSeeking { self.seeking = YES; [self showControls]; }
@@ -1096,7 +1129,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self refreshProgress];
 }
 - (void)cancelSeek { self.seeking = NO; [self refreshProgress]; }
-- (void)pause { self.wantsPlayback = NO; [self reconcilePlayback]; }
+- (void)pause { self.wantsPlayback = NO; self.restoringAfterInterruption = NO; [self reconcilePlayback]; }
 
 - (void)clearPlayer {
     [self logPlaybackEvent:@"clearPlayer begin"];
@@ -1110,6 +1143,13 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.playerObservers removeAllObjects];
     FSPlayer *old = self.player;
     self.player = nil;
+    self.pictureInPictureStartPending = NO;
+    self.pictureInPicturePrepared = NO;
+    self.firstVideoFrameRendered = NO;
+    self.needsDecoderRecovery = NO;
+    self.restoringAfterInterruption = NO;
+    old.pictureInPictureRestoreUIHandler = nil;
+    [old destroyPictureInPictureController];
     [old.view removeFromSuperview];
     [old pause];
     [self logPlaybackEvent:@"shutdown begin"];
@@ -1149,12 +1189,102 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)applicationInactive:(NSNotification *)notification {
+    BOOL enteringBackground = [notification.name isEqualToString:UIApplicationDidEnterBackgroundNotification];
+    if (enteringBackground) self.appInBackground = YES;
+    if (self.appActive) {
+        [self updatePictureInPicturePreparation];
+        // AVKit starts the prepared inline controller when the app actually
+        // backgrounds. Do not explicitly open PiP for Control Center or alerts.
+        self.pictureInPictureStartPending = self.pictureInPicturePrepared && [self canPreparePictureInPicture];
+        if (self.pictureInPictureStartPending) [self schedulePictureInPictureStartTimeout];
+    }
     self.appActive = NO;
+    [self endTemporaryDoubleSpeed];
     [self reconcilePlayback];
 }
 - (void)applicationActive:(NSNotification *)notification {
     self.appActive = YES;
+    self.appInBackground = NO;
+    self.pictureInPictureStartPending = NO;
+    [self.player stopPictureInPicture];
     [self reconcilePlayback];
+}
+
+- (BOOL)canPreparePictureInPicture {
+    return self.player.isPreparedToPlay && self.firstVideoFrameRendered && self.wantsPlayback && !self.finished
+        && self.playerVisible && !self.fullscreenCovered && !self.audioInterrupted;
+}
+
+- (void)updatePictureInPicturePreparation {
+    FSPlayer *player = self.player;
+    if (!player) return;
+    if (![self canPreparePictureInPicture]) {
+        self.pictureInPictureStartPending = NO;
+        // Keep an active PiP window when its system pause button is used.
+        if (!player.isPictureInPictureActive || !self.playerVisible || self.fullscreenCovered || self.finished) {
+            [player destroyPictureInPictureController];
+            self.pictureInPicturePrepared = NO;
+        }
+        return;
+    }
+    if (!self.appActive || self.pictureInPicturePrepared) return;
+    __weak typeof(self) weakSelf = self;
+    __weak FSPlayer *weakPlayer = player;
+    NSUInteger generation = self.playbackGeneration;
+    player.pictureInPictureRestoreUIHandler = ^(void (^completion)(BOOL)) {
+        __strong typeof(weakSelf) self = weakSelf;
+        // The playback page and its optional fullscreen presentation stay mounted.
+        completion(self && weakPlayer && self.player == weakPlayer && self.playbackGeneration == generation
+            && self.playerVisible && !self.fullscreenCovered && self.window != nil);
+    };
+    self.pictureInPicturePrepared = [player preparePictureInPictureController];
+}
+
+- (void)schedulePictureInPictureStartTimeout {
+    __weak typeof(self) weakSelf = self;
+    __weak FSPlayer *weakPlayer = self.player;
+    NSUInteger generation = self.playbackGeneration;
+    NSUInteger attempt = ++self.pictureInPictureStartAttempt;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !weakPlayer || self.player != weakPlayer || self.playbackGeneration != generation
+            || self.pictureInPictureStartAttempt != attempt
+            || !self.pictureInPictureStartPending || weakPlayer.isPictureInPictureActive) return;
+        // The automatic transition is asynchronous. Suspend if AVKit never starts it.
+        self.pictureInPictureStartPending = NO;
+        [weakPlayer stopPictureInPicture];
+        [self logPlaybackEvent:@"picture in picture start timed out"];
+        [self reconcilePlayback];
+    });
+}
+
+- (void)pictureInPictureStateChanged:(NSNotification *)notification {
+    self.pictureInPictureStartPending = NO;
+    NSError *error = notification.userInfo[FSPlayerPictureInPictureErrorUserInfoKey];
+    [self logPlaybackEvent:[NSString stringWithFormat:@"picture in picture active=%d error=%@",
+        self.player.isPictureInPictureActive, error ?: @"none"]];
+    // A failed/closed PiP pauses in background; returning to foreground keeps the
+    // user's play intent. This notification must never become a fatal stream error.
+    [self reconcilePlayback];
+}
+
+- (void)recoverDecoderIfNeeded {
+    FSPlayer *player = self.player;
+    if (!self.needsDecoderRecovery || !player.isPreparedToPlay || self.finished) return;
+    self.needsDecoderRecovery = NO;
+    // VideoToolbox sessions can be reclaimed even when the video was already paused.
+    // Reopen only the video component through the public API; FSPlayer seeks back
+    // to its cached position and retains pause state (including one-frame refresh).
+    if ([player.monitor.vdecoder hasPrefix:@"avcodec-hw "]) {
+        BOOL recovered = [player switchVideoDecoder:YES];
+        [self logPlaybackEvent:[NSString stringWithFormat:@"foreground video decoder recovery accepted=%d", recovered]];
+        if (!recovered) {
+            self.wantsPlayback = NO;
+            [self reportFailure:@"无法恢复视频解码，请重试" player:player];
+        }
+    }
+    id<FSVideoRenderingProtocol> renderer = (id<FSVideoRenderingProtocol>)player.view;
+    if ([renderer respondsToSelector:@selector(setNeedsRefreshCurrentPic)]) [renderer setNeedsRefreshCurrentPic];
 }
 
 - (void)audioInterruption:(NSNotification *)notification {
@@ -1167,6 +1297,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         BOOL began = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan;
         self.audioInterrupted = began;
         if (!began && ([notification.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue] & AVAudioSessionInterruptionOptionShouldResume) == 0) self.wantsPlayback = NO;
+        // The engine pause notification can arrive after interruption end. Ignore
+        // that stale pause as a PiP user action until the requested resume starts.
+        self.restoringAfterInterruption = self.wantsPlayback;
         [self reconcilePlayback];
     });
 }

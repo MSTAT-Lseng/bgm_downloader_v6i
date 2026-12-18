@@ -49,11 +49,32 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   so it follows fullscreen reparenting without resizing the episode collection.
   The title bar background reaches the host edges; its text respects safe areas.
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns
-  interruption, route-loss, visibility, and foreground policy. Resume requires
-  retained user play intent, a visible player, an active app, and no active
+  interruption, route-loss, visibility, and foreground policy. FSPlayer's
+  `autoResumeOnForeground:` is explicitly disabled to avoid competing resume
+  intent (its public `pause` clears its internal lifecycle resume flag).
+  Resume requires retained user play intent, a visible player, either an active
+  app or active/starting Picture in Picture, and no active
   interruption. Interruption completion also requires the system's
-  `AVAudioSessionInterruptionOptionShouldResume`. Manual pause is not undone by
+  `AVAudioSessionInterruptionOptionShouldResume`. A pending interruption resume
+  ignores delayed engine pause notifications until playback starts, so they do
+  not masquerade as PiP user commands. Manual pause is not undone by
   returning from a browser or foreground transition.
+- Picture in Picture is enabled before creating FSPlayer and prepared after the
+  first rendered video frame while playback is requested. AVKit's automatic inline
+  transition gets a bounded grace period when the app becomes inactive, without
+  explicitly opening PiP for Control Center or alerts. Paused inline players destroy the
+  prepared controller so they cannot start automatic PiP. System PiP play/pause
+  updates the host's intent. Failed, closed, or timed-out starts suspend playback
+  in background without reporting a fatal stream error. Foreground entry cancels
+  pending starts, stops PiP, and restores inline/fullscreen playback. Replacement
+  and stop destroy the controller. The app declares the `audio` background mode.
+- When playback spends time in background without active PiP, foreground recovery
+  also covers manually paused videos. Hardware decoders (the pinned framework's
+  `monitor.vdecoder` prefix `avcodec-hw `) use public `switchVideoDecoder:YES` to
+  reopen the video component and seek to its cached position while preserving
+  pause state. Software decoding refreshes the current frame without reopening.
+  This does not recreate the player or discard request headers, cookies, or speed.
+  Decoder reopening/seek acceptance is not first-frame completion evidence.
 - With autoplay disabled, the `Prepared` schedule explicitly enters audio-session
   activation and `play`, even though FSPlayer's `isPlaying` also returns true for
   that schedule. Subsequent reconciliation retains the existing running-player
