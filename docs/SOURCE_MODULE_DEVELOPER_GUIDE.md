@@ -183,6 +183,12 @@ features:
     userAgent: "Mozilla/5.0 ..."          # Optional override
     skipInitialFetch: false               # Optional (default: false)
     function: "parseSearch"               # Optional (default: "parseSearch")
+    failureMessageFunction: "formatSearchFailure" # Optional JS hook name for customizing failure messages
+    messages:                             # Optional static custom messages (omitted keys use app defaults)
+      empty: "未找到番剧，请尝试缩短关键词。"
+      cookieVerification: "该站点需要人机验证，点击此处前往验证。"
+      cookieVerificationRetry: "验证状态未生效，请点击重新验证。"
+      error: "搜索失败，请稍后重试。"
     request:
       url: "https://anime.example.com/search"
       method: "GET"                       # "GET" or "POST"
@@ -213,7 +219,10 @@ features:
     - `"form"` (default): Encodes `keywordParam` + `extraParams` as `application/x-www-form-urlencoded`. Also supports generating an auto-submitting HTML `<form>` when `supportsNativeSearch: false`.
     - `"json"`: Sends `application/json` (either serializing parameters as a JSON object, or substituting `{keyword}` into `bodyTemplate`).
     - `"raw"`: Sends `bodyTemplate` verbatim with `{keyword}` / `{rawKeyword}` replaced.
-  - `encoding`: Response text charset override (e.g. `"gbk"` for legacy GBK/GB18030 Chinese pages). When omitted, auto-detects from HTTP `Content-Type` header, UTF-8, GB18030, and ISO-8859-1.
+    - `encoding`: Response text charset override (e.g. `"gbk"` for legacy GBK/GB18030 Chinese pages). When omitted, auto-detects from HTTP `Content-Type` header, UTF-8, GB18030, and ISO-8859-1.
+- `messages` (`Map`, optional) & `failureMessageFunction` (`String`, optional):
+  - All customization is optional; omitting them preserves the app's built-in Chinese copy.
+  - Resolution priority: explicit dynamic JS message (`bgm.failSearch(msg)`, `parseSearch` returning `{ items: [], message }` or `{ message }`, `verifyCookie` returning `{ valid: false, reason }`, or `bgm.requireCookieVerification(reason)`) > optional JS hook `formatSearchFailure(ctx)` (receiving `{ reason, keyword, errorCode, errorMessage, defaultMessage }` where `reason` is `"empty"`, `"cookieVerification"`, `"cookieVerificationRetry"`, or `"error"`) > static `features.search.messages.<reason>` > app default.
 
 ### 3.5 Feature 2: Episode List (`features.episodes`)
 
@@ -705,6 +714,7 @@ const { extractPlayerConfig } = require("./utils/decryptPlayer"); // `.js` suffi
 - `bgm.manifest`: Shortcut to `env.manifest`.
 - `bgm.requireCookieVerification(reason?)`: Immediately aborts the current script execution and tells the host app to present the Cookie Verification WebView (requires `features.search.cookieVerification` to be configured in `manifest.yaml`).
 - `bgm.invalidateCookiesAndRequireVerification(reason?)`: Clears expired/banned cookies from the module's persistent cookie jar and immediately triggers WebView cookie verification. Useful when a site's WAF invalidates a session mid-browsing!
+- `bgm.failSearch(message)`: Immediately stops `parseSearch` and surfaces `message` directly to the user in the source search list (without exposing raw JS stack traces).
 
 ---
 

@@ -68,6 +68,47 @@ public struct SourceCookieVerificationConfig: Equatable, Sendable {
     }
 }
 
+/// Category of a search failure or non-result state for customizing user-facing search feedback messages.
+public enum SourceSearchFailureReason: String, Codable, CaseIterable, Equatable, Sendable {
+    /// Search completed without error, but returned zero items.
+    case empty
+    /// Search requires interactive cookie/captcha verification before proceeding.
+    case cookieVerification
+    /// Search still requires cookie verification immediately after a verification attempt.
+    case cookieVerificationRetry
+    /// Search failed due to a network error, script error, invalid output, or explicit module failure.
+    case error
+}
+
+/// Optional static user-facing messages configured under `features.search.messages` in `manifest.yaml`.
+public struct SourceSearchMessagesConfig: Equatable, Sendable {
+    public let empty: String?
+    public let cookieVerification: String?
+    public let cookieVerificationRetry: String?
+    public let error: String?
+
+    public init(
+        empty: String? = nil,
+        cookieVerification: String? = nil,
+        cookieVerificationRetry: String? = nil,
+        error: String? = nil
+    ) {
+        self.empty = empty
+        self.cookieVerification = cookieVerification
+        self.cookieVerificationRetry = cookieVerificationRetry
+        self.error = error
+    }
+
+    public func message(for reason: SourceSearchFailureReason) -> String? {
+        switch reason {
+        case .empty: return empty
+        case .cookieVerification: return cookieVerification
+        case .cookieVerificationRetry: return cookieVerificationRetry
+        case .error: return error
+        }
+    }
+}
+
 /// Feature 1 configuration: Search (`features.search`, required for all modules).
 public struct SourceSearchFeatureConfig: Equatable, Sendable {
     public let supportsNativeSearch: Bool
@@ -77,6 +118,10 @@ public struct SourceSearchFeatureConfig: Equatable, Sendable {
     public let cookieVerification: SourceCookieVerificationConfig?
     public let skipInitialFetch: Bool
     public let function: String
+    /// Optional explicit JS hook function name for formatting search failures (falls back to `"formatSearchFailure"` by convention if omitted).
+    public let failureMessageFunction: String?
+    /// Optional static user-facing messages for search failure / empty / verification states.
+    public let messages: SourceSearchMessagesConfig
 
     public init(
         supportsNativeSearch: Bool,
@@ -85,7 +130,9 @@ public struct SourceSearchFeatureConfig: Equatable, Sendable {
         request: SourceRequestTemplate,
         cookieVerification: SourceCookieVerificationConfig? = nil,
         skipInitialFetch: Bool = false,
-        function: String = "parseSearch"
+        function: String = "parseSearch",
+        failureMessageFunction: String? = nil,
+        messages: SourceSearchMessagesConfig = SourceSearchMessagesConfig()
     ) {
         self.supportsNativeSearch = supportsNativeSearch
         self.requiresCookieVerification = requiresCookieVerification
@@ -94,6 +141,8 @@ public struct SourceSearchFeatureConfig: Equatable, Sendable {
         self.cookieVerification = cookieVerification
         self.skipInitialFetch = skipInitialFetch
         self.function = function
+        self.failureMessageFunction = failureMessageFunction
+        self.messages = messages
     }
 }
 
@@ -218,7 +267,9 @@ public struct SourceManifest: Equatable, Sendable {
 
     /// Whether any configured feature requires loading and executing JavaScript code.
     public var requiresJavaScriptRuntime: Bool {
-        if features.search.supportsNativeSearch || features.search.requiresCookieVerification {
+        if features.search.supportsNativeSearch
+            || features.search.requiresCookieVerification
+            || features.search.failureMessageFunction != nil {
             return true
         }
         if features.episodes?.supportsNativeEpisodes == true {
@@ -460,6 +511,8 @@ public struct SourceManifest: Equatable, Sendable {
         let userAgent = optionalNonEmptyString("userAgent", in: dict)
         let skipInitialFetch = dict["skipInitialFetch"]?.boolValue ?? false
         let function = optionalNonEmptyString("function", in: dict) ?? "parseSearch"
+        let failureMessageFunction = optionalNonEmptyString("failureMessageFunction", in: dict)
+        let messages = try parseSearchMessages(dict["messages"])
 
         return SourceSearchFeatureConfig(
             supportsNativeSearch: supportsNativeSearch,
@@ -468,7 +521,35 @@ public struct SourceManifest: Equatable, Sendable {
             request: request,
             cookieVerification: cookieConfig,
             skipInitialFetch: skipInitialFetch,
-            function: function
+            function: function,
+            failureMessageFunction: failureMessageFunction,
+            messages: messages
+        )
+    }
+
+    private static func parseSearchMessages(_ value: SourceValue?) throws -> SourceSearchMessagesConfig {
+        guard let value, !value.isNull else {
+            return SourceSearchMessagesConfig()
+        }
+        guard let obj = value.objectValue else {
+            throw SourceParserError.invalidManifest("'features.search.messages' must be a mapping.")
+        }
+
+        func optionalMessage(_ key: String) throws -> String? {
+            guard let fieldValue = obj[key], !fieldValue.isNull else {
+                return nil
+            }
+            guard let text = fieldValue.coercedStringValue?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw SourceParserError.invalidManifest("'features.search.messages.\(key)' must be a string.")
+            }
+            return text.isEmpty ? nil : text
+        }
+
+        return SourceSearchMessagesConfig(
+            empty: try optionalMessage("empty"),
+            cookieVerification: try optionalMessage("cookieVerification"),
+            cookieVerificationRetry: try optionalMessage("cookieVerificationRetry"),
+            error: try optionalMessage("error")
         )
     }
 

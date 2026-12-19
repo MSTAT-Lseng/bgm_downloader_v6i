@@ -407,31 +407,89 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
                     switch outcome {
                     case .results(let items):
                         self.results[packageName] = items
-                        self.sourceMessages[packageName] = items.isEmpty ? "未找到相关番剧，点击重试或修改下方名称。" : nil
+                        if items.isEmpty {
+                            let defaultEmptyMessage = "未找到相关番剧，点击重试或修改下方名称。"
+                            let customMessage = await session.resolveSearchFailureMessage(
+                                reason: .empty,
+                                keyword: self.keyword,
+                                defaultMessage: defaultEmptyMessage
+                            )
+                            try Task.checkCancellation()
+                            guard self.operationID == id else { return }
+                            self.sourceMessages[packageName] = customMessage ?? defaultEmptyMessage
+                        } else {
+                            self.sourceMessages[packageName] = nil
+                        }
                         self.rebuildSourceSections()
+                    case .failure(_, let message):
+                        self.results[packageName] = nil
+                        self.statusLabel.text = message
+                        self.retryButton.setTitle("重试", for: .normal)
+                        self.retryButton.isHidden = false
+                        self.showSourceMessage(message, for: operation)
                     case .openInBrowser(let action):
                         self.showSourceMessage("点击重新搜索", for: operation)
                         self.showBrowser(action, session: session, title: record.name)
                     case .requiresCookieVerification(let challenge):
-                        self.verify(challenge, session: session, retrying: operation, allowed: allowsVerification)
+                        let failureReason: SourceSearchFailureReason = allowsVerification
+                            ? .cookieVerification
+                            : .cookieVerificationRetry
+                        let defaultStatus = allowsVerification
+                            ? "需要完成安全验证后才能继续。"
+                            : "搜索源仍要求安全验证，请重试验证或选择其他搜索源。"
+                        let defaultRowMessage = "\(defaultStatus)\n点击继续验证"
+                        let customMessage = await session.resolveSearchFailureMessage(
+                            reason: failureReason,
+                            keyword: self.keyword,
+                            explicitMessage: allowsVerification ? challenge.reason : nil,
+                            challengeReason: challenge.reason,
+                            defaultMessage: defaultRowMessage
+                        )
+                        try Task.checkCancellation()
+                        guard self.operationID == id else { return }
+                        self.verify(
+                            challenge,
+                            session: session,
+                            retrying: operation,
+                            allowed: allowsVerification,
+                            customMessage: customMessage
+                        )
                     }
                 }
                 self.tableView.reloadData()
             } catch {
                 guard !Task.isCancelled, self.operationID == id else { return }
                 BgmSourceModule.logger.e("Watch operation failed", error: error)
-                self.statusLabel.text = error.localizedDescription
-                self.retryButton.setTitle("重试", for: .normal)
-                self.retryButton.isHidden = false
-                if case .search = operation {
-                    self.showSourceMessage("\(error.localizedDescription)\n点击重试", for: operation)
-                } else if !self.sections.isEmpty, self.navigationController?.topViewController === self {
-                    let alert = UIAlertController(title: "加载失败", message: error.localizedDescription, preferredStyle: .alert)
-                    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-                    alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
-                        self?.run(operation)
-                    })
-                    self.present(alert, animated: true)
+                if case .search(let packageName) = operation {
+                    let defaultRowMessage = "\(error.localizedDescription)\n点击重试"
+                    let customMessage: String?
+                    if let session = self.sessions[packageName] {
+                        customMessage = await session.resolveSearchFailureMessage(
+                            reason: .error,
+                            keyword: self.keyword,
+                            error: error,
+                            defaultMessage: defaultRowMessage
+                        )
+                    } else {
+                        customMessage = nil
+                    }
+                    guard !Task.isCancelled, self.operationID == id else { return }
+                    self.statusLabel.text = customMessage ?? error.localizedDescription
+                    self.retryButton.setTitle("重试", for: .normal)
+                    self.retryButton.isHidden = false
+                    self.showSourceMessage(customMessage ?? defaultRowMessage, for: operation)
+                } else {
+                    self.statusLabel.text = error.localizedDescription
+                    self.retryButton.setTitle("重试", for: .normal)
+                    self.retryButton.isHidden = false
+                    if !self.sections.isEmpty, self.navigationController?.topViewController === self {
+                        let alert = UIAlertController(title: "加载失败", message: error.localizedDescription, preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+                        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
+                            self?.run(operation)
+                        })
+                        self.present(alert, animated: true)
+                    }
                 }
             }
         }
@@ -476,13 +534,15 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         _ challenge: SourceCookieChallenge,
         session: SourceParserSession,
         retrying operation: Operation,
-        allowed: Bool
+        allowed: Bool,
+        customMessage: String?
     ) {
         guard navigationController?.topViewController === self else { return }
-        statusLabel.text = allowed ? "需要完成安全验证后才能继续。" : "搜索源仍要求安全验证，请重试验证或选择其他搜索源。"
+        let defaultStatus = allowed ? "需要完成安全验证后才能继续。" : "搜索源仍要求安全验证，请重试验证或选择其他搜索源。"
+        statusLabel.text = customMessage ?? defaultStatus
         retryButton.setTitle("继续验证", for: .normal)
         retryButton.isHidden = false
-        showSourceMessage("\(statusLabel.text ?? "需要安全验证")\n点击继续验证", for: operation)
+        showSourceMessage(customMessage ?? "\(defaultStatus)\n点击继续验证", for: operation)
         // A source can report valid cookies and immediately challenge again. Require a manual retry then.
         guard allowed else {
             BgmSourceModule.logger.w("Source '\(challenge.packageName)' requested cookie verification again immediately after verification")

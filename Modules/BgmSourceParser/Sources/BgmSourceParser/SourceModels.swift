@@ -260,6 +260,8 @@ public enum SourceSearchOutcome: Equatable, Sendable {
     case requiresCookieVerification(SourceCookieChallenge)
     /// Native search succeeded with parsed entries.
     case results([SourceSearchItem])
+    /// Native search reported a module-defined user-facing message (e.g. empty hint or `bgm.failSearch(...)`).
+    case failure(reason: SourceSearchFailureReason, message: String)
 }
 
 // MARK: - Feature 2: Episode List Models

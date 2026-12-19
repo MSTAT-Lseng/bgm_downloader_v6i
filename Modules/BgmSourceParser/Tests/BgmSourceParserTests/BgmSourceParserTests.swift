@@ -232,6 +232,181 @@ final class BgmSourceParserTests: XCTestCase {
         XCTAssertThrowsError(try SourceManifest.parse(yamlText: inlineCodeYAML))
     }
 
+    func testCustomSearchFailureMessagePriorityAndOptionalFallback() async throws {
+        let yaml = """
+        name: "自定义提示测试源"
+        packageName: com.example.custommessages
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            requiresCookieVerification: true
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+            cookieVerification:
+              url: "https://example.com/verify"
+            messages:
+              empty: "静态空结果文案"
+              cookieVerification: "静态验证文案"
+              cookieVerificationRetry: "静态二次验证文案"
+              error: "静态错误文案"
+        """
+
+        let script = """
+        function verifyCookie(ctx) {
+            if (ctx.cookies.ok === '1') return true;
+            if (ctx.cookies.custom_reason === '1') {
+                return { valid: false, reason: '动态 Cookie 验证提示' };
+            }
+            return false;
+        }
+
+        function parseSearch(ctx) {
+            if (ctx.keyword === 'rate_limit') {
+                bgm.failSearch('搜索过于频繁，请 10 秒后重试');
+            }
+            if (ctx.keyword === 'empty_with_msg') {
+                return { items: [], message: '请去掉季度后缀重新搜索' };
+            }
+            return [];
+        }
+
+        function formatSearchFailure(ctx) {
+            if (ctx.reason === 'empty' && ctx.keyword === 'hook_empty') {
+                return '动态钩子空结果：' + ctx.keyword;
+            }
+            if (ctx.reason === 'error' && ctx.errorCode === 'NETWORK_ERROR') {
+                return '动态钩子网络提示：' + ctx.keyword;
+            }
+            return null;
+        }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data(script.utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: MockHTTPTransport { spec in
+                SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: [:],
+                    rawBody: Data(),
+                    decodedBody: ""
+                )
+            }
+        )
+
+        // 1. Cookie check returning { valid: false, reason } feeds challenge.reason -> overrides static manifest copy.
+        try session.store.upsertCookie(SourceStoredCookie(name: "custom_reason", value: "1", domain: "example.com"))
+        let cookieOutcome = try await session.search(keyword: "芙莉莲")
+        guard case .requiresCookieVerification(let challenge) = cookieOutcome else {
+            return XCTFail("Expected cookie challenge")
+        }
+        XCTAssertEqual(challenge.reason, "动态 Cookie 验证提示")
+        let resolvedCookieMsg = await session.resolveSearchFailureMessage(
+            reason: .cookieVerification,
+            keyword: "芙莉莲",
+            explicitMessage: challenge.reason,
+            challengeReason: challenge.reason
+        )
+        XCTAssertEqual(resolvedCookieMsg, "动态 Cookie 验证提示")
+
+        // 2. Retry cookie verification without hook override falls back to static manifest cookieVerificationRetry.
+        let retryCookieMsg = await session.resolveSearchFailureMessage(
+            reason: .cookieVerificationRetry,
+            keyword: "芙莉莲",
+            challengeReason: challenge.reason
+        )
+        XCTAssertEqual(retryCookieMsg, "静态二次验证文案")
+
+        // Mark cookie valid to test search outcomes.
+        try session.store.upsertCookie(SourceStoredCookie(name: "ok", value: "1", domain: "example.com"))
+
+        // 3. bgm.failSearch(...) produces .failure(reason: .error, message: ...).
+        let failOutcome = try await session.search(keyword: "rate_limit")
+        guard case .failure(let failReason, let failMessage) = failOutcome else {
+            return XCTFail("Expected .failure from bgm.failSearch")
+        }
+        XCTAssertEqual(failReason, .error)
+        XCTAssertEqual(failMessage, "搜索过于频繁，请 10 秒后重试")
+
+        // 4. { items: [], message } produces .failure(reason: .empty, message: ...).
+        let customEmptyOutcome = try await session.search(keyword: "empty_with_msg")
+        guard case .failure(let emptyReason, let emptyMessage) = customEmptyOutcome else {
+            return XCTFail("Expected .failure from empty result with custom message")
+        }
+        XCTAssertEqual(emptyReason, .empty)
+        XCTAssertEqual(emptyMessage, "请去掉季度后缀重新搜索")
+
+        // 5. Empty [] invokes formatSearchFailure(ctx) first, then falls back to static manifest messages.empty.
+        let hookEmptyMsg = await session.resolveSearchFailureMessage(reason: .empty, keyword: "hook_empty")
+        XCTAssertEqual(hookEmptyMsg, "动态钩子空结果：hook_empty")
+
+        let staticEmptyMsg = await session.resolveSearchFailureMessage(reason: .empty, keyword: "other_anime")
+        XCTAssertEqual(staticEmptyMsg, "静态空结果文案")
+
+        // 6. Error path invokes formatSearchFailure(ctx) with errorCode, falling back to static messages.error.
+        let hookNetMsg = await session.resolveSearchFailureMessage(
+            reason: .error,
+            keyword: "芙莉莲",
+            error: SourceParserError.networkFailure("timed out")
+        )
+        XCTAssertEqual(hookNetMsg, "动态钩子网络提示：芙莉莲")
+
+        let staticErrMsg = await session.resolveSearchFailureMessage(
+            reason: .error,
+            keyword: "芙莉莲",
+            error: SourceParserError.httpRequestLimitExceeded(25)
+        )
+        XCTAssertEqual(staticErrMsg, "静态错误文案")
+    }
+
+    func testUnconfiguredSearchFailureMessagesReturnNilForAppDefault() async throws {
+        let yaml = """
+        name: "默认提示测试源"
+        packageName: com.example.defaultmessages
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+        """
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data("function parseSearch(ctx) { return []; }".utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(zipData: zipData, storageRegistry: registry)
+        let resolvedEmpty = await session.resolveSearchFailureMessage(reason: .empty, keyword: "测试")
+        let resolvedError = await session.resolveSearchFailureMessage(
+            reason: .error,
+            keyword: "测试",
+            error: SourceParserError.networkFailure("offline")
+        )
+        XCTAssertNil(resolvedEmpty)
+        XCTAssertNil(resolvedError)
+    }
+
     func testBrowserOnlySearchModuleDoesNotRequireScriptOrEpisodes() async throws {
         let yaml = """
         name: "浏览器跳转源"

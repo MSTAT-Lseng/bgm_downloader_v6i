@@ -185,6 +185,12 @@ features:
     userAgent: "Mozilla/5.0 ..."          # 可选：覆盖全局 userAgent
     skipInitialFetch: false               # 可选：默认 false（由解析器先按 request 抓取页面再交给 JS）
     function: "parseSearch"               # 可选：JS 入口函数名，默认 "parseSearch"
+    failureMessageFunction: "formatSearchFailure" # 可选：自定义搜索失败提示文案的 JS 钩子函数名
+    messages:                             # 可选：按场景静态覆盖搜索失败/空结果/验证提示文案（未配置则走应用默认文案）
+      empty: "未找到番剧，建议仅输入主标题后重试。"
+      cookieVerification: "该站点触发了人机验证，点击此处完成验证。"
+      cookieVerificationRetry: "验证状态尚未生效，请点击重新验证。"
+      error: "站点暂时无法访问，请稍后重试。"
     request:
       url: "https://anime.example.com/search"
       method: "GET"                       # "GET" 或 "POST"（默认 "GET"）
@@ -212,6 +218,9 @@ features:
 3. **适配原生搜索解析（`supportsNativeSearch: true`）**：
    - 引擎自动携带 `User-Agent`、自定义 `headers` 及该源已持久化的 Cookie 请求 `request`（若脚本希望完全自行构造请求，可设 `skipInitialFetch: true`），随后将响应 HTML 与上下文传入 `parseSearch(ctx)`。
    - **关键词注入方式**：既可以通过 `keywordParam: "wd"` 自动拼接查询参数/表单字段，也可以在 `request.url`（如 `"https://example.com/s/{keyword}.html"`）或 `bodyTemplate` 中使用占位符 `{keyword}`（自动做 URL 或 JSON 转义）或 `{rawKeyword}`（原始字符串）。
+4. **可选自定义搜索失败提示文案（`messages` / 动态返回 / `formatSearchFailure`）**：
+   - 模块完全可以不配置此能力；未配置或返回 `null`/`""` 时自动使用应用内置默认文案。
+   - **优先级**：JS 动态文案（`bgm.failSearch(message)`、`parseSearch` 返回 `{ items: [], message }` 或 `{ message }`、`verifyCookie` 返回 `{ valid: false, reason }`、`bgm.requireCookieVerification(reason)`）> 可选 JS 钩子 `formatSearchFailure(ctx)`（参数 `{ reason, keyword, errorCode, errorMessage, defaultMessage }`，其中 `reason` 为 `"empty"` / `"cookieVerification"` / `"cookieVerificationRetry"` / `"error"`）> `manifest.yaml` 中 `features.search.messages.<reason>` > 应用默认文案。
 
 ### 3.5 基础功能 2：剧集列表解析功能（`features.episodes`）
 
@@ -701,6 +710,7 @@ const { extractPlayerJSON } = require("./utils/playerHelper"); // `.js` 后缀�
 - `bgm.manifest`：等价于 `env.manifest`。
 - `bgm.requireCookieVerification(reason?)`：立即中止当前脚本执行，并通知上层弹出 WebView 进行 Cookie 验证（需在 `manifest.yaml` 中配置 `features.search.cookieVerification`）。
 - `bgm.invalidateCookiesAndRequireVerification(reason?)`：立即清空当前已失效的持久化 Cookie 并请求弹出 WebView 重新验证。适用于使用中途遭遇网站 WAF 拦截或验证码过期的场景。
+- `bgm.failSearch(message)`：立即中止 `parseSearch` 执行，并将 `message` 直接作为搜索失败提示展示给用户（不暴露原始 JS 异常堆栈）。
 
 ---
 

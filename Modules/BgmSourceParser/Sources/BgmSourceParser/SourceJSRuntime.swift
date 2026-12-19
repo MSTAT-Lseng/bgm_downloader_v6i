@@ -29,6 +29,7 @@ public struct SourceJSRuntimeConfiguration: Sendable {
 enum SourceJSExecutionResult: Sendable {
     case value(SourceValue)
     case cookieVerificationRequested(reason: String?)
+    case searchFailed(message: String)
 }
 
 /// Isolated `JavaScriptCore` execution engine for search source scripts.
@@ -42,6 +43,7 @@ enum SourceJSExecutionResult: Sendable {
 /// - `require`: CommonJS module loader across `.js` files packaged inside the `.zip` archive
 /// - `console`: Persistent diagnostic logging visible in Settings
 /// - `bgm.requireCookieVerification(reason?)`: Mid-execution cookie challenge trigger
+/// - `bgm.failSearch(message)`: Mid-execution custom search failure message trigger
 final class SourceJSRuntime: @unchecked Sendable {
     private let package: SourcePackage
     private let store: SourcePersistentStore
@@ -75,16 +77,52 @@ final class SourceJSRuntime: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             workerQueue.async {
                 do {
-                    let result = try self.invokeSynchronously(
+                    guard let result = try self.invokeSynchronously(
                         functionName: functionName,
                         argument: argument,
-                        effectiveUserAgent: effectiveUserAgent
-                    )
+                        effectiveUserAgent: effectiveUserAgent,
+                        requireFunction: true
+                    ) else {
+                        throw SourceParserError.scriptExecutionFailed(
+                            function: functionName,
+                            message: "Function '\(functionName)' is not defined in module script."
+                        )
+                    }
                     continuation.resume(returning: result)
                 } catch {
                     BgmSourceParser.logger.e(
                         "[\(self.package.manifest.packageName)][JS][\(functionName)] Script execution failed",
                         error: error
+                    )
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Invokes an optional JavaScript hook function if the module has an entry script and defines `functionName`.
+    /// Returns `nil` silently when no entry script is loaded or the function is not defined.
+    func invokeOptional(
+        functionName: String,
+        argument: SourceValue,
+        effectiveUserAgent: String
+    ) async throws -> SourceJSExecutionResult? {
+        guard package.entryScriptSource != nil else {
+            return nil
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            workerQueue.async {
+                do {
+                    let result = try self.invokeSynchronously(
+                        functionName: functionName,
+                        argument: argument,
+                        effectiveUserAgent: effectiveUserAgent,
+                        requireFunction: false
+                    )
+                    continuation.resume(returning: result)
+                } catch {
+                    BgmSourceParser.logger.w(
+                        "[\(self.package.manifest.packageName)][JS][\(functionName)] Optional hook failed: \(error.localizedDescription)"
                     )
                     continuation.resume(throwing: error)
                 }
@@ -99,15 +137,20 @@ final class SourceJSRuntime: @unchecked Sendable {
         var fatalError: SourceParserError?
         var requestedCookieVerification = false
         var cookieVerificationReason: String?
+        var searchFailureMessage: String?
     }
 
     private func invokeSynchronously(
         functionName: String,
         argument: SourceValue,
-        effectiveUserAgent: String
-    ) throws -> SourceJSExecutionResult {
+        effectiveUserAgent: String,
+        requireFunction: Bool
+    ) throws -> SourceJSExecutionResult? {
         guard let entrySource = package.entryScriptSource else {
-            throw SourceParserError.missingScriptFile(package.manifest.scriptPath)
+            if requireFunction {
+                throw SourceParserError.missingScriptFile(package.manifest.scriptPath)
+            }
+            return nil
         }
         guard let vm = JSVirtualMachine(), let context = JSContext(virtualMachine: vm) else {
             throw SourceParserError.scriptExecutionFailed(
@@ -203,6 +246,9 @@ final class SourceJSRuntime: @unchecked Sendable {
         if state.requestedCookieVerification {
             return .cookieVerificationRequested(reason: state.cookieVerificationReason)
         }
+        if let searchFailureMessage = state.searchFailureMessage {
+            return .searchFailed(message: searchFailureMessage)
+        }
         if let fatal = state.fatalError {
             throw fatal
         }
@@ -214,6 +260,7 @@ final class SourceJSRuntime: @unchecked Sendable {
         let argJSON = try argument.toJSONString()
         context.setObject(functionName, forKeyedSubscript: "__bgm_target_fn" as NSString)
         context.setObject(argJSON, forKeyedSubscript: "__bgm_arg_json" as NSString)
+        context.setObject(!requireFunction, forKeyedSubscript: "__bgm_optional_fn" as NSString)
 
         let rawOutput = context.evaluateScript(
             """
@@ -227,6 +274,9 @@ final class SourceJSRuntime: @unchecked Sendable {
                     fn = exports[fnName].bind(exports);
                 }
                 if (typeof fn !== 'function') {
+                    if (__bgm_optional_fn) {
+                        return "__BGM_OPTIONAL_FUNCTION_MISSING__";
+                    }
                     throw new Error("Function '" + fnName + "' is not defined in module script.");
                 }
                 const arg = JSON.parse(__bgm_arg_json);
@@ -262,6 +312,12 @@ final class SourceJSRuntime: @unchecked Sendable {
             )
             return .cookieVerificationRequested(reason: state.cookieVerificationReason)
         }
+        if let searchFailureMessage = state.searchFailureMessage {
+            BgmSourceParser.logger.w(
+                "[\(package.manifest.packageName)] JS '\(functionName)' reported custom search failure: \(searchFailureMessage)"
+            )
+            return .searchFailed(message: searchFailureMessage)
+        }
         if let fatal = state.fatalError {
             throw fatal
         }
@@ -271,6 +327,9 @@ final class SourceJSRuntime: @unchecked Sendable {
 
         guard let jsonText = rawOutput?.toString() else {
             return .value(.null)
+        }
+        if !requireFunction && jsonText == "__BGM_OPTIONAL_FUNCTION_MISSING__" {
+            return nil
         }
         do {
             let decoded = try SourceValue.fromJSONString(jsonText)
@@ -327,6 +386,16 @@ final class SourceJSRuntime: @unchecked Sendable {
             try? storeRef.clearCookies()
         }
         context.setObject(invalidateCookiesBlock, forKeyedSubscript: "__native_clear_cookies_silent" as NSString)
+
+        // Allow scripts to report a user-facing search failure message without exposing raw JS stack traces.
+        let failSearchBlock: @convention(block) (String) -> Void = { message in
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            state.searchFailureMessage = trimmed.isEmpty ? "搜索失败，请重试。" : trimmed
+            if let current = JSContext.current() {
+                throwJS(current, "__BGM_SEARCH_FAILED__")
+            }
+        }
+        context.setObject(failSearchBlock, forKeyedSubscript: "__native_fail_search" as NSString)
     }
 
     private func installStorageBridge(
@@ -1093,6 +1162,9 @@ final class SourceJSRuntime: @unchecked Sendable {
             invalidateCookiesAndRequireVerification: function(reason) {
                 __native_clear_cookies_silent();
                 __native_require_cookie_verification(String(reason ?? ''));
+            },
+            failSearch: function(message) {
+                __native_fail_search(String(message ?? ''));
             }
         });
     })();

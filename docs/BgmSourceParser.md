@@ -61,7 +61,8 @@ For authoring `.zip` source modules, see:
 - `SourceParserSession`:
   - `supportsNativeSearch` / `supportsNativeEpisodes` / `supportsNativeVideo`
   - `webViewUserScripts(for:)` / `makeEpisodesWebViewAction(detailURL:)` / `makeVideoWebViewAction(playPageURL:)`
-  - `search(keyword:bypassCookiePrecheck:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`)
+  - `search(keyword:bypassCookiePrecheck:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`, `.failure(reason:message:)`)
+  - `resolveSearchFailureMessage(reason:keyword:explicitMessage:challengeReason:error:defaultMessage:) async -> String?` — Optional module-customized search failure / empty / verification message resolution (`JS dynamic > formatSearchFailure hook > manifest features.search.messages > nil` for app defaults).
   - `verifyStoredCookies() async throws -> Bool`
   - `fetchEpisodes(detailURL:) async throws -> SourceEpisodesOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.catalog(SourceEpisodeCatalog)`)
   - `resolveVideo(playPageURL:) async throws -> SourceVideoOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.stream(SourceVideoStream)`)

@@ -157,9 +157,13 @@ public final class SourceParserSession: @unchecked Sendable {
 
     /// Executes the module's JavaScript cookie validity check (`verifyCookie(ctx)`) against currently stored cookies.
     public func verifyStoredCookies() async throws -> Bool {
+        try await evaluateStoredCookies().valid
+    }
+
+    private func evaluateStoredCookies() async throws -> (valid: Bool, reason: String?) {
         let searchConfig = package.manifest.features.search
         guard let verification = searchConfig.cookieVerification else {
-            return true
+            return (true, nil)
         }
 
         let ua = effectiveUserAgent(featureOverride: searchConfig.userAgent)
@@ -185,20 +189,86 @@ public final class SourceParserSession: @unchecked Sendable {
             effectiveUserAgent: ua
         )
         switch execution {
-        case .cookieVerificationRequested:
-            return false
+        case .cookieVerificationRequested(let reason):
+            return (false, Self.nonEmptyTrimmed(reason))
+        case .searchFailed(let message):
+            return (false, Self.nonEmptyTrimmed(message))
         case .value(let val):
             if let flag = val.boolValue {
-                return flag
+                return (flag, nil)
             }
-            if let validProp = val.objectValue?["valid"]?.boolValue {
-                return validProp
+            if let obj = val.objectValue, let validProp = obj["valid"]?.boolValue {
+                let reason = Self.nonEmptyTrimmed((obj["reason"] ?? obj["message"])?.coercedStringValue)
+                return (validProp, validProp ? nil : reason)
             }
             throw SourceParserError.invalidScriptOutput(
                 function: verification.checkFunction,
-                message: "Expected boolean or { valid: boolean } from cookie check function."
+                message: "Expected boolean or { valid: boolean, reason?: string } from cookie check function."
             )
         }
+    }
+
+    /// Resolves an optional module-customized user-facing message for a search failure or non-result state.
+    ///
+    /// Priority order:
+    /// 1. Explicit dynamic JS message produced during search (e.g. `bgm.failSearch(...)`, `{ items: [], message }`,
+    ///    or `challenge.reason` on initial cookie verification).
+    /// 2. Optional JS hook function (`features.search.failureMessageFunction`, or `"formatSearchFailure"` by convention).
+    /// 3. Static text configured in `manifest.yaml` under `features.search.messages.<reason>`.
+    /// 4. Returns `nil` if the module does not customize the message so the UI falls back to its built-in default copy.
+    public func resolveSearchFailureMessage(
+        reason: SourceSearchFailureReason,
+        keyword: String,
+        explicitMessage: String? = nil,
+        challengeReason: String? = nil,
+        error: Error? = nil,
+        defaultMessage: String? = nil
+    ) async -> String? {
+        if let explicit = Self.nonEmptyTrimmed(explicitMessage) {
+            return explicit
+        }
+
+        let searchConfig = package.manifest.features.search
+        if package.entryScriptSource != nil {
+            let hookName = searchConfig.failureMessageFunction ?? "formatSearchFailure"
+            let ua = effectiveUserAgent(featureOverride: searchConfig.userAgent)
+            let errorCode = error.map(Self.diagnosticErrorCode(for:))
+            let errorMessage = Self.nonEmptyTrimmed(error?.localizedDescription ?? challengeReason)
+            let ctx: SourceValue = .object([
+                "reason": .string(reason.rawValue),
+                "keyword": .string(keyword),
+                "errorCode": errorCode.map(SourceValue.string) ?? .null,
+                "errorMessage": errorMessage.map(SourceValue.string) ?? .null,
+                "defaultMessage": defaultMessage.map(SourceValue.string) ?? .null,
+            ])
+
+            if let execution = try? await jsRuntime.invokeOptional(
+                functionName: hookName,
+                argument: ctx,
+                effectiveUserAgent: ua
+            ) {
+                switch execution {
+                case .value(let val):
+                    if let text = Self.nonEmptyTrimmed(val.stringValue) {
+                        return text
+                    }
+                    if let obj = val.objectValue,
+                       let text = Self.nonEmptyTrimmed((obj["message"] ?? obj["text"])?.coercedStringValue) {
+                        return text
+                    }
+                case .searchFailed(let message):
+                    if let text = Self.nonEmptyTrimmed(message) {
+                        return text
+                    }
+                case .cookieVerificationRequested(let challengeText):
+                    if let text = Self.nonEmptyTrimmed(challengeText) {
+                        return text
+                    }
+                }
+            }
+        }
+
+        return searchConfig.messages.message(for: reason)
     }
 
     // MARK: - Feature 1: Search
@@ -220,10 +290,10 @@ public final class SourceParserSession: @unchecked Sendable {
         }
 
         if searchConfig.requiresCookieVerification && !bypassCookiePrecheck {
-            let isValid = try await verifyStoredCookies()
-            if !isValid {
+            let cookieCheck = try await evaluateStoredCookies()
+            if !cookieCheck.valid {
                 BgmSourceParser.logger.w("[\(packageName)] Cookie pre-check failed; requesting verification")
-                return .requiresCookieVerification(try makeCookieChallenge())
+                return .requiresCookieVerification(try makeCookieChallenge(reason: cookieCheck.reason))
             }
         }
 
@@ -262,14 +332,32 @@ public final class SourceParserSession: @unchecked Sendable {
             }
             throw SourceParserError.cookieVerificationNotConfigured
 
+        case .searchFailed(let message):
+            BgmSourceParser.logger.w("[\(packageName)] Search reported module failure: \(message)")
+            return .failure(reason: .error, message: message)
+
         case .value(let rawResult):
-            let items = try Self.decodeSearchItems(
+            let decoded = try Self.decodeSearchResult(
                 from: rawResult,
                 baseURL: baseURL,
                 functionName: searchConfig.function
             )
-            BgmSourceParser.logger.i("[\(packageName)] Search completed: \(items.count) results")
-            return .results(items)
+            if let items = decoded.items {
+                if items.isEmpty, let customMessage = decoded.message {
+                    BgmSourceParser.logger.i("[\(packageName)] Search returned 0 results with custom message")
+                    return .failure(reason: .empty, message: customMessage)
+                }
+                BgmSourceParser.logger.i("[\(packageName)] Search completed: \(items.count) results")
+                return .results(items)
+            }
+            if let customMessage = decoded.message {
+                BgmSourceParser.logger.w("[\(packageName)] Search returned failure message: \(customMessage)")
+                return .failure(reason: .error, message: customMessage)
+            }
+            throw SourceParserError.invalidScriptOutput(
+                function: searchConfig.function,
+                message: "Expected an array of search items, { items: [...], message? }, or { message }."
+            )
         }
     }
 
@@ -323,6 +411,12 @@ public final class SourceParserSession: @unchecked Sendable {
         switch execution {
         case .cookieVerificationRequested(let reason):
             return .requiresCookieVerification(try makeCookieChallenge(reason: reason))
+
+        case .searchFailed(let message):
+            throw SourceParserError.scriptExecutionFailed(
+                function: episodesConfig.function,
+                message: message
+            )
 
         case .value(let rawResult):
             let catalog = try Self.decodeEpisodeCatalog(
@@ -389,6 +483,12 @@ public final class SourceParserSession: @unchecked Sendable {
         case .cookieVerificationRequested(let reason):
             return .requiresCookieVerification(try makeCookieChallenge(reason: reason))
 
+        case .searchFailed(let message):
+            throw SourceParserError.scriptExecutionFailed(
+                function: videoConfig.function,
+                message: message
+            )
+
         case .value(let rawResult):
             let stream = try Self.decodeVideoStream(
                 from: rawResult,
@@ -421,6 +521,11 @@ public final class SourceParserSession: @unchecked Sendable {
             throw SourceParserError.scriptExecutionFailed(
                 function: ext.function,
                 message: "Cookie verification was requested during custom extension execution."
+            )
+        case .searchFailed(let message):
+            throw SourceParserError.scriptExecutionFailed(
+                function: ext.function,
+                message: message
             )
         case .value(let value):
             return value
@@ -530,24 +635,55 @@ public final class SourceParserSession: @unchecked Sendable {
 
     // MARK: - Script Output Decoders
 
+    static func decodeSearchResult(
+        from value: SourceValue,
+        baseURL: URL,
+        functionName: String
+    ) throws -> (items: [SourceSearchItem]?, message: String?) {
+        if let arr = value.arrayValue {
+            let items = try decodeSearchItemList(arr, baseURL: baseURL, functionName: functionName)
+            return (items, nil)
+        }
+        guard let obj = value.objectValue else {
+            throw SourceParserError.invalidScriptOutput(
+                function: functionName,
+                message: "Expected an array of search items (or { items: [...], message? })."
+            )
+        }
+        let message = nonEmptyTrimmed((obj["message"] ?? obj["error"] ?? obj["emptyMessage"])?.coercedStringValue)
+        if let arr = (obj["items"] ?? obj["results"])?.arrayValue {
+            let items = try decodeSearchItemList(arr, baseURL: baseURL, functionName: functionName)
+            return (items, message)
+        }
+        if let message {
+            return (nil, message)
+        }
+        throw SourceParserError.invalidScriptOutput(
+            function: functionName,
+            message: "Expected an array of search items (or { items: [...], message? } / { message })."
+        )
+    }
+
     static func decodeSearchItems(
         from value: SourceValue,
         baseURL: URL,
         functionName: String
     ) throws -> [SourceSearchItem] {
-        let rawList: [SourceValue]
-        if let arr = value.arrayValue {
-            rawList = arr
-        } else if let obj = value.objectValue,
-                  let arr = (obj["items"] ?? obj["results"])?.arrayValue {
-            rawList = arr
-        } else {
+        let decoded = try decodeSearchResult(from: value, baseURL: baseURL, functionName: functionName)
+        guard let items = decoded.items else {
             throw SourceParserError.invalidScriptOutput(
                 function: functionName,
                 message: "Expected an array of search items (or { items: [...] })."
             )
         }
+        return items
+    }
 
+    private static func decodeSearchItemList(
+        _ rawList: [SourceValue],
+        baseURL: URL,
+        functionName: String
+    ) throws -> [SourceSearchItem] {
         var items: [SourceSearchItem] = []
         items.reserveCapacity(rawList.count)
 
@@ -748,6 +884,23 @@ public final class SourceParserSession: @unchecked Sendable {
             function: functionName,
             message: "Expected a playable URL string or { url, headers? } object."
         )
+    }
+
+    private static func diagnosticErrorCode(for error: Error) -> String {
+        guard let parserError = error as? SourceParserError else {
+            return "UNKNOWN"
+        }
+        switch parserError {
+        case .networkFailure: return "NETWORK_ERROR"
+        case .httpRequestLimitExceeded: return "HTTP_LIMIT"
+        case .scriptExecutionFailed: return "SCRIPT_ERROR"
+        case .invalidScriptOutput: return "INVALID_OUTPUT"
+        case .invalidRequestConfiguration: return "INVALID_REQUEST"
+        case .featureNotConfigured: return "UNSUPPORTED_FEATURE"
+        case .cookieVerificationNotConfigured: return "COOKIE_UNCONFIGURED"
+        case .storageFailure: return "STORAGE_ERROR"
+        default: return "PARSER_ERROR"
+        }
     }
 
     private static func nonEmptyTrimmed(_ text: String?) -> String? {
