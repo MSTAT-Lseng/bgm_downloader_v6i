@@ -208,6 +208,7 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic) BOOL seeking;
 @property (nonatomic) BOOL fullscreenCovered;
 @property (nonatomic) BOOL fullscreenTransition;
+@property (nonatomic) BOOL fullscreenLayout;
 @property (nonatomic) BOOL pendingFullscreenExit;
 @property (nonatomic) BOOL audioSessionActive;
 @property (nonatomic) float selectedPlaybackRate;
@@ -770,7 +771,39 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self refreshControls];
 }
 
+- (BOOL)isLandscapeLayout {
+    // Fullscreen is always landscape; inline on iPhone is always portrait even
+    // while a fullscreen dismissal transition is still settling the scene orientation.
+    if (self.fullscreenLayout) return YES;
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return NO;
+    return UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation);
+}
+
+- (void)updateOrientationLayout {
+    BOOL landscape = [self isLandscapeLayout];
+    CGFloat statusImageSize = landscape ? 172 : 124;
+    BOOL needsUpdate = self.speedButton.hidden != !landscape
+        || self.statusImageWidth.constant != statusImageSize
+        || self.statusImageHeight.constant != statusImageSize;
+    if (!needsUpdate) return;
+    self.titleLabel.font = [UIFont preferredFontForTextStyle:landscape ? UIFontTextStyleSubheadline : UIFontTextStyleFootnote];
+    self.statusImageWidth.constant = statusImageSize;
+    self.statusImageHeight.constant = statusImageSize;
+    self.speedMinimumWidth.active = NO;
+    self.speedCollapsedWidth.active = NO;
+    self.speedButton.hidden = !landscape;
+    if (landscape) self.speedMinimumWidth.active = YES;
+    else {
+        [self.speedButton.contextMenuInteraction dismissMenu];
+        self.speedCollapsedWidth.active = YES;
+    }
+    [self.statusOverlay setNeedsLayout];
+    [self.controlBar setNeedsLayout];
+    [self.titleBar setNeedsLayout];
+}
+
 - (void)updateControlsForFullscreen:(BOOL)fullscreen {
+    self.fullscreenLayout = fullscreen;
     self.controlsTopPadding.constant = fullscreen ? 4 : 0;
     self.controlsBottomPadding.constant = fullscreen ? -4 : 0;
     UIImageSymbolConfiguration *symbols = [UIImageSymbolConfiguration configurationWithPointSize:fullscreen ? 17 : 14 weight:UIImageSymbolWeightRegular];
@@ -778,6 +811,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.fullscreenButton setPreferredSymbolConfiguration:symbols forImageInState:UIControlStateNormal];
     self.titleLeadingPadding.constant = fullscreen ? 44 : 0;
     self.backButton.hidden = !fullscreen;
+    [self updateOrientationLayout];
     [self setNeedsLayout];
 }
 
@@ -788,6 +822,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self cancelPlayerPanGesture];
         return;
     }
+    [self updateOrientationLayout];
     [self setNeedsLayout];
     UINavigationController *navigation = [self owningViewController].navigationController;
     UIGestureRecognizer *pop = navigation.interactivePopGestureRecognizer;
@@ -806,23 +841,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     }
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self updateOrientationLayout];
+}
+
 - (void)layoutSubviews {
+    [self updateOrientationLayout];
     [super layoutSubviews];
-    // The inline video is wide even in portrait; use the window's interface orientation.
-    BOOL landscape = UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation);
-    if (self.speedButton.hidden == !landscape) return;
-    self.titleLabel.font = [UIFont preferredFontForTextStyle:landscape ? UIFontTextStyleSubheadline : UIFontTextStyleFootnote];
-    CGFloat statusImageSize = landscape ? 172 : 124;
-    self.statusImageWidth.constant = statusImageSize;
-    self.statusImageHeight.constant = statusImageSize;
-    self.speedMinimumWidth.active = NO;
-    self.speedCollapsedWidth.active = NO;
-    self.speedButton.hidden = !landscape;
-    if (landscape) self.speedMinimumWidth.active = YES;
-    else {
-        [self.speedButton.contextMenuInteraction dismissMenu];
-        self.speedCollapsedWidth.active = YES;
-    }
 }
 
 - (void)updateSpeedMenu {
@@ -1154,6 +1180,9 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.statusImageView.translatesAutoresizingMaskIntoConstraints = NO;
     self.statusImageWidth = [self.statusImageView.widthAnchor constraintEqualToConstant:124];
     self.statusImageHeight = [self.statusImageView.heightAnchor constraintEqualToConstant:124];
+    // Stay below UIStackView's required hiding constraint while still overriding the image's intrinsic size.
+    self.statusImageWidth.priority = UILayoutPriorityRequired - 1;
+    self.statusImageHeight.priority = UILayoutPriorityRequired - 1;
     self.statusImageWidth.active = YES;
     self.statusImageHeight.active = YES;
     self.statusSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -1215,6 +1244,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)setStatus:(NSString *)message image:(UIImage *)image loading:(BOOL)loading canRetry:(BOOL)canRetry {
     BOOL visible = message.length > 0 || image != nil;
     BOOL changed = ![self.statusLabel.text isEqualToString:message];
+    [self updateOrientationLayout];
     self.statusLabel.text = message;
     self.statusLabel.hidden = message.length == 0;
     self.statusImageView.image = image;
@@ -1813,6 +1843,10 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             if (UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation)) {
                 [UIViewController attemptRotationToDeviceOrientation];
             }
+            [self updateOrientationLayout];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf updateOrientationLayout];
+            });
         }];
         return;
     }
@@ -1881,14 +1915,16 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.transform = CGAffineTransformIdentity;
     self.translatesAutoresizingMaskIntoConstraints = self.inlineTranslatesMask;
     self.frame = self.inlineFrame;
+    controller.host = nil;
+    self.fullscreenController = nil;
     if (parent) {
         [parent insertSubview:self atIndex:MIN(self.inlineIndex, parent.subviews.count)];
         [NSLayoutConstraint activateConstraints:self.inlineConstraints];
+    }
+    [self updateControlsForFullscreen:NO];
+    if (parent) {
         [parent layoutIfNeeded];
     }
-    controller.host = nil;
-    self.fullscreenController = nil;
-    [self updateControlsForFullscreen:NO];
     self.inlineConstraints = nil;
     self.inlineSuperview = nil;
     self.fullscreenCovered = NO;
