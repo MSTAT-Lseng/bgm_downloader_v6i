@@ -78,6 +78,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         }
         configureViews()
         playerView.onRetry = { [weak self] in self?.retry() }
+        playerView.onOpenInBrowser = { [weak self] in self?.openInBrowser() }
         playerView.onFailure = { [weak self] message, errorCode in
             guard let self, !self.hasLeft else { return }
             self.playerView.stop()
@@ -248,12 +249,50 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
 
     @objc private func retry() { run(retryOperation) }
 
-    private func showStatus(_ text: String?, image: UIImage? = nil, canRetry: Bool = false, loading: Bool = false) {
-        playerView.showStatus(text, image: image, loading: loading, canRetry: canRetry)
+    private func openInBrowser() {
+        guard !hasLeft, let episode = failedEpisode() else { return }
+        task?.cancel()
+        operationID = UUID()
+        playerView.stop()
+        let action = session.makeVideoWebViewAction(playPageURL: episode.playPageURL)
+        showBrowser(action, title: episode.title, stage: .video, statusMessage: nil)
+    }
+
+    private func failedEpisode() -> SourceEpisode? {
+        guard case .episode(let indexPath) = retryOperation,
+              sections.indices.contains(indexPath.section),
+              sections[indexPath.section].episodes.indices.contains(indexPath.item) else {
+            return nil
+        }
+        return sections[indexPath.section].episodes[indexPath.item]
+    }
+
+    private func showStatus(
+        _ text: String?,
+        image: UIImage? = nil,
+        canRetry: Bool = false,
+        canOpenInBrowser: Bool = false,
+        loading: Bool = false
+    ) {
+        playerView.showStatus(
+            text,
+            image: image,
+            loading: loading,
+            canRetry: canRetry,
+            canOpenInBrowser: canOpenInBrowser
+        )
     }
 
     private func showFailure(code: String) {
-        showStatus("加载失败了 (\(code))", image: Self.loadFailedImage, canRetry: true)
+        let canOpenInBrowser = failedEpisode().map {
+            ["http", "https"].contains($0.playPageURL.scheme?.lowercased() ?? "")
+        } ?? false
+        showStatus(
+            "加载失败了 (\(code))",
+            image: Self.loadFailedImage,
+            canRetry: true,
+            canOpenInBrowser: canOpenInBrowser
+        )
     }
 
     private static func loadBundledImage(named name: String) -> UIImage? {
@@ -397,14 +436,17 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private func showBrowser(
         _ action: SourceBrowserNavigationAction,
         title: String,
-        stage: SourceWebViewFallbackStage
+        stage: SourceWebViewFallbackStage,
+        statusMessage: String? = "此搜索源需要网页观看，可返回后选择其他线路。"
     ) {
         guard let scheme = action.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
             showStatus("该搜索源返回了不支持的网页链接。", canRetry: true)
             return
         }
         guard navigationController?.topViewController === self else { return }
-        showStatus("此搜索源需要网页观看，可返回后选择其他线路。", canRetry: true)
+        if let statusMessage {
+            showStatus(statusMessage, canRetry: true)
+        }
         let browser = SourceBrowserViewController(action: action, session: session, stage: stage)
         browser.title = title
         browserToFlush = browser

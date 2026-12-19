@@ -51,10 +51,11 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   hit regions. The scrubber redraws when its bounds change.
   The control bar background extends to the host edges, with controls inside the
   safe area. Source loading,
-  selection prompt, resolution, failure, and retry feedback belongs to an overlay
-  inside the host (supporting an optional illustration above the status text and
-  passing structured error codes on playback failure), so it follows fullscreen
-  reparenting without resizing the episode collection.
+  selection prompt, resolution, failure, retry, and optional browser-fallback
+  feedback belongs to an overlay inside the host (supporting an optional
+  illustration above the status text and passing structured error codes on
+  playback failure), so it follows fullscreen reparenting without resizing the
+  episode collection.
   The title bar background reaches the host edges; its text respects safe areas and
   uses a smaller Dynamic Type style (`Footnote`) in portrait than in landscape (`Subheadline`).
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns

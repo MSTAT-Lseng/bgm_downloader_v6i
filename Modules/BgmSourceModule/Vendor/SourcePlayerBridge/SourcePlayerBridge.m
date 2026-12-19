@@ -250,7 +250,9 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic, strong) NSLayoutConstraint *statusImageHeight;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *statusSpinner;
+@property (nonatomic, strong) UIStackView *statusActionRow;
 @property (nonatomic, strong) UIButton *retryButton;
+@property (nonatomic, strong) UIButton *browserButton;
 @property (nonatomic, strong) UIView *controlBar;
 @property (nonatomic, strong) NSLayoutConstraint *controlsTopPadding;
 @property (nonatomic, strong) NSLayoutConstraint *controlsBottomPadding;
@@ -1199,10 +1201,32 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.retryButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.retryButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     self.retryButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [self.retryButton.widthAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
-    [self.retryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    NSLayoutConstraint *retryMinWidth = [self.retryButton.widthAnchor constraintGreaterThanOrEqualToConstant:60];
+    NSLayoutConstraint *retryMinHeight = [self.retryButton.heightAnchor constraintGreaterThanOrEqualToConstant:44];
+    retryMinWidth.priority = UILayoutPriorityRequired - 1;
+    retryMinHeight.priority = UILayoutPriorityRequired - 1;
+    retryMinWidth.active = YES;
+    retryMinHeight.active = YES;
     [self.retryButton addTarget:self action:@selector(retryStatus) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusImageView, self.statusSpinner, self.statusLabel, self.retryButton]];
+    self.browserButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.browserButton setTitle:@"使用浏览器" forState:UIControlStateNormal];
+    [self.browserButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    self.browserButton.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.browserButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+    self.browserButton.hidden = YES;
+    NSLayoutConstraint *browserMinWidth = [self.browserButton.widthAnchor constraintGreaterThanOrEqualToConstant:60];
+    NSLayoutConstraint *browserMinHeight = [self.browserButton.heightAnchor constraintGreaterThanOrEqualToConstant:44];
+    browserMinWidth.priority = UILayoutPriorityRequired - 1;
+    browserMinHeight.priority = UILayoutPriorityRequired - 1;
+    browserMinWidth.active = YES;
+    browserMinHeight.active = YES;
+    [self.browserButton addTarget:self action:@selector(openStatusInBrowser) forControlEvents:UIControlEventTouchUpInside];
+    self.statusActionRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.retryButton, self.browserButton]];
+    self.statusActionRow.axis = UILayoutConstraintAxisHorizontal;
+    self.statusActionRow.alignment = UIStackViewAlignmentCenter;
+    self.statusActionRow.spacing = 10;
+    self.statusActionRow.hidden = YES;
+    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[self.statusImageView, self.statusSpinner, self.statusLabel, self.statusActionRow]];
     content.axis = UILayoutConstraintAxisVertical;
     content.alignment = UIStackViewAlignmentCenter;
     content.spacing = 6;
@@ -1241,7 +1265,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     ]];
 }
 
-- (void)setStatus:(NSString *)message image:(UIImage *)image loading:(BOOL)loading canRetry:(BOOL)canRetry {
+- (void)setStatus:(NSString *)message image:(UIImage *)image loading:(BOOL)loading canRetry:(BOOL)canRetry canOpenInBrowser:(BOOL)canOpenInBrowser {
     BOOL visible = message.length > 0 || image != nil;
     BOOL changed = ![self.statusLabel.text isEqualToString:message];
     [self updateOrientationLayout];
@@ -1255,6 +1279,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         [self cancelPlayerPanGesture];
     }
     self.retryButton.hidden = !canRetry;
+    self.browserButton.hidden = !canOpenInBrowser;
+    self.statusActionRow.hidden = !canRetry && !canOpenInBrowser;
     if (loading && visible) [self.statusSpinner startAnimating]; else [self.statusSpinner stopAnimating];
     [self refreshControls];
     [self showControls];
@@ -1262,6 +1288,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)retryStatus { if (self.retryHandler) self.retryHandler(); }
+- (void)openStatusInBrowser { if (self.openInBrowserHandler) self.openInBrowserHandler(); }
 
 - (FSOptions *)optionsForURL:(NSURL *)URL headers:(NSDictionary<NSString *, NSString *> *)headers cookies:(NSArray<NSHTTPCookie *> *)cookies {
     FSOptions *options = [FSOptions optionsByDefault];

@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, copy, nullable) void (^failureHandler)(NSString *message, NSString * _Nullable errorCode);
 @property (nonatomic, copy, nullable) void (^retryHandler)(void);
+@property (nonatomic, copy, nullable) void (^openInBrowserHandler)(void);
 
 - (void)playURL:(NSURL *)URL
         headers:(NSDictionary<NSString *, NSString *> *)headers
@@ -20,7 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
             image:(nullable UIImage *)image
           loading:(BOOL)loading
          canRetry:(BOOL)canRetry
-    NS_SWIFT_NAME(setStatus(_:image:loading:canRetry:));
+ canOpenInBrowser:(BOOL)canOpenInBrowser
+    NS_SWIFT_NAME(setStatus(_:image:loading:canRetry:canOpenInBrowser:));
 - (void)setPlayerVisible:(BOOL)visible NS_SWIFT_NAME(setVisible(_:));
 - (void)setPlayerFullScreen:(BOOL)fullScreen animated:(BOOL)animated NS_SWIFT_NAME(setFullScreen(_:animated:));
 

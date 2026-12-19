@@ -7,6 +7,7 @@ import UIKit
 final class SourceNativePlayerView: UIView {
     var onFailure: ((String, String?) -> Void)?
     var onRetry: (() -> Void)?
+    var onOpenInBrowser: (() -> Void)?
 
     private let host = BGMSourcePlayerHost(frame: .zero)
 
@@ -27,6 +28,9 @@ final class SourceNativePlayerView: UIView {
         host.retryHandler = { [weak self] in
             self?.onRetry?()
         }
+        host.openInBrowserHandler = { [weak self] in
+            self?.onOpenInBrowser?()
+        }
     }
 
     @available(*, unavailable)
@@ -46,8 +50,20 @@ final class SourceNativePlayerView: UIView {
         host.stop()
     }
 
-    func showStatus(_ message: String?, image: UIImage? = nil, loading: Bool, canRetry: Bool) {
-        host.setStatus(message, image: image, loading: loading, canRetry: canRetry)
+    func showStatus(
+        _ message: String?,
+        image: UIImage? = nil,
+        loading: Bool,
+        canRetry: Bool,
+        canOpenInBrowser: Bool = false
+    ) {
+        host.setStatus(
+            message,
+            image: image,
+            loading: loading,
+            canRetry: canRetry,
+            canOpenInBrowser: canOpenInBrowser
+        )
     }
 
     func setVisible(_ visible: Bool) {
