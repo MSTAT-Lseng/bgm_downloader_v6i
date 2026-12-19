@@ -7,6 +7,8 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
     UISearchBarDelegate, UIAdaptivePresentationControllerDelegate {
     /// Hosts may dismiss this sheet and show playback in their existing navigation stack.
     public var onSelectResult: ((SourceParserSession, SourceSearchItem) -> Void)?
+    /// Hosts may dismiss this sheet and show an in-app WebView in their existing navigation stack.
+    public var onOpenWebView: ((UIViewController) -> Void)?
 
     private enum Operation {
         case sources
@@ -454,8 +456,16 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         guard navigationController?.topViewController === self else { return }
         let browser = SourceBrowserViewController(action: action, session: session, stage: .search)
         browser.title = title
-        browserToFlush = browser
-        navigationController?.pushViewController(browser, animated: true)
+        searchBar.resignFirstResponder()
+        if let onOpenWebView {
+            onOpenWebView(browser)
+        } else {
+            guard presentedViewController == nil else { return }
+            browserToFlush = browser
+            let navigation = UINavigationController(rootViewController: browser)
+            navigation.modalPresentationStyle = .fullScreen
+            present(navigation, animated: true)
+        }
         // Returning from the browser exposes a useful action instead of an empty loading page.
         statusLabel.text = "可重新加载，或返回选择其他搜索源。"
         retryButton.setTitle("重新加载", for: .normal)
