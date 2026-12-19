@@ -31,6 +31,22 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private var hasLeft = false
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
 
+    /// Builds the appropriate destination view controller for a selected search result:
+    /// - Returns `SourcePlaybackViewController` when the source supports native episode parsing;
+    /// - Returns the in-app WebView directly (skipping the empty native player screen) when native episode parsing is not enabled.
+    public static func makeDestinationViewController(
+        session: SourceParserSession,
+        item: SourceSearchItem
+    ) -> UIViewController {
+        guard session.supportsNativeEpisodes else {
+            let action = session.makeEpisodesWebViewAction(detailURL: item.detailURL)
+            let browser = SourceBrowserViewController(action: action, session: session, stage: .episodes)
+            browser.title = item.title
+            return browser
+        }
+        return SourcePlaybackViewController(session: session, item: item)
+    }
+
     public init(session: SourceParserSession, item: SourceSearchItem) {
         self.session = session
         self.item = item
@@ -332,7 +348,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                             self.showStatus("播放器将在用户选集后进行加载", image: Self.selectEpisodeImage)
                         }
                     case .openInBrowser(let action):
-                        self.showBrowser(action, title: self.item.title)
+                        self.showBrowser(action, title: self.item.title, stage: .episodes)
                     case .requiresCookieVerification(let challenge):
                         self.verify(challenge, retrying: operation, allowed: allowsVerification)
                     }
@@ -365,7 +381,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                         )
                         self.showStatus(nil)
                     case .openInBrowser(let action):
-                        self.showBrowser(action, title: episode.title)
+                        self.showBrowser(action, title: episode.title, stage: .video)
                     case .requiresCookieVerification(let challenge):
                         self.verify(challenge, retrying: operation, allowed: allowsVerification)
                     }
@@ -378,14 +394,18 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         }
     }
 
-    private func showBrowser(_ action: SourceBrowserNavigationAction, title: String) {
+    private func showBrowser(
+        _ action: SourceBrowserNavigationAction,
+        title: String,
+        stage: SourceWebViewFallbackStage
+    ) {
         guard let scheme = action.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
             showStatus("该搜索源返回了不支持的网页链接。", canRetry: true)
             return
         }
         guard navigationController?.topViewController === self else { return }
         showStatus("此搜索源需要网页观看，可返回后选择其他线路。", canRetry: true)
-        let browser = SourceBrowserViewController(action: action, session: session)
+        let browser = SourceBrowserViewController(action: action, session: session, stage: stage)
         browser.title = title
         browserToFlush = browser
         navigationController?.pushViewController(browser, animated: true)

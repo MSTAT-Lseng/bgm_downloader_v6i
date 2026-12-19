@@ -3,9 +3,9 @@ import Foundation
 /// High-level runtime session bound to a loaded `SourcePackage` and its dedicated `SourcePersistentStore`.
 ///
 /// Orchestrates all three core search source workflows plus custom extensions:
-/// 1. `search(keyword:)` — Browser fallback, cookie verification pre-check, or native HTML/API search parsing.
-/// 2. `fetchEpisodes(detailURL:)` — Browser fallback or native play-line / group / episode list extraction.
-/// 3. `resolveVideo(playPageURL:)` — Browser fallback or native playable stream URL extraction.
+/// 1. `search(keyword:)` — In-app WebView fallback, cookie verification pre-check, or native HTML/API search parsing.
+/// 2. `fetchEpisodes(detailURL:)` — In-app WebView fallback or native play-line / group / episode list extraction.
+/// 3. `resolveVideo(playPageURL:)` — In-app WebView fallback or native playable stream URL extraction.
 public final class SourceParserSession: @unchecked Sendable {
     public let package: SourcePackage
     public let store: SourcePersistentStore
@@ -91,6 +91,50 @@ public final class SourceParserSession: @unchecked Sendable {
             htmlBridgeFactory: htmlBridgeFactory,
             runtimeConfiguration: runtimeConfiguration
         )
+    }
+
+    // MARK: - Capability & WebView Fallback Helpers
+
+    /// Whether this module parses search results natively rather than falling back to the in-app WebView.
+    public var supportsNativeSearch: Bool {
+        package.manifest.features.search.supportsNativeSearch
+    }
+
+    /// Whether this module parses episode catalogs natively rather than falling back to the in-app WebView.
+    public var supportsNativeEpisodes: Bool {
+        package.manifest.features.episodes?.supportsNativeEpisodes == true
+    }
+
+    /// Whether this module resolves playable video streams natively rather than falling back to the in-app WebView.
+    public var supportsNativeVideo: Bool {
+        package.manifest.features.video?.supportsNativeVideo == true
+    }
+
+    /// Returns the module's packaged WebView user scripts (ad-blocking, beautification, etc.) active for `stage`.
+    public func webViewUserScripts(for stage: SourceWebViewFallbackStage) -> [SourceWebViewUserScript] {
+        package.webViewScripts(for: stage)
+    }
+
+    /// Builds the in-app WebView navigation action for `detailURL` when native episode parsing is not enabled.
+    public func makeEpisodesWebViewAction(detailURL: URL) -> SourceBrowserNavigationAction {
+        let episodesConfig = package.manifest.features.episodes
+        let ua = effectiveUserAgent(featureOverride: episodesConfig?.userAgent)
+        var headers = episodesConfig?.headers ?? [:]
+        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+            headers["User-Agent"] = ua
+        }
+        return SourceBrowserNavigationAction(url: detailURL, method: .get, headers: headers)
+    }
+
+    /// Builds the in-app WebView navigation action for `playPageURL` when native video parsing is not enabled.
+    public func makeVideoWebViewAction(playPageURL: URL) -> SourceBrowserNavigationAction {
+        let videoConfig = package.manifest.features.video
+        let ua = effectiveUserAgent(featureOverride: videoConfig?.userAgent)
+        var headers = videoConfig?.headers ?? [:]
+        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+            headers["User-Agent"] = ua
+        }
+        return SourceBrowserNavigationAction(url: playPageURL, method: .get, headers: headers)
     }
 
     // MARK: - Cookie Verification
@@ -232,24 +276,21 @@ public final class SourceParserSession: @unchecked Sendable {
     // MARK: - Feature 2: Episode List
 
     /// Executes Feature 2 (`episodes`) for a `detailURL` returned by Feature 1.
+    /// Falls back to `.openInBrowser` (in-app WebView) when `features.episodes` is omitted or `supportsNativeEpisodes == false`.
     public func fetchEpisodes(detailURL: URL) async throws -> SourceEpisodesOutcome {
-        guard let episodesConfig = package.manifest.features.episodes else {
-            throw SourceParserError.featureNotConfigured("episodes")
-        }
-
+        let episodesConfig = package.manifest.features.episodes
+        let supportsNative = episodesConfig?.supportsNativeEpisodes == true
         let packageName = package.manifest.packageName
-        BgmSourceParser.logger.i("[\(packageName)] Fetching episodes (url=\(detailURL.absoluteString), native=\(episodesConfig.supportsNativeEpisodes))")
-        let ua = effectiveUserAgent(featureOverride: episodesConfig.userAgent)
-        var headers = episodesConfig.headers
-        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
-            headers["User-Agent"] = ua
+        BgmSourceParser.logger.i("[\(packageName)] Fetching episodes (url=\(detailURL.absoluteString), native=\(supportsNative))")
+
+        let fallbackAction = makeEpisodesWebViewAction(detailURL: detailURL)
+        guard let episodesConfig, supportsNative else {
+            BgmSourceParser.logger.v("[\(packageName)] Falling back to in-app WebView for episodes: \(detailURL.absoluteString)")
+            return .openInBrowser(fallbackAction)
         }
 
-        guard episodesConfig.supportsNativeEpisodes else {
-            return .openInBrowser(
-                SourceBrowserNavigationAction(url: detailURL, method: .get, headers: headers)
-            )
-        }
+        let ua = effectiveUserAgent(featureOverride: episodesConfig.userAgent)
+        let headers = fallbackAction.headers
 
         let fetched: SourceHTTPResponseData?
         if episodesConfig.skipInitialFetch {
@@ -300,24 +341,21 @@ public final class SourceParserSession: @unchecked Sendable {
     // MARK: - Feature 3: Video URL
 
     /// Executes Feature 3 (`video`) for a `playPageURL` returned by Feature 2.
+    /// Falls back to `.openInBrowser` (in-app WebView) when `features.video` is omitted or `supportsNativeVideo == false`.
     public func resolveVideo(playPageURL: URL) async throws -> SourceVideoOutcome {
-        guard let videoConfig = package.manifest.features.video else {
-            throw SourceParserError.featureNotConfigured("video")
-        }
-
+        let videoConfig = package.manifest.features.video
+        let supportsNative = videoConfig?.supportsNativeVideo == true
         let packageName = package.manifest.packageName
-        BgmSourceParser.logger.i("[\(packageName)] Resolving video (url=\(playPageURL.absoluteString), native=\(videoConfig.supportsNativeVideo))")
-        let ua = effectiveUserAgent(featureOverride: videoConfig.userAgent)
-        var headers = videoConfig.headers
-        if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
-            headers["User-Agent"] = ua
+        BgmSourceParser.logger.i("[\(packageName)] Resolving video (url=\(playPageURL.absoluteString), native=\(supportsNative))")
+
+        let fallbackAction = makeVideoWebViewAction(playPageURL: playPageURL)
+        guard let videoConfig, supportsNative else {
+            BgmSourceParser.logger.v("[\(packageName)] Falling back to in-app WebView for video: \(playPageURL.absoluteString)")
+            return .openInBrowser(fallbackAction)
         }
 
-        guard videoConfig.supportsNativeVideo else {
-            return .openInBrowser(
-                SourceBrowserNavigationAction(url: playPageURL, method: .get, headers: headers)
-            )
-        }
+        let ua = effectiveUserAgent(featureOverride: videoConfig.userAgent)
+        let headers = fallbackAction.headers
 
         let fetched: SourceHTTPResponseData?
         if videoConfig.skipInitialFetch {

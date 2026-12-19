@@ -3,18 +3,25 @@ import BgmSourceParser
 import UIKit
 import WebKit
 
-/// Loads source requests and playable URLs with their original body, headers, and isolated cookies.
+/// Loads source requests and playable URLs in an isolated in-app WebView with custom headers, cookies,
+/// and module-provided WebView user scripts (ad-blocking, page beautification, etc.).
 final class SourceBrowserViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let action: SourceBrowserNavigationAction
     private let session: SourceParserSession
+    private let stage: SourceWebViewFallbackStage
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private var progressObservation: NSKeyValueObservation?
     private var hasLeft = false
 
-    init(action: SourceBrowserNavigationAction, session: SourceParserSession) {
+    init(
+        action: SourceBrowserNavigationAction,
+        session: SourceParserSession,
+        stage: SourceWebViewFallbackStage
+    ) {
         self.action = action
         self.session = session
+        self.stage = stage
         super.init(nibName: nil, bundle: nil)
         hidesBottomBarWhenPushed = true
     }
@@ -27,9 +34,36 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        navigationItem.largeTitleDisplayMode = .never
+        if navigationController?.viewControllers.first === self {
+            navigationItem.leftBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close, target: self, action: #selector(closeModal)
+            )
+        }
+
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.allowsInlineMediaPlayback = true
+
+        let userContentController = WKUserContentController()
+        let userScripts = session.webViewUserScripts(for: stage)
+        for script in userScripts {
+            let wkInjectionTime: WKUserScriptInjectionTime =
+                (script.config.injectionTime == .documentStart) ? .atDocumentStart : .atDocumentEnd
+            let wkScript = WKUserScript(
+                source: script.executableSource(),
+                injectionTime: wkInjectionTime,
+                forMainFrameOnly: script.config.forMainFrameOnly
+            )
+            userContentController.addUserScript(wkScript)
+        }
+        configuration.userContentController = userContentController
+        if !userScripts.isEmpty {
+            BgmSourceModule.logger.i(
+                "[\(session.package.manifest.packageName)] Loaded \(userScripts.count) WebView user script(s) for stage '\(stage.rawValue)'"
+            )
+        }
+
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -86,14 +120,34 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
         }
     }
 
+    @objc private func closeModal() {
+        hasLeft = true
+        saveCookies()
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+        dismiss(animated: true)
+    }
+
     private func loadOriginalRequest() {
         guard !hasLeft else { return }
+        guard let scheme = action.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+            BgmSourceModule.logger.w("Blocked unsupported URL scheme in source WebView: \(action.url.absoluteString)")
+            progressView.isHidden = true
+            let alert = UIAlertController(
+                title: "无法打开链接",
+                message: "该搜索源返回了不支持的网页链接。",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
         var request = action.urlRequest
         if request.value(forHTTPHeaderField: "Cookie") == nil,
            let cookies = session.store.cookieHeader(for: action.url) {
             request.setValue(cookies, forHTTPHeaderField: "Cookie")
         }
-        BgmSourceModule.logger.v("Loading source browser URL: \(action.url.absoluteString)")
+        BgmSourceModule.logger.v("Loading source browser URL (stage=\(stage.rawValue)): \(action.url.absoluteString)")
         webView.load(request)
     }
 

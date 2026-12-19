@@ -242,11 +242,28 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             run(.search(packageName))
         case .result(let packageName, let item):
             guard let resultSession = sessions[packageName] else { return }
+            if !resultSession.supportsNativeEpisodes {
+                let scheme = item.detailURL.scheme?.lowercased() ?? ""
+                guard ["http", "https"].contains(scheme) else {
+                    BgmSourceModule.logger.w("Blocked unsupported detail URL scheme in watch result: \(item.detailURL.absoluteString)")
+                    let alert = UIAlertController(
+                        title: "无法打开链接",
+                        message: "该搜索源返回了不支持的链接，请返回选择其他搜索源。",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    present(alert, animated: true)
+                    return
+                }
+            }
             searchBar.resignFirstResponder()
             if let onSelectResult {
                 onSelectResult(resultSession, item)
             } else {
-                let controller = SourcePlaybackViewController(session: resultSession, item: item)
+                let controller = SourcePlaybackViewController.makeDestinationViewController(
+                    session: resultSession,
+                    item: item
+                )
                 let navigation = UINavigationController(rootViewController: controller)
                 navigation.modalPresentationStyle = .fullScreen
                 present(navigation, animated: true)
@@ -435,7 +452,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             return
         }
         guard navigationController?.topViewController === self else { return }
-        let browser = SourceBrowserViewController(action: action, session: session)
+        let browser = SourceBrowserViewController(action: action, session: session, stage: .search)
         browser.title = title
         browserToFlush = browser
         navigationController?.pushViewController(browser, animated: true)

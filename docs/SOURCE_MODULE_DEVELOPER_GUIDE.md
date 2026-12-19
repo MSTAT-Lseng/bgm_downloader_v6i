@@ -13,7 +13,7 @@ This guide covers everything needed to design, code, sign, test, and package a S
 3. [Manifest Specification (`manifest.yaml`)](#3-manifest-specification-manifestyaml)
    - [Basic Properties](#31-basic-properties)
    - [Parser Version Range Syntax](#32-parser-version-range-syntax)
-   - [Global Runtime & Custom Fields](#33-global-runtime--custom-fields)
+   - [Global Runtime, WebView Scripts & Custom Fields](#33-global-runtime-webview-scripts--custom-fields)
    - [Feature 1: Search (`features.search`)](#34-feature-1-search-featuressearch)
    - [Feature 2: Episode List (`features.episodes`)](#35-feature-2-episode-list-featuresepisodes)
    - [Feature 3: Video URL (`features.video`)](#36-feature-3-video-url-featuresvideo)
@@ -54,29 +54,28 @@ A **Search Source Module** is a self-contained `.zip` archive containing:
 
 ### Progressive Three-Stage Capability Chain
 
-Every source module participates in up to three progressive stages. At **any** stage, a module may choose either **native parsing** or **browser fallback**:
+Every source module participates in up to three progressive stages. At **any** stage, a module may choose either **native parsing** or **in-app WebView fallback** (omitting `features.episodes`, `features.video`, or any `supportsNative...` flag automatically defaults to `false` and falls back to the in-app WebView):
 
 ```
 Stage 1: Search (Required)
-  ├── supportsNativeSearch: false  ──► Jump to Browser (GET URL or POST form) [Pipeline ends]
-  └── supportsNativeSearch: true   ──► Optional WebView Cookie Verification
-                                   ──► Native JS `parseSearch(ctx)` ──► [{ title, detailUrl }]
-                                            │
-                                            ▼
-Stage 2: Episode List (Required if Stage 1 is native)
-  ├── supportsNativeEpisodes: false ─► Jump to Browser with `detailUrl` [Pipeline ends]
-  └── supportsNativeEpisodes: true  ─► Native JS `parseEpisodes(ctx)` ──► Play Lines / Groups / Episodes
-                                            │
-                                            ▼
-Stage 3: Video Stream URL (Required if Stage 2 is native)
-  ├── supportsNativeVideo: false   ──► Jump to Browser with `playPageUrl` [Pipeline ends]
-  └── supportsNativeVideo: true    ──► Native JS `parseVideo(ctx)` ──► Playable Video URL (+ optional headers)
+  ├── supportsNativeSearch: false (or omitted) ──► Load in In-App WebView (+ webView.scripts) [Pipeline ends]
+  └── supportsNativeSearch: true               ──► Optional WebView Cookie Verification
+                                               ──► Native JS `parseSearch(ctx)` ──► [{ title, detailUrl }]
+                                                        │
+                                                        ▼
+Stage 2: Episode List (Optional; defaults to In-App WebView when omitted)
+  ├── supportsNativeEpisodes: false / omitted  ─► Open `detailUrl` directly in In-App WebView (+ webView.scripts)
+  └── supportsNativeEpisodes: true             ─► Native JS `parseEpisodes(ctx)` ──► Play Lines / Groups / Episodes
+                                                        │
+                                                        ▼
+Stage 3: Video Stream URL (Optional; defaults to In-App WebView when omitted)
+  ├── supportsNativeVideo: false / omitted     ──► Open `playPageUrl` in In-App WebView (+ webView.scripts)
+  └── supportsNativeVideo: true                ──► Native JS `parseVideo(ctx)` ──► Playable Video URL (+ optional headers)
 ```
 
-**Mandatory dependency rules enforced by the validator:**
-1. `features.search` **must** always be defined.
-2. If `features.search.supportsNativeSearch` is `true`, `features.episodes` **must** be defined.
-3. If `features.episodes.supportsNativeEpisodes` is `true`, `features.video` **must** be defined.
+**Manifest dependency rules:**
+1. `features.search` (with `request`) **must** always be defined.
+2. `features.episodes` and `features.video` are **optional** — if omitted (or if their `supportsNative...` flag is `false`/omitted), the app automatically falls back to the isolated in-app `WKWebView` and injects any scripts configured under `webView.scripts`.
 
 ### Shared Per-Module Persistent Storage
 
@@ -95,8 +94,11 @@ my-source.zip
 ├── manifest.yaml        # Required (or manifest.yml)
 ├── icon.png             # Optional local icon image referenced by `icon`
 ├── script.js            # Required when any native feature or cookie check is enabled
-├── utils/               # Optional helper scripts loaded via require('./utils/crypto')
+├── utils/               # Optional parser helper scripts loaded via require('./utils/crypto')
 │   └── crypto.js
+├── webview/             # Optional standalone JS files injected into in-app WebView fallback
+│   ├── adblock.js
+│   └── beautify.js
 └── SIGNATURE            # Optional detached Ed25519 cryptographic signature
 ```
 
@@ -142,13 +144,32 @@ my-source.zip
 | `"*"` | Any parser version | Yes |
 | `"^1.0.0 \|\| ^2.0.0"` | Logical OR across multiple ranges | Yes |
 
-### 3.3 Global Runtime & Custom Fields
+### 3.3 Global Runtime, WebView Scripts & Custom Fields
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `script` | `String` | `"script.js"` | Relative path to the main JavaScript file inside the ZIP. Required if any native feature or cookie check is enabled. |
+| `script` | `String` | `"script.js"` | Relative path to the native parser JavaScript file inside the ZIP. Required only if a native feature or cookie check is enabled. |
 | `userAgent` | `String` | Built-in iOS Safari UA | Module-wide default `User-Agent` header. Individual features can override this via their own `userAgent` key. |
+| `webView` | `Map` | `{}` | In-app WebView user script configuration (`webView.scripts`) for ad-blocking, popup suppression, and page beautification during WebView fallback. |
 | `extra` | `Map` | `{}` | Arbitrary custom key-value metadata for future extensions. Accessible in JavaScript via `env.manifest.extra`. Any unrecognized top-level keys are also preserved. |
+
+#### In-App WebView User Scripts (`webView.scripts`)
+
+When any stage (`search`, `episodes`, or `video`) falls back to the in-app `WKWebView`, the app automatically injects the standalone `.js` files declared in `webView.scripts`. Keep ad-blocking and page-beautification logic split across dedicated `.js` files (e.g. `webview/adblock.js`, `webview/beautify.js`); inline JS strings in `manifest.yaml` and reusing the parser entry `script.js` are rejected. Each file is automatically wrapped in an isolated IIFE so top-level `const`/`let` variables across multiple `.js` files never collide.
+
+```yaml
+webView:
+  scripts:
+    - "webview/adblock-css.js"                  # Shorthand: inject at documentEnd, main frame only, all stages
+    - path: "webview/hide-popups.js"            # Full configuration
+      injectionTime: "documentStart"            # "documentStart" | "documentEnd" (default: "documentEnd")
+      forMainFrameOnly: true                    # Default: true; set false to also inject into player <iframe>s
+      stages: ["search", "episodes", "video"]   # Optional: restrict to specific fallback stages
+      match:                                    # Optional URL wildcards (* matches any chars; ://*. matches apex + subdomains)
+        - "*://*.example.com/*"
+      exclude:                                  # Optional URL exclusion wildcards
+        - "*://*.example.com/account/*"
+```
 
 ### 3.4 Feature 1: Search (`features.search`)
 
@@ -196,7 +217,7 @@ features:
 
 ### 3.5 Feature 2: Episode List (`features.episodes`)
 
-**Required whenever `features.search.supportsNativeSearch` is `true`.**
+**Optional.** When omitted or `supportsNativeEpisodes: false`, selecting a search result opens `detailUrl` directly in the in-app WebView (skipping the empty native player screen) and injects configured `webView.scripts`.
 
 ```yaml
   episodes:
@@ -214,7 +235,7 @@ features:
 
 ### 3.6 Feature 3: Video URL (`features.video`)
 
-**Required whenever `features.episodes.supportsNativeEpisodes` is `true`.**
+**Optional.** When omitted or `supportsNativeVideo: false`, selecting an episode opens `playPageUrl` in the in-app WebView and injects configured `webView.scripts`.
 
 ```yaml
   video:
@@ -709,22 +730,29 @@ The viewer shows a snapshot captured when opened. After producing additional log
 
 ## 6. Complete End-to-End Examples
 
-### 6.1 Example A: Browser-Jump Search Source (No JS)
+### 6.1 Example A: In-App WebView Search Source (+ Optional Ad-Block Scripts)
 
-Use this when a site relies heavily on client-side SPA rendering or complex DRM, and you simply want BgmDownloader to jump straight to the site's search page in a browser. **No `script.js`, `episodes`, or `video` configuration is required.**
+Use this when a site relies heavily on client-side SPA rendering or complex DRM, and you want BgmDownloader to load the site inside the built-in WebView with optional ad-blocking and page-beautification `.js` files. **No parser `script.js`, `episodes`, or `video` configuration is required.**
 
 `manifest.yaml`:
 ```yaml
-name: "示例网页跳转源"
+name: "示例网页模式源"
 icon: "icon.png"
-packageName: "com.example.browserjump"
+packageName: "com.example.webviewsource"
 versionName: "1.0.0"
 versionCode: 1
 compatibleParserVersion: "^1.0.0"
-description: "通过浏览器直接打开目标网站的搜索结果页"
+description: "通过内置 WebView 打开搜索页并自动注入去广告与美化脚本"
 developer: "ExampleDev"
 signature: "publisher-token-example-v1"
 homepageUrl: "https://anime.example.com"
+
+webView:
+  scripts:
+    - path: "webview/adblock.js"
+      injectionTime: "documentStart"
+    - path: "webview/beautify.js"
+      injectionTime: "documentEnd"
 
 features:
   search:

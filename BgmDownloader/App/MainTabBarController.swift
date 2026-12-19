@@ -161,8 +161,11 @@ final class MainTabBarController: UITabBarController {
                         guard let detailVC, let navigation,
                               navigation.topViewController === detailVC,
                               detailVC.presentedViewController == nil else { return }
-                        let playback = SourcePlaybackViewController(session: session, item: item)
-                        navigation.pushViewController(playback, animated: true)
+                        let destination = SourcePlaybackViewController.makeDestinationViewController(
+                            session: session,
+                            item: item
+                        )
+                        navigation.pushViewController(destination, animated: true)
                     }
                 }
                 sheetNavigation.modalPresentationStyle = .pageSheet

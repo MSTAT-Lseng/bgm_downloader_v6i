@@ -254,7 +254,7 @@ public struct SourceSearchItem: Codable, Equatable, Sendable {
 
 /// Result of invoking Feature 1 (`search`).
 public enum SourceSearchOutcome: Equatable, Sendable {
-    /// Module does not implement native search; open the returned request in a browser.
+    /// Module does not implement native search; load the returned request in the in-app WebView.
     case openInBrowser(SourceBrowserNavigationAction)
     /// Native search requires valid cookies; present a WebView for `SourceCookieChallenge`.
     case requiresCookieVerification(SourceCookieChallenge)
@@ -331,7 +331,7 @@ public struct SourceEpisodeCatalog: Codable, Equatable, Sendable {
 
 /// Result of invoking Feature 2 (`episodes`).
 public enum SourceEpisodesOutcome: Equatable, Sendable {
-    /// Module does not implement native episode parsing; jump to `detailURL` in a browser.
+    /// Module does not implement native episode parsing; load `detailURL` in the in-app WebView.
     case openInBrowser(SourceBrowserNavigationAction)
     /// Site requested cookie verification while loading episode data.
     case requiresCookieVerification(SourceCookieChallenge)
@@ -354,7 +354,7 @@ public struct SourceVideoStream: Codable, Equatable, Sendable {
 
 /// Result of invoking Feature 3 (`video`).
 public enum SourceVideoOutcome: Equatable, Sendable {
-    /// Module does not implement native video URL extraction; jump to `playPageURL` in a browser.
+    /// Module does not implement native video URL extraction; load `playPageURL` in the in-app WebView.
     case openInBrowser(SourceBrowserNavigationAction)
     /// Site requested cookie verification while loading video data.
     case requiresCookieVerification(SourceCookieChallenge)
@@ -371,19 +371,28 @@ public struct SourcePackage: Equatable, Sendable {
     public let iconData: Data?
     public let remoteIconURL: URL?
     public let entryScriptSource: String?
+    public let webViewUserScripts: [SourceWebViewUserScript]
 
     public init(
         manifest: SourceManifest,
         archive: SourceZipArchive,
         iconData: Data?,
         remoteIconURL: URL?,
-        entryScriptSource: String?
+        entryScriptSource: String?,
+        webViewUserScripts: [SourceWebViewUserScript] = []
     ) {
         self.manifest = manifest
         self.archive = archive
         self.iconData = iconData
         self.remoteIconURL = remoteIconURL
         self.entryScriptSource = entryScriptSource
+        self.webViewUserScripts = webViewUserScripts
+    }
+
+    /// Returns all packaged WebView user scripts configured for the given fallback `stage`,
+    /// preserving their declaration order in `manifest.yaml`.
+    public func webViewScripts(for stage: SourceWebViewFallbackStage) -> [SourceWebViewUserScript] {
+        webViewUserScripts.filter { $0.config.applies(to: stage) }
     }
 
     /// Unpacks, validates, checks parser version compatibility, and optionally verifies cryptographic signatures
@@ -434,12 +443,29 @@ public struct SourcePackage: Equatable, Sendable {
             entryScriptSource = nil
         }
 
+        // Load dedicated WebView user scripts declared in `manifest.webView.scripts`.
+        var webViewUserScripts: [SourceWebViewUserScript] = []
+        webViewUserScripts.reserveCapacity(manifest.webView.scripts.count)
+        for scriptConfig in manifest.webView.scripts {
+            guard let scriptSource = try archive.utf8String(forRelativePath: scriptConfig.path) else {
+                throw SourceParserError.missingScriptFile(scriptConfig.path)
+            }
+            webViewUserScripts.append(
+                SourceWebViewUserScript(
+                    packageName: manifest.packageName,
+                    config: scriptConfig,
+                    source: scriptSource
+                )
+            )
+        }
+
         let package = SourcePackage(
             manifest: manifest,
             archive: archive,
             iconData: iconData,
             remoteIconURL: remoteIconURL,
-            entryScriptSource: entryScriptSource
+            entryScriptSource: entryScriptSource,
+            webViewUserScripts: webViewUserScripts
         )
 
         if verifyCryptographicSignature {

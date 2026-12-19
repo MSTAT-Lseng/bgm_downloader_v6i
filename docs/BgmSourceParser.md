@@ -34,8 +34,9 @@ For authoring `.zip` source modules, see:
   - `SourceVersionRange.swift` — `SourceSemanticVersion` and SemVer range evaluator (`^`, `~`, `>=`, `<`, `-`, `x`, `||`).
   - `SourceYAMLParser.swift` — Pure-Swift YAML 1.2 subset parser.
   - `SourceZipArchive.swift` — `zlib`-backed ZIP reader with CRC-32 and path/size guards.
-  - `SourceManifest.swift` — Manifest schema models and three-stage feature-dependency validator.
-  - `SourceModels.swift` — `SourcePackage`, browser fallback descriptors, and search/episode/video outcome models.
+  - `SourceManifest.swift` — Manifest schema models, optional progressive fallback defaults, and `webView.scripts` validator.
+  - `SourceWebViewScript.swift` — Multi-file WebView user script models (`SourceWebViewFallbackStage`, `SourceWebViewScriptInjectionTime`, `SourceWebViewUserScriptConfig`, `SourceWebViewUserScript`) with wildcard URL matching and isolated IIFE wrapping.
+  - `SourceModels.swift` — `SourcePackage`, WebView fallback descriptors, and search/episode/video outcome models.
   - `SourceSignatureVerifier.swift` — Ed25519 cryptographic integrity & update identity verifier.
   - `SourcePersistentStore.swift` — Per-`packageName` key-value & cookie store (`SourceStorageRegistry`).
   - `SourceHTTPClient.swift` — `SourceHTTPTransport`, ephemeral `URLSession` client, and charset decoder (`UTF-8`, `GBK`/`GB18030`, `Big5`, `Shift_JIS`, `EUC-JP`).
@@ -54,10 +55,12 @@ For authoring `.zip` source modules, see:
 
 ## Public API Summary
 
-- `SourcePackage.load(fromZipData:...)` / `SourcePackage.load(fromZipURL:...)` — Unpacks ZIP, parses `manifest.yaml`, checks `compatibleParserVersion`, loads icon/entry script, and verifies Ed25519 signature if present.
+- `SourcePackage.load(fromZipData:...)` / `SourcePackage.load(fromZipURL:...)` — Unpacks ZIP, parses `manifest.yaml`, checks `compatibleParserVersion`, loads icon, parser entry script, and standalone `webView.scripts` `.js` files, and verifies Ed25519 signature if present.
 - `SourceSignatureVerifier.verifyUpdate(from:to:allowSameVersion:)` — Enforces identical `packageName`, monotonic `versionCode`, matching publisher key/token, and valid package signature.
 - `SourceStorageRegistry` / `SourcePersistentStore` — Thread-safe key-value and cookie storage at `Application Support/BgmDownloader/SourceStorage/<packageName>.json`.
 - `SourceParserSession`:
+  - `supportsNativeSearch` / `supportsNativeEpisodes` / `supportsNativeVideo`
+  - `webViewUserScripts(for:)` / `makeEpisodesWebViewAction(detailURL:)` / `makeVideoWebViewAction(playPageURL:)`
   - `search(keyword:bypassCookiePrecheck:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`)
   - `verifyStoredCookies() async throws -> Bool`
   - `fetchEpisodes(detailURL:) async throws -> SourceEpisodesOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.catalog(SourceEpisodeCatalog)`)
@@ -67,7 +70,8 @@ For authoring `.zip` source modules, see:
 
 ## Implementation Notes
 
-- Feature dependency validation enforces: `features.search` is always required; `features.episodes` is required when `supportsNativeSearch == true`; `features.video` is required when `supportsNativeEpisodes == true`.
+- Progressive fallback validation: `features.search` (with `request`) is required for all modules; `features.episodes` and `features.video` (as well as `supportsNativeSearch`, `supportsNativeEpisodes`, and `supportsNativeVideo`) are optional and default to `false`, falling back to the in-app WebView when omitted or disabled.
+- Modules may declare one or more standalone `.js` files under `webView.scripts` (separate from the parser entry `script.js`) with `injectionTime` (`documentStart` / `documentEnd`), `forMainFrameOnly`, optional `stages` (`search`, `episodes`, `video`), and URL `match` / `exclude` wildcards for ad-blocking and page beautification in the in-app WebView. All packaged `.js` files are covered by Ed25519 package signature verification.
 - `URLSessionSourceHTTPTransport` uses an ephemeral `URLSessionConfiguration` with `httpShouldSetCookies = false` so global `HTTPCookieStorage.shared` never leaks state across modules.
 - Each JS execution enforces a sub-request budget (`maxHTTPRequestsPerExecution`, default `25`) and runs off the main thread.
 - Module scripts can call `console.log/debug/info/warn/error(...args)` from the entry script, feature functions, and CommonJS helpers. Messages are persisted through `BgmLogger` under `BgmSourceParser`, tagged with `[packageName][JS][functionName]`, and visible in Settings → 查看日志 without configuring `onConsoleLog`. The optional callback remains an additional observer of the original console level and formatted message.

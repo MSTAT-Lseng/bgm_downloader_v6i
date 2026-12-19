@@ -54,16 +54,17 @@ final class BgmSourceParserTests: XCTestCase {
         XCTAssertTrue(rangeCompound.contains(SourceSemanticVersion(major: 2, minor: 3, patch: 0)))
     }
 
-    // MARK: - Manifest Feature-Chain Validation
+    // MARK: - Manifest Feature-Chain & WebView Script Validation
 
-    func testManifestRequiresEpisodesWhenNativeSearchIsEnabled() {
+    func testManifestDefaultsOmittedEpisodesAndVideoToInAppWebViewFallback() async throws {
         let yaml = """
-        name: "测试源"
-        packageName: com.example.missingepisodes
+        name: "测试渐进回退源"
+        packageName: com.example.partialnative
         versionName: "1.0.0"
         versionCode: 1
         compatibleParserVersion: "^1.0.0"
         developer: "Tester"
+        userAgent: "PartialAgent/1.0"
         features:
           search:
             supportsNativeSearch: true
@@ -73,12 +74,162 @@ final class BgmSourceParserTests: XCTestCase {
               keywordParam: q
         """
 
-        XCTAssertThrowsError(try SourceManifest.parse(yamlText: yaml)) { error in
-            guard case SourceParserError.invalidManifest(let msg) = error else {
-                return XCTFail("Expected invalidManifest, got \(error)")
-            }
-            XCTAssertTrue(msg.contains("features.episodes"))
+        let js = """
+        function parseSearch(ctx) {
+            return [{ title: '葬送的芙莉莲', detailUrl: 'https://example.com/detail/1.html' }];
         }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data(js.utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: MockHTTPTransport { spec in
+                SourceHTTPResponseData(
+                    statusCode: 200,
+                    finalURL: spec.url,
+                    headers: [:],
+                    rawBody: Data(),
+                    decodedBody: ""
+                )
+            }
+        )
+
+        XCTAssertTrue(session.supportsNativeSearch)
+        XCTAssertFalse(session.supportsNativeEpisodes)
+        XCTAssertFalse(session.supportsNativeVideo)
+
+        let episodesOutcome = try await session.fetchEpisodes(
+            detailURL: URL(string: "https://example.com/detail/1.html")!
+        )
+        guard case .openInBrowser(let episodesAction) = episodesOutcome else {
+            return XCTFail("Expected .openInBrowser fallback when features.episodes is omitted")
+        }
+        XCTAssertEqual(episodesAction.url.absoluteString, "https://example.com/detail/1.html")
+        XCTAssertEqual(episodesAction.headers["User-Agent"], "PartialAgent/1.0")
+
+        let videoOutcome = try await session.resolveVideo(
+            playPageURL: URL(string: "https://example.com/play/1-1.html")!
+        )
+        guard case .openInBrowser(let videoAction) = videoOutcome else {
+            return XCTFail("Expected .openInBrowser fallback when features.video is omitted")
+        }
+        XCTAssertEqual(videoAction.url.absoluteString, "https://example.com/play/1-1.html")
+        XCTAssertEqual(videoAction.headers["User-Agent"], "PartialAgent/1.0")
+    }
+
+    func testWebViewMultiFileScriptsConfigurationLoadingAndURLMatching() throws {
+        let yaml = """
+        name: "去广告脚本测试源"
+        packageName: com.example.webviewscripts
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        webView:
+          scripts:
+            - "webview/adblock-css.js"
+            - path: "./webview/beautify-player.js"
+              injectionTime: "documentStart"
+              forMainFrameOnly: false
+              stages: ["episodes", "video"]
+              match:
+                - "*://*.example.com/play/*"
+                - "https://example.com/search?wd=*"
+              exclude:
+                - "*://*.example.com/play/ads/*"
+        features:
+          search:
+            request:
+              url: "https://example.com/search"
+              keywordParam: wd
+        """
+
+        let adblockJS = "const banner = document.querySelector('.ad-banner'); if (banner) banner.remove();"
+        let beautifyJS = "\"use strict\"; const style = document.createElement('style');"
+
+        let package = try SourcePackage.load(fromZipData: Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "webview/adblock-css.js": Data(adblockJS.utf8),
+            "webview/beautify-player.js": Data(beautifyJS.utf8),
+        ]))
+
+        XCTAssertFalse(package.manifest.features.search.supportsNativeSearch)
+        XCTAssertEqual(package.webViewUserScripts.count, 2)
+
+        // Search fallback should only include the first global script.
+        let searchScripts = package.webViewScripts(for: .search)
+        XCTAssertEqual(searchScripts.map(\.config.path), ["webview/adblock-css.js"])
+        XCTAssertEqual(searchScripts[0].config.injectionTime, .documentEnd)
+        XCTAssertTrue(searchScripts[0].config.forMainFrameOnly)
+
+        // Video fallback includes both scripts in manifest order.
+        let videoScripts = package.webViewScripts(for: .video)
+        XCTAssertEqual(videoScripts.map(\.config.path), ["webview/adblock-css.js", "webview/beautify-player.js"])
+
+        let playerScript = videoScripts[1]
+        XCTAssertEqual(playerScript.config.injectionTime, .documentStart)
+        XCTAssertFalse(playerScript.config.forMainFrameOnly)
+        XCTAssertTrue(playerScript.config.matches(urlString: "https://example.com/play/101.html"))
+        XCTAssertTrue(playerScript.config.matches(urlString: "https://m.sub.example.com/play/101.html"))
+        XCTAssertTrue(playerScript.config.matches(urlString: "https://example.com/search?wd=frieren"))
+        XCTAssertFalse(playerScript.config.matches(urlString: "https://example.com/searchXwd=frieren"))
+        XCTAssertFalse(playerScript.config.matches(urlString: "https://evil-example.com/play/101.html"))
+        XCTAssertFalse(playerScript.config.matches(urlString: "https://www.example.com/play/ads/popup.html"))
+
+        let wrapped = playerScript.executableSource()
+        XCTAssertTrue(wrapped.contains("__bgmMatch"))
+        XCTAssertTrue(wrapped.contains("__bgmExclude"))
+        XCTAssertTrue(wrapped.contains(beautifyJS))
+        XCTAssertTrue(wrapped.contains("sourceURL=bgm-webview://com.example.webviewscripts/webview/beautify-player.js"))
+    }
+
+    func testWebViewScriptsRejectEntryScriptReuseAndInlineCode() {
+        let reuseEntryYAML = """
+        name: "错误脚本复用源"
+        packageName: com.example.badreuse
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        script: "script.js"
+        webView:
+          scripts:
+            - "./script.js"
+        features:
+          search:
+            supportsNativeSearch: false
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+        """
+        XCTAssertThrowsError(try SourceManifest.parse(yamlText: reuseEntryYAML))
+
+        let inlineCodeYAML = """
+        name: "错误内联脚本源"
+        packageName: com.example.badinline
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.0"
+        developer: "Tester"
+        webView:
+          scripts:
+            - code: "alert(1)"
+        features:
+          search:
+            supportsNativeSearch: false
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+        """
+        XCTAssertThrowsError(try SourceManifest.parse(yamlText: inlineCodeYAML))
     }
 
     func testBrowserOnlySearchModuleDoesNotRequireScriptOrEpisodes() async throws {

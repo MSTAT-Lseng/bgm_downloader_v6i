@@ -97,7 +97,7 @@ public struct SourceSearchFeatureConfig: Equatable, Sendable {
     }
 }
 
-/// Feature 2 configuration: Episode list parsing (`features.episodes`, required when `supportsNativeSearch == true`).
+/// Feature 2 configuration: Episode list parsing (`features.episodes`, optional; defaults to in-app WebView fallback when omitted).
 public struct SourceEpisodesFeatureConfig: Equatable, Sendable {
     public let supportsNativeEpisodes: Bool
     public let userAgent: String?
@@ -123,7 +123,7 @@ public struct SourceEpisodesFeatureConfig: Equatable, Sendable {
     }
 }
 
-/// Feature 3 configuration: Native video URL parsing (`features.video`, required when `supportsNativeEpisodes == true`).
+/// Feature 3 configuration: Native video URL parsing (`features.video`, optional; defaults to in-app WebView fallback when omitted).
 public struct SourceVideoFeatureConfig: Equatable, Sendable {
     public let supportsNativeVideo: Bool
     public let userAgent: String?
@@ -209,6 +209,7 @@ public struct SourceManifest: Equatable, Sendable {
     // MARK: - Runtime & Extensibility
     public let scriptPath: String
     public let userAgent: String?
+    public let webView: SourceWebViewConfig
     public let extra: [String: SourceValue]
     public let features: SourceFeaturesConfig
 
@@ -248,6 +249,7 @@ public struct SourceManifest: Equatable, Sendable {
         homepageURL: URL?,
         scriptPath: String = "script.js",
         userAgent: String? = nil,
+        webView: SourceWebViewConfig = SourceWebViewConfig(),
         extra: [String: SourceValue] = [:],
         features: SourceFeaturesConfig,
         rawRepresentation: [String: SourceValue] = [:]
@@ -267,6 +269,7 @@ public struct SourceManifest: Equatable, Sendable {
         self.homepageURL = homepageURL
         self.scriptPath = scriptPath
         self.userAgent = userAgent
+        self.webView = webView
         self.extra = extra
         self.features = features
         self.rawRepresentation = rawRepresentation
@@ -318,6 +321,7 @@ public struct SourceManifest: Equatable, Sendable {
 
         let scriptPath = optionalNonEmptyString("script", in: root) ?? "script.js"
         let userAgent = optionalNonEmptyString("userAgent", in: root)
+        let webView = try parseWebViewConfig(root["webView"], entryScriptPath: scriptPath)
 
         guard let featuresDict = root["features"]?.objectValue else {
             throw SourceParserError.invalidManifest("Missing required 'features' mapping.")
@@ -328,7 +332,7 @@ public struct SourceManifest: Equatable, Sendable {
             "name", "icon", "packageName", "versionName", "versionCode",
             "compatibleParserVersion", "description", "developer", "signature",
             "updateUrl", "developerUrl", "homepageUrl", "script", "userAgent",
-            "extra", "features",
+            "webView", "extra", "features",
         ]
         var extra: [String: SourceValue] = root["extra"]?.objectValue ?? [:]
         for (key, val) in root where !knownRootKeys.contains(key) {
@@ -351,6 +355,7 @@ public struct SourceManifest: Equatable, Sendable {
             homepageURL: homepageURL,
             scriptPath: scriptPath,
             userAgent: userAgent,
+            webView: webView,
             extra: extra,
             features: features,
             rawRepresentation: root
@@ -375,13 +380,6 @@ public struct SourceManifest: Equatable, Sendable {
             episodes = nil
         }
 
-        // Rule: If search implements native parsing, episode list parsing MUST be declared.
-        if search.supportsNativeSearch && episodes == nil {
-            throw SourceParserError.invalidManifest(
-                "'features.episodes' is required when 'features.search.supportsNativeSearch' is true."
-            )
-        }
-
         let video: SourceVideoFeatureConfig?
         if let videoVal = dict["video"], !videoVal.isNull {
             guard let videoObj = videoVal.objectValue else {
@@ -390,13 +388,6 @@ public struct SourceManifest: Equatable, Sendable {
             video = try parseVideoFeature(videoObj)
         } else {
             video = nil
-        }
-
-        // Rule: If episode list implements native parsing, video URL parsing MUST be declared.
-        if episodes?.supportsNativeEpisodes == true && video == nil {
-            throw SourceParserError.invalidManifest(
-                "'features.video' is required when 'features.episodes.supportsNativeEpisodes' is true."
-            )
         }
 
         var extensions: [String: SourceExtensionFeatureConfig] = [:]
@@ -421,12 +412,18 @@ public struct SourceManifest: Equatable, Sendable {
     }
 
     private static func parseSearchFeature(_ dict: [String: SourceValue]) throws -> SourceSearchFeatureConfig {
-        guard let supportsNativeSearch = dict["supportsNativeSearch"]?.boolValue else {
-            throw SourceParserError.invalidManifest(
-                "'features.search.supportsNativeSearch' must be a boolean."
-            )
-        }
-        let requiresCookieVerification = dict["requiresCookieVerification"]?.boolValue ?? false
+        let supportsNativeSearch = try parseOptionalBoolean(
+            "supportsNativeSearch",
+            in: dict,
+            defaultValue: false,
+            fieldPath: "features.search.supportsNativeSearch"
+        )
+        let requiresCookieVerification = try parseOptionalBoolean(
+            "requiresCookieVerification",
+            in: dict,
+            defaultValue: false,
+            fieldPath: "features.search.requiresCookieVerification"
+        )
         if requiresCookieVerification && !supportsNativeSearch {
             throw SourceParserError.invalidManifest(
                 "'features.search.requiresCookieVerification' can only be enabled when 'supportsNativeSearch' is true."
@@ -525,11 +522,12 @@ public struct SourceManifest: Equatable, Sendable {
     }
 
     private static func parseEpisodesFeature(_ dict: [String: SourceValue]) throws -> SourceEpisodesFeatureConfig {
-        guard let supportsNative = dict["supportsNativeEpisodes"]?.boolValue else {
-            throw SourceParserError.invalidManifest(
-                "'features.episodes.supportsNativeEpisodes' must be a boolean."
-            )
-        }
+        let supportsNative = try parseOptionalBoolean(
+            "supportsNativeEpisodes",
+            in: dict,
+            defaultValue: false,
+            fieldPath: "features.episodes.supportsNativeEpisodes"
+        )
         let userAgent = optionalNonEmptyString("userAgent", in: dict)
         let headers = try parseStringDictionary(dict["headers"], fieldName: "features.episodes.headers")
         let encoding = optionalNonEmptyString("encoding", in: dict)
@@ -547,11 +545,12 @@ public struct SourceManifest: Equatable, Sendable {
     }
 
     private static func parseVideoFeature(_ dict: [String: SourceValue]) throws -> SourceVideoFeatureConfig {
-        guard let supportsNative = dict["supportsNativeVideo"]?.boolValue else {
-            throw SourceParserError.invalidManifest(
-                "'features.video.supportsNativeVideo' must be a boolean."
-            )
-        }
+        let supportsNative = try parseOptionalBoolean(
+            "supportsNativeVideo",
+            in: dict,
+            defaultValue: false,
+            fieldPath: "features.video.supportsNativeVideo"
+        )
         let userAgent = optionalNonEmptyString("userAgent", in: dict)
         let headers = try parseStringDictionary(dict["headers"], fieldName: "features.video.headers")
         let encoding = optionalNonEmptyString("encoding", in: dict)
@@ -566,6 +565,195 @@ public struct SourceManifest: Equatable, Sendable {
             skipInitialFetch: skipInitialFetch,
             function: function
         )
+    }
+
+    private static func parseWebViewConfig(
+        _ value: SourceValue?,
+        entryScriptPath: String
+    ) throws -> SourceWebViewConfig {
+        guard let value, !value.isNull else {
+            return SourceWebViewConfig()
+        }
+        guard let dict = value.objectValue else {
+            throw SourceParserError.invalidManifest("'webView' must be a mapping.")
+        }
+        guard let scriptsVal = dict["scripts"], !scriptsVal.isNull else {
+            return SourceWebViewConfig()
+        }
+        guard let scriptsArray = scriptsVal.arrayValue else {
+            throw SourceParserError.invalidManifest("'webView.scripts' must be a list of '.js' script entries.")
+        }
+
+        let resolvedEntryPath = try? SourceZipArchive.resolveRelativePath(entryScriptPath)
+        var configs: [SourceWebViewUserScriptConfig] = []
+        configs.reserveCapacity(scriptsArray.count)
+
+        for (index, item) in scriptsArray.enumerated() {
+            let itemPrefix = "webView.scripts[\(index)]"
+            if let rawPath = item.stringValue {
+                let normalizedPath = try validateWebViewScriptPath(
+                    rawPath,
+                    fieldPath: itemPrefix,
+                    reservedEntryPath: resolvedEntryPath,
+                    rawEntryPath: entryScriptPath
+                )
+                configs.append(SourceWebViewUserScriptConfig(path: normalizedPath))
+            } else if let obj = item.objectValue {
+                if obj["code"] != nil || obj["inline"] != nil || obj["source"] != nil {
+                    throw SourceParserError.invalidManifest(
+                        "'\(itemPrefix)' cannot embed inline JavaScript; place script logic in a separate '.js' file and reference it via 'path'."
+                    )
+                }
+                let rawPath = try requireNonEmptyString("path", in: obj, pathPrefix: itemPrefix)
+                let normalizedPath = try validateWebViewScriptPath(
+                    rawPath,
+                    fieldPath: "\(itemPrefix).path",
+                    reservedEntryPath: resolvedEntryPath,
+                    rawEntryPath: entryScriptPath
+                )
+
+                let injectionTime: SourceWebViewScriptInjectionTime
+                if let rawTime = optionalNonEmptyString("injectionTime", in: obj) {
+                    guard let parsedTime = SourceWebViewScriptInjectionTime(rawValue: rawTime) else {
+                        throw SourceParserError.invalidManifest(
+                            "'\(itemPrefix).injectionTime' must be 'documentStart' or 'documentEnd'."
+                        )
+                    }
+                    injectionTime = parsedTime
+                } else {
+                    injectionTime = .documentEnd
+                }
+
+                let forMainFrameOnly = try parseOptionalBoolean(
+                    "forMainFrameOnly",
+                    in: obj,
+                    defaultValue: true,
+                    fieldPath: "\(itemPrefix).forMainFrameOnly"
+                )
+
+                var stages: Set<SourceWebViewFallbackStage>?
+                if let stagesVal = obj["stages"], !stagesVal.isNull {
+                    guard let stageArray = stagesVal.arrayValue, !stageArray.isEmpty else {
+                        throw SourceParserError.invalidManifest(
+                            "'\(itemPrefix).stages' must be a non-empty list of stages ('search', 'episodes', 'video')."
+                        )
+                    }
+                    var parsedStages = Set<SourceWebViewFallbackStage>()
+                    for rawStageVal in stageArray {
+                        guard let rawStage = rawStageVal.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              let stage = SourceWebViewFallbackStage(rawValue: rawStage) else {
+                            throw SourceParserError.invalidManifest(
+                                "'\(itemPrefix).stages' contains an invalid stage; expected 'search', 'episodes', or 'video'."
+                            )
+                        }
+                        parsedStages.insert(stage)
+                    }
+                    stages = parsedStages
+                }
+
+                let matchPatterns = try parseURLPatternList(
+                    obj["match"] ?? obj["matchUrls"],
+                    fieldPath: "\(itemPrefix).match"
+                )
+                let excludePatterns = try parseURLPatternList(
+                    obj["exclude"] ?? obj["excludeUrls"],
+                    fieldPath: "\(itemPrefix).exclude"
+                )
+
+                configs.append(
+                    SourceWebViewUserScriptConfig(
+                        path: normalizedPath,
+                        injectionTime: injectionTime,
+                        forMainFrameOnly: forMainFrameOnly,
+                        stages: stages,
+                        matchURLPatterns: matchPatterns,
+                        excludeURLPatterns: excludePatterns
+                    )
+                )
+            } else {
+                throw SourceParserError.invalidManifest(
+                    "'\(itemPrefix)' must be a '.js' file path string or mapping."
+                )
+            }
+        }
+
+        return SourceWebViewConfig(scripts: configs)
+    }
+
+    private static func validateWebViewScriptPath(
+        _ rawPath: String,
+        fieldPath: String,
+        reservedEntryPath: String?,
+        rawEntryPath: String
+    ) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SourceParserError.invalidManifest("'\(fieldPath)' must be a non-empty '.js' file path.")
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            throw SourceParserError.invalidManifest(
+                "'\(fieldPath)' ('\(trimmed)') must be a local '.js' file inside the ZIP package, not a remote URL."
+            )
+        }
+        let normalized: String
+        do {
+            normalized = try SourceZipArchive.resolveRelativePath(trimmed)
+        } catch {
+            throw SourceParserError.invalidManifest(
+                "'\(fieldPath)' ('\(trimmed)') is not a valid archive-relative file path."
+            )
+        }
+        guard normalized.lowercased().hasSuffix(".js") else {
+            throw SourceParserError.invalidManifest(
+                "'\(fieldPath)' ('\(trimmed)') must reference a '.js' file."
+            )
+        }
+        if let reservedEntryPath, normalized == reservedEntryPath {
+            throw SourceParserError.invalidManifest(
+                "'\(fieldPath)' ('\(trimmed)') must reference a dedicated WebView '.js' file separate from parser entry script '\(rawEntryPath)'."
+            )
+        }
+        return normalized
+    }
+
+    private static func parseURLPatternList(
+        _ value: SourceValue?,
+        fieldPath: String
+    ) throws -> [String] {
+        guard let value, !value.isNull else { return [] }
+        guard let array = value.arrayValue else {
+            throw SourceParserError.invalidManifest("'\(fieldPath)' must be a list of URL pattern strings.")
+        }
+        var patterns: [String] = []
+        patterns.reserveCapacity(array.count)
+        for (idx, element) in array.enumerated() {
+            guard let text = element.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else {
+                throw SourceParserError.invalidManifest("'\(fieldPath)[\(idx)]' must be a non-empty string.")
+            }
+            let regexText = SourceWebViewUserScriptConfig.wildcardPatternToRegex(text)
+            guard (try? NSRegularExpression(pattern: regexText, options: [.caseInsensitive])) != nil else {
+                throw SourceParserError.invalidManifest("'\(fieldPath)[\(idx)]' ('\(text)') is not a valid URL pattern.")
+            }
+            patterns.append(text)
+        }
+        return patterns
+    }
+
+    private static func parseOptionalBoolean(
+        _ key: String,
+        in dict: [String: SourceValue],
+        defaultValue: Bool,
+        fieldPath: String
+    ) throws -> Bool {
+        guard let value = dict[key], !value.isNull else {
+            return defaultValue
+        }
+        guard let flag = value.boolValue else {
+            throw SourceParserError.invalidManifest("'\(fieldPath)' must be a boolean.")
+        }
+        return flag
     }
 
     private static func parseSignature(_ value: SourceValue?) throws -> SourceSignatureInfo? {

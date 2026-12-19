@@ -13,7 +13,7 @@
 3. [模块清单规范（`manifest.yaml`）](#3-模块清单规范manifestyaml)
    - [基本属性（12 项核心元数据）](#31-基本属性12-项核心元数据)
    - [兼容解析器版本范围语法](#32-兼容解析器版本范围语法)
-   - [全局运行配置与自定义扩展字段](#33-全局运行配置与自定义扩展字段)
+   - [全局运行配置、WebView 脚本注入与扩展字段](#33-全局运行配置webview-脚本注入与扩展字段)
    - [基础功能 1：搜索功能（`features.search`）](#34-基础功能-1搜索功能featuressearch)
    - [基础功能 2：剧集列表解析功能（`features.episodes`）](#35-基础功能-2剧集列表解析功能featuresepisodes)
    - [基础功能 3：原生视频链接解析功能（`features.video`）](#36-基础功能-3原生视频链接解析功能featuresvideo)
@@ -52,31 +52,30 @@
 - **搜索源图标**（可选，如包内的 `icon.png` 或远程 URL）。
 - **JavaScript 解析脚本**（如 `script.js` 及若干辅助 `.js` 文件）：运行在 iOS 原生 `JavaScriptCore` 沙箱中，内置 `SwiftSoup` 完整 CSS 选择器 DOM 解析器、支持后续发起任意 HTTP 请求的 `http` 客户端、常用加密/编解码工具以及专属持久化存储。
 
-### 渐进式三级功能链路与浏览器降级
+### 渐进式三级功能链路与应用内 WebView 回退
 
-搜索源的三大基础功能呈渐进递进关系，在**任意一级**都可以选择“原生解析”或“降级跳转到浏览器”：
+搜索源的三大基础功能呈渐进递进关系，在**任意一级**都可以选择“原生解析”或“退回应用内 WebView 加载”（未配置 `features.episodes`、`features.video` 或省略 `supportsNative...` 字段时，均默认视为 `false` 并自动退回应用内 WebView）：
 
 ```
-第一级：搜索功能（features.search，所有模块必须实现）
-  ├── supportsNativeSearch: false  ──► 返回目标链接/POST表单，跳转到浏览器搜索 [流程结束]
-  └── supportsNativeSearch: true   ──►（可选）检测 Cookie -> 无效时跳转 WebView 完成验证码并持久化 Cookie
-                                   ──► 执行 JS `parseSearch(ctx)` ──► 返回 [{ title, detailUrl }]
-                                            │
-                                            ▼
-第二级：剧集列表解析（features.episodes，当第一级启用原生解析时必须实现）
-  ├── supportsNativeEpisodes: false ─► 返回条目 `detailUrl`，跳转到浏览器选集 [流程结束]
-  └── supportsNativeEpisodes: true  ─► 执行 JS `parseEpisodes(ctx)` ──► 返回 播放线路 / 剧集分组 / 剧集列表
-                                            │
-                                            ▼
-第三级：原生视频链接解析（features.video，当第二级启用原生解析时必须实现）
-  ├── supportsNativeVideo: false   ──► 返回播放页 `playPageUrl`，跳转到浏览器观看 [流程结束]
-  └── supportsNativeVideo: true    ──► 执行 JS `parseVideo(ctx)` ──► 返回可播放视频 URL（及可选请求头）
+第一级：搜索功能（features.search，所有模块必须配置 request）
+  ├── supportsNativeSearch: false / 省略 ──► 退回应用内 WebView 加载搜索页（自动注入 webView.scripts）[流程结束]
+  └── supportsNativeSearch: true         ──►（可选）检测 Cookie -> 无效时跳转 WebView 完成验证码并持久化 Cookie
+                                         ──► 执行 JS `parseSearch(ctx)` ──► 返回 [{ title, detailUrl }]
+                                                  │
+                                                  ▼
+第二级：剧集列表解析（features.episodes，可选；省略时默认退回应用内 WebView）
+  ├── supportsNativeEpisodes: false / 省略 ─► 点击搜索结果直接进入应用内 WebView 加载 `detailUrl`（跳过空播放页，自动注入 webView.scripts）
+  └── supportsNativeEpisodes: true        ─► 执行 JS `parseEpisodes(ctx)` ──► 返回 播放线路 / 剧集分组 / 剧集列表
+                                                  │
+                                                  ▼
+第三级：原生视频链接解析（features.video，可选；省略时默认退回应用内 WebView）
+  ├── supportsNativeVideo: false / 省略   ──► 点击选集后退回应用内 WebView 加载 `playPageUrl`（自动注入 webView.scripts）
+  └── supportsNativeVideo: true          ──► 执行 JS `parseVideo(ctx)` ──► 返回可播放视频 URL（及可选请求头）
 ```
 
-**清单校验器强制执行的依赖规则：**
-1. 所有搜索源模块**必须**配置 `features.search`。
-2. 若 `features.search.supportsNativeSearch` 为 `true`，则**必须**配置 `features.episodes`。
-3. 若 `features.episodes.supportsNativeEpisodes` 为 `true`，则**必须**配置 `features.video`。
+**清单校验规则：**
+1. 所有搜索源模块**必须**配置 `features.search`（含 `request`）。
+2. `features.episodes` 与 `features.video` 均为**可选**：省略或将对应 `supportsNative...` 设为 `false` 时，系统统一退回到应用内隔离 `WKWebView` 加载，并自动注入 `webView.scripts` 中配置的去广告、页面美化等 JS 脚本。
 
 ### 模块级跨功能共享持久化存储
 
@@ -95,8 +94,11 @@ my-source.zip
 ├── manifest.yaml        # 必需：模块清单（或命名为 manifest.yml）
 ├── icon.png             # 可选：本地图标文件（由清单 icon 字段引用）
 ├── script.js            # 当启用任一原生解析或 Cookie 检测功能时必需
-├── utils/               # 可选：多文件拆分脚本，通过 require('./utils/sign') 加载
+├── utils/               # 可选：原生解析多文件拆分脚本，通过 require('./utils/sign') 加载
 │   └── sign.js
+├── webview/             # 可选：退回应用内 WebView 时自动注入的独立去广告/页面美化脚本
+│   ├── adblock.js
+│   └── beautify.js
 └── SIGNATURE            # 可选：Ed25519 独立签名文件（用于完整性与更新防篡改校验）
 ```
 
@@ -142,13 +144,34 @@ my-source.zip
 | `"*"` | 兼容任意解析器版本 | 是 |
 | `"^1.0.0 \|\| ^2.0.0"` | 使用 `\|\|` 连接多个可兼容主版本区间（逻辑“或”） | 是 |
 
-### 3.3 全局运行配置与自定义扩展字段
+### 3.3 全局运行配置、WebView 脚本注入与扩展字段
 
 | 字段名 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `script` | `String` | `"script.js"` | 入口 JavaScript 脚本在压缩包内的相对路径。只要启用了任一原生解析或 Cookie 检测功能，该文件必须存在。 |
+| `script` | `String` | `"script.js"` | 原生解析入口 JavaScript 脚本在压缩包内的相对路径。仅当启用了任一原生解析或 Cookie 检测功能时才要求存在。 |
 | `userAgent` | `String` | 内置移动端 Safari UA | 模块全局默认 `User-Agent`。各功能节点（`search`、`episodes`、`video`）均可单独配置 `userAgent` 覆盖全局值。 |
+| `webView` | `Map` | `{}` | 退回应用内 WebView 时的脚本注入配置（`webView.scripts`），用于按需拆分加载多个去广告、防弹窗、页面美化等独立 `.js` 文件。 |
 | `extra` | `Map` | `{}` | 任意自定义扩展元数据（后续扩展属性可放置于此）。在 JS 脚本中可通过 `env.manifest.extra` 直接读取；顶层未知字段也会自动保留。 |
+
+#### 应用内 WebView 脚本注入（`webView.scripts`）
+
+当搜索、选集或视频播放任一阶段退回到应用内 `WKWebView` 时，系统会自动按顺序加载并注入 `webView.scripts` 中声明的 `.js` 文件：
+- **多文件拆分规范**：去广告、页面美化等逻辑必须存放在压缩包内的一个或多个独立 `.js` 文件中（例如 `webview/adblock.js`、`webview/beautify.js`），**禁止**在 `manifest.yaml` 中直接内联 JS 代码，也**禁止**复用原生解析入口文件 `script.js`。
+- **自动作用域隔离**：系统会自动将每个 `.js` 文件包裹在独立的 IIFE 作用域中执行，避免多个脚本文件之间的顶层 `const` / `let` 变量冲突。
+
+```yaml
+webView:
+  scripts:
+    - "webview/adblock-css.js"                  # 简写：默认 documentEnd 注入、仅主文档、全回退阶段生效
+    - path: "webview/block-popups.js"           # 完整对象配置
+      injectionTime: "documentStart"            # 注入时机："documentStart"（文档创建初）| "documentEnd"（DOM 加载完，默认）
+      forMainFrameOnly: true                    # 默认 true；设为 false 可同时注入第三方播放器 <iframe>
+      stages: ["search", "episodes", "video"]   # 可选：限定生效的回退阶段（省略则在所有 WebView 回退阶段生效）
+      match:                                    # 可选：URL 通配符白名单（* 匹配任意字符；://*. 同时匹配根域名与子域名）
+        - "*://*.example.com/*"
+      exclude:                                  # 可选：URL 通配符排除列表
+        - "*://*.example.com/login*"
+```
 
 ### 3.4 基础功能 1：搜索功能（`features.search`）
 
@@ -192,7 +215,7 @@ features:
 
 ### 3.5 基础功能 2：剧集列表解析功能（`features.episodes`）
 
-**当 `features.search.supportsNativeSearch` 为 `true` 时，必须配置 `features.episodes`。**
+**可选配置。** 当省略 `features.episodes` 或 `supportsNativeEpisodes: false` 时，用户点击原生搜索结果会直接进入应用内 WebView 加载 `detailUrl`（跳过空白原生播放页），并自动注入 `webView.scripts`。
 
 ```yaml
   episodes:
@@ -210,7 +233,7 @@ features:
 
 ### 3.6 基础功能 3：原生视频链接解析功能（`features.video`）
 
-**当 `features.episodes.supportsNativeEpisodes` 为 `true` 时，必须配置 `features.video`。**
+**可选配置。** 当省略 `features.video` 或 `supportsNativeVideo: false` 时，用户点击剧集后会退回应用内 WebView 加载 `playPageUrl`，并自动注入 `webView.scripts`。
 
 ```yaml
   video:
@@ -703,22 +726,29 @@ console.error("播放器配置异常:", rawText);
 
 ## 6. 完整实战示例
 
-### 6.1 示例 A：仅浏览器跳转的搜索源（无需编写 JS）
+### 6.1 示例 A：应用内 WebView 模式搜索源（附带去广告与美化脚本）
 
-如果目标网站采用重度前端渲染或加密 DRM，只需提供搜索跳转链接参数，无需打包 `script.js`，也无需声明 `episodes` 和 `video`：
+如果目标网站采用重度前端渲染或加密 DRM，只需提供搜索链接参数及独立的 WebView 去广告/美化 `.js` 文件，无需编写原生解析 `script.js`，也无需声明 `episodes` 和 `video`：
 
 `manifest.yaml`：
 ```yaml
-name: "示例浏览器跳转源"
+name: "示例网页模式源"
 icon: "icon.png"
-packageName: "com.example.browserjump"
+packageName: "com.example.webviewsource"
 versionName: "1.0.0"
 versionCode: 1
 compatibleParserVersion: "^1.0.0"
-description: "直接跳转到浏览器进行番剧搜索"
+description: "退回应用内 WebView 搜索观看并自动注入去广告与美化脚本"
 developer: "ExampleDev"
 signature: "publisher-token-example-v1"
 homepageUrl: "https://anime.example.com"
+
+webView:
+  scripts:
+    - path: "webview/adblock.js"
+      injectionTime: "documentStart"
+    - path: "webview/beautify.js"
+      injectionTime: "documentEnd"
 
 features:
   search:

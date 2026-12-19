@@ -15,7 +15,7 @@ Manages installed `.zip` search source modules on device:
 - Checking `updateUrl` YAML update manifests, verifying optional `sha256` checksums and publisher signatures (`SourceSignatureVerifier.verifyUpdate`), and upgrading installed modules while preserving `isEnabled`, sort order, and persistent storage.
 - Uninstalling modules (removing the `.zip` archive, cached icon, and associated `SourcePersistentStore` data).
 - Supporting source selection and search for the subject detail watch action in a medium/large bottom sheet. Source rows show an icon and name; tapping a source expands indented search results directly below it. The editable keyword stays pinned to the bottom above the safe area or keyboard. Tapping a source again collapses its results; changing the keyword clears previous results, and submitting searches the last selected source.
-- Opening a selected search result on an independent playback screen in the subject detail navigation stack. A native FSPlayer video surface stays above the line selector and episode collection grid. Selecting a line or episode resolves and plays its stream on this screen. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry. Browser navigation remains available only when the source explicitly reports an unsupported native capability.
+- Opening a selected search result on an independent screen in the subject detail navigation stack (`SourcePlaybackViewController.makeDestinationViewController(session:item:)`). When native episode parsing is supported, a native FSPlayer video surface stays above the line selector and episode collection grid, resolving and playing selected streams (or falling back to the in-app WebView when native video parsing is disabled/omitted). When native episode parsing is disabled or omitted, selecting a search result navigates directly to the in-app WebView (`SourceBrowserViewController`), skipping the empty native player screen. Cookie verification retries the interrupted stage once automatically; repeated challenges require an explicit retry.
 
 ## Structure
 
@@ -34,7 +34,7 @@ Manages installed `.zip` search source modules on device:
   - `SourcePlaybackViewController.swift` — Independent screen combining a fixed native player, line selection, and a dense episode collection grid, with stream resolution, bundled select-episode/load-failed player status illustrations, and cookie verification/retry flow.
   - `Resources/` — Bundled player status images (`player_select_episode.png`, `player_load_failed.png`) loaded via `Bundle.module`.
   - `SourceNativePlayerView.swift` — Internal native player view backed by the Objective-C `SourcePlayerBridge` adapter and official FSPlayer binary package. `SourceNativePlayerOrientation.supportedInterfaceOrientations(for:)` exposes the orientation hook used by the App delegate for the fullscreen controller.
-  - `SourceBrowserViewController.swift` — Isolated WebKit fallback for source capabilities that explicitly request browser navigation, preserving HTTP request method, headers, body, and per-source cookies.
+  - `SourceBrowserViewController.swift` — Isolated in-app `WKWebView` fallback for non-native search, episode, and video stages, preserving HTTP request method, headers, body, and per-source cookies while automatically injecting module-declared `WKUserScript`s (`webView.scripts`) for ad-blocking and page beautification.
 - `Modules/BgmSourceModule/Tests/BgmSourceModuleTests/` — Install, reorder, toggle, storage cleanup, uninstall, and signed remote YAML update tests.
 
 ## Dependencies
@@ -68,7 +68,7 @@ Manages installed `.zip` search source modules on device:
 - `SourceManagementViewController(store:updateClient:)` — Root UI for the `源` tab; exposes `reloadSources()` and `importSource(fromLocalFileURL:)`.
 - `SourceDetailViewController(record:store:updateClient:onDidUpdateRecord:onDidUninstall:)` — Detail and maintenance UI for one installed source.
 - `SourceWatchViewController(keyword:store:)` — Watch flow entry, presented by the App target inside a navigation controller using `.pageSheet` with medium/large detents, a grabber, and a close button. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced. `onSelectResult` supplies the existing `SourceParserSession` and selected `SourceSearchItem`; the App dismisses the source sheet and pushes playback on the detail screen's navigation stack. Without a callback, the controller presents playback in a full-screen navigation controller.
-- `SourcePlaybackViewController(session:item:)` — Native playback and episode selection for a search result; supports push navigation and full-screen modal navigation with a close button when it is the root screen.
+- `SourcePlaybackViewController(session:item:)` — Native playback and episode selection for a search result; `SourcePlaybackViewController.makeDestinationViewController(session:item:)` routes directly to the in-app WebView when native episode parsing is not configured, or returns `SourcePlaybackViewController` otherwise. Supports push navigation and full-screen modal navigation with a close button when it is the root screen.
 
 ## Validation Policy
 
