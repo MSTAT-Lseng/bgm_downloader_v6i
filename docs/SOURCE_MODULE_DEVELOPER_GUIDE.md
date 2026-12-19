@@ -21,10 +21,9 @@ This guide covers everything needed to design, code, sign, test, and package a S
    - [YAML Syntax Notes](#38-yaml-syntax-notes)
 4. [JavaScript Entry Functions & Data Contracts](#4-javascript-entry-functions--data-contracts)
    - [Exporting Functions](#41-exporting-functions)
-   - [`verifyCookie(ctx)`](#42-verifycookiectx)
-   - [`parseSearch(ctx)`](#43-parsesearchctx)
-   - [`parseEpisodes(ctx)`](#44-parseepisodesctx)
-   - [`parseVideo(ctx)`](#45-parsevideoctx)
+   - [`parseSearch(ctx)`](#42-parsesearchctx)
+   - [`parseEpisodes(ctx)`](#43-parseepisodesctx)
+   - [`parseVideo(ctx)`](#44-parsevideoctx)
 5. [Built-in JavaScript Runtime API Reference](#5-built-in-javascript-runtime-api-reference)
    - [`env` — Environment Metadata](#51-env--environment-metadata)
    - [`html` — SwiftSoup CSS Selector DOM API](#52-html--swiftsoup-css-selector-dom-api)
@@ -80,7 +79,7 @@ Stage 3: Video Stream URL (Optional; defaults to In-App WebView when omitted)
 ### Shared Per-Module Persistent Storage
 
 Every installed module receives a dedicated persistent JSON store keyed by its `packageName`.
-- Anything written via `storage.set(key, value)` or `cookies.set(...)` — as well as cookies extracted from the interactive Cookie Verification WebView or HTTP `Set-Cookie` headers — is **immediately readable by every feature within the same module** (`verifyCookie`, `parseSearch`, `parseEpisodes`, `parseVideo`, and custom extension functions).
+- Anything written via `storage.set(key, value)` or `cookies.set(...)` — as well as cookies extracted from the interactive Cookie Verification WebView or HTTP `Set-Cookie` headers — is **immediately readable by every feature within the same module** (`parseSearch`, `parseEpisodes`, `parseVideo`, and custom extension functions).
 - Different `packageName` modules are completely isolated and cannot access each other's storage or cookies.
 
 ---
@@ -202,16 +201,15 @@ features:
       encoding: "utf-8"                   # Optional charset: "utf-8", "gbk", "gb18030", "big5", "shift_jis", "euc-jp"
     cookieVerification:                   # Required when requiresCookieVerification is true
       url: "https://anime.example.com/verify"
-      checkFunction: "verifyCookie"       # Optional (default: "verifyCookie")
 ```
 
 #### Field Rules for `features.search`
 - `supportsNativeSearch` (`Bool`, **Required**):
-  - When `false`: The parser does not run JavaScript for search. Instead, it resolves `request` with the search keyword and returns a browser navigation action (`GET` URL or `POST` form request) so the app jumps to the browser.
-  - When `true`: The parser checks cookies (if `requiresCookieVerification: true`), performs the initial HTTP request defined in `request` (unless `skipInitialFetch: true`), and invokes `function` (`parseSearch(ctx)`) in JavaScript.
+  - When `false`: The parser does not run JavaScript for search. Instead, it resolves `request` with the search keyword and returns a browser navigation action (`GET` URL or `POST` form request) so the app loads the search page in the in-app WebView.
+  - When `true`: The parser performs the initial HTTP request defined in `request` (unless `skipInitialFetch: true`, automatically attaching stored module cookies) and invokes `function` (`parseSearch(ctx)`) in JavaScript.
 - `requiresCookieVerification` (`Bool`, default `false`):
   - Only allowed when `supportsNativeSearch: true`.
-  - When `true`, `cookieVerification.url` **must** be configured. Before running `parseSearch`, the parser runs `cookieVerification.checkFunction` (`verifyCookie(ctx)`). If it returns `false`, the app opens an isolated `WKWebView` at `cookieVerification.url` using the source's `userAgent`, lets the user complete the captcha/challenge, saves all resulting cookies into the source's persistent storage, and validates them with `verifyCookie(ctx)`.
+  - When `true`, `cookieVerification.url` **must** be configured. Cookie validity or expiration is detected directly by `parseSearch` (and `parseEpisodes` / `parseVideo`) — for example via `cookies.get(...)`, `ctx.status`, or `ctx.html` — which calls `bgm.requireCookieVerification(reason?)` or `bgm.invalidateCookiesAndRequireVerification(reason?)`. The app opens an isolated `WKWebView` at `cookieVerification.url` using the source's `userAgent`; once the user finishes the challenge and taps "完成验证", all resulting cookies are saved into persistent storage and the interrupted request retries.
 - `request` (`Map`, **Required**):
   - Either specify `keywordParam` (e.g. `keywordParam: "q"`) **or** embed `{keyword}` (URL/JSON-escaped) / `{rawKeyword}` (unmodified) inside `url` or `bodyTemplate`.
   - `method`: `"GET"` (default) or `"POST"`.
@@ -222,7 +220,7 @@ features:
     - `encoding`: Response text charset override (e.g. `"gbk"` for legacy GBK/GB18030 Chinese pages). When omitted, auto-detects from HTTP `Content-Type` header, UTF-8, GB18030, and ISO-8859-1.
 - `messages` (`Map`, optional) & `failureMessageFunction` (`String`, optional):
   - All customization is optional; omitting them preserves the app's built-in Chinese copy.
-  - Resolution priority: explicit dynamic JS message (`bgm.failSearch(msg)`, `parseSearch` returning `{ items: [], message }` or `{ message }`, `verifyCookie` returning `{ valid: false, reason }`, or `bgm.requireCookieVerification(reason)`) > optional JS hook `formatSearchFailure(ctx)` (receiving `{ reason, keyword, errorCode, errorMessage, defaultMessage }` where `reason` is `"empty"`, `"cookieVerification"`, `"cookieVerificationRetry"`, or `"error"`) > static `features.search.messages.<reason>` > app default.
+  - Resolution priority: explicit dynamic JS message (`bgm.failSearch(msg)`, `parseSearch` returning `{ items: [], message }` or `{ message }`, or `bgm.requireCookieVerification(reason)`) > optional JS hook `formatSearchFailure(ctx)` (receiving `{ reason, keyword, errorCode, errorMessage, defaultMessage }` where `reason` is `"empty"`, `"cookieVerification"`, `"cookieVerificationRetry"`, or `"error"`) > static `features.search.messages.<reason>` > app default.
 
 ### 3.5 Feature 2: Episode List (`features.episodes`)
 
@@ -297,7 +295,6 @@ or exported via **CommonJS `module.exports` / `exports`**:
 
 ```javascript
 module.exports = {
-  verifyCookie,
   parseSearch,
   parseEpisodes,
   parseVideo
@@ -306,44 +303,7 @@ module.exports = {
 
 ---
 
-### 4.2 `verifyCookie(ctx)`
-
-Called before `parseSearch` when `requiresCookieVerification: true`, and after the user submits verification in the WebView.
-
-#### Input `ctx`
-```javascript
-{
-  verificationUrl: "https://anime.example.com/verify",
-  userAgent: "Mozilla/5.0 ...",
-  cookies: {                        // Key-value map of non-expired stored cookies
-    cf_clearance: "abc123...",
-    PHPSESSID: "xyz789..."
-  },
-  cookieHeader: "PHPSESSID=xyz789...; cf_clearance=abc123..."
-}
-```
-
-#### Return Value
-Return either a `Boolean` (`true` = valid, `false` = needs WebView verification) or `{ valid: Boolean }`.
-
-- **Fast local check example**:
-  ```javascript
-  function verifyCookie(ctx) {
-    return Boolean(ctx.cookies.cf_clearance);
-  }
-  ```
-- **Active network validation example** (`http` automatically includes stored cookies):
-  ```javascript
-  function verifyCookie(ctx) {
-    if (!ctx.cookies.session_ok) return false;
-    const resp = http.get(ctx.verificationUrl);
-    return resp.status === 200 && !resp.body.includes("captcha-box");
-  }
-  ```
-
----
-
-### 4.3 `parseSearch(ctx)`
+### 4.2 `parseSearch(ctx)`
 
 Transforms the search response (and any follow-up HTTP requests) into minimal structured search entries.
 
@@ -384,7 +344,7 @@ function parseSearch(ctx) {
 
 ---
 
-### 4.4 `parseEpisodes(ctx)`
+### 4.3 `parseEpisodes(ctx)`
 
 Extracts play lines (if any), episode groups (if any), and the episode list with play page URLs.
 
@@ -475,7 +435,7 @@ Depending on how the target site organizes episodes, return **any** of the four 
 
 ---
 
-### 4.5 `parseVideo(ctx)`
+### 4.4 `parseVideo(ctx)`
 
 Extracts a directly playable video stream URL (such as `.m3u8` or `.mp4`) from the play page.
 
@@ -573,7 +533,7 @@ Powered natively by `SwiftSoup`.
 
 ### 5.3 `http` — Follow-up HTTP Client
 
-Every parser function (`verifyCookie`, `parseSearch`, `parseEpisodes`, `parseVideo`, custom extensions) can issue follow-up HTTP requests synchronously on the engine's background worker thread.
+Every parser function (`parseSearch`, `parseEpisodes`, `parseVideo`, custom extensions) can issue follow-up HTTP requests synchronously on the engine's background worker thread.
 
 - `http.get(url, options?)` → `HttpResponse`
 - `http.post(url, body?, options?)` → `HttpResponse`
@@ -940,29 +900,18 @@ features:
       keywordParam: "q"
     cookieVerification:
       url: "https://protected.example.com/search?q=test"
-      checkFunction: "verifyCookie"
   episodes:
     supportsNativeEpisodes: false
 ```
 
-*(Notice `episodes.supportsNativeEpisodes: false`: this module parses search results natively in the app, and when the user taps an anime result, jumps to the browser for episode selection! Therefore `features.video` does not need to be declared.)*
+*(Notice `episodes.supportsNativeEpisodes: false`: this module parses search results natively in the app, and when the user taps an anime result, opens `detailUrl` directly in the in-app WebView for episode selection! Therefore `features.video` does not need to be declared.)*
 
 `script.js`:
 ```javascript
-function verifyCookie(ctx) {
-  // 1. Must possess the site's anti-bot verification cookie
-  if (!ctx.cookies.verify_pass) {
-    return false;
-  }
-  // 2. Optionally confirm the session has not been challenged again
-  const probe = http.get(ctx.verificationUrl);
-  return probe.status === 200 && !probe.body.includes("id=\"captcha-form\"");
-}
-
 function parseSearch(ctx) {
-  // Even if cookies passed pre-check, handle mid-session expiration gracefully:
-  if (ctx.status === 403 || ctx.html.includes("id=\"captcha-form\"")) {
-    bgm.invalidateCookiesAndRequireVerification("Captcha expired");
+  // Check missing or expired cookies directly inside parseSearch (and similarly in parseEpisodes/parseVideo):
+  if (!cookies.get("verify_pass") || ctx.status === 403 || ctx.html.includes("id=\"captcha-form\"")) {
+    bgm.invalidateCookiesAndRequireVerification("需要完成安全验证后继续搜索");
   }
 
   const doc = html.parse(ctx.html, ctx.url);

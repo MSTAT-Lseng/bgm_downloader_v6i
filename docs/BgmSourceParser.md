@@ -20,8 +20,8 @@ For authoring `.zip` source modules, see:
 | Module manifest | `manifest.yaml` / `manifest.yml` via pure-Swift YAML 1.2 parser (`SourceYAMLParser`) | Human-friendly declarative metadata with comments and block scalars, without C YAML dependencies. |
 | Module scripting | ES6+ JavaScript on Apple `JavaScriptCore` (`SourceJSRuntime`) | Native iOS 15+ engine, synchronous deterministic sandboxing on a background worker queue, CommonJS `require()` support across packaged `.js` files. |
 | HTML DOM parsing | `SwiftSoup` (`SwiftSoupHTMLBridgeFactory`) | Full CSS selector queries (`select`, `selectFirst`, `text`, `attr`, `absUrl`, DOM traversal) backed by a per-call handle table that prevents JS/ObjC retain cycles. |
-| Persistent storage | Atomic JSON per `packageName` (`SourcePersistentStore`) | Shared across all features of the same module (`search`, `verifyCookie`, `episodes`, `video`, extensions) while isolated across different packages. |
-| Cookie verification | `WKWebView` (`SourceCookieVerificationViewController`) | Uses `WKWebsiteDataStore.nonPersistent()` and the module's custom `User-Agent`, extracts cookies into `SourcePersistentStore`, and validates via JS `verifyCookie`. |
+| Persistent storage | Atomic JSON per `packageName` (`SourcePersistentStore`) | Shared across all features of the same module (`search`, `episodes`, `video`, extensions) while isolated across different packages. |
+| Cookie verification | `WKWebView` (`SourceCookieVerificationViewController`) | Uses `WKWebsiteDataStore.nonPersistent()` and the module's custom `User-Agent`, saving extracted cookies into `SourcePersistentStore` when the user taps "完成验证". |
 | Update verification | `CryptoKit` Ed25519 + token pinning (`SourceSignatureVerifier`) | Verifies package file SHA-256 digests against detached `SIGNATURE` (or inline signature) and pins publisher identity + monotonic `versionCode` across updates. |
 
 ## Structure
@@ -42,7 +42,7 @@ For authoring `.zip` source modules, see:
   - `SourceHTTPClient.swift` — `SourceHTTPTransport`, ephemeral `URLSession` client, and charset decoder (`UTF-8`, `GBK`/`GB18030`, `Big5`, `Shift_JIS`, `EUC-JP`).
   - `SourceHTMLBridgeProtocol.swift` / `SourceHTMLBridge.swift` — `SwiftSoup` DOM handle bridge.
   - `SourceJSRuntime.swift` — `JavaScriptCore` sandbox (`html`, `http`, `storage`, `cookies`, `codec`, `url`, `require`, `bgm`, `console`).
-  - `SourceParserSession.swift` — Main async session orchestrating `verifyStoredCookies`, `search`, `fetchEpisodes`, `resolveVideo`, and `executeExtension`.
+  - `SourceParserSession.swift` — Main async session orchestrating `search`, `fetchEpisodes`, `resolveVideo`, and `executeExtension`.
   - `SourceCookieVerificationViewController.swift` — UIKit + WebKit interactive cookie verification controller.
 - `Modules/BgmSourceParser/Tests/BgmSourceParserTests/` — YAML, SemVer, manifest validation, full pipeline, shared storage, and Ed25519 update tests.
 
@@ -61,13 +61,12 @@ For authoring `.zip` source modules, see:
 - `SourceParserSession`:
   - `supportsNativeSearch` / `supportsNativeEpisodes` / `supportsNativeVideo`
   - `webViewUserScripts(for:)` / `makeEpisodesWebViewAction(detailURL:)` / `makeVideoWebViewAction(playPageURL:)`
-  - `search(keyword:bypassCookiePrecheck:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`, `.failure(reason:message:)`)
+  - `search(keyword:) async throws -> SourceSearchOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.results([SourceSearchItem])`, `.failure(reason:message:)`)
   - `resolveSearchFailureMessage(reason:keyword:explicitMessage:challengeReason:error:defaultMessage:) async -> String?` — Optional module-customized search failure / empty / verification message resolution (`JS dynamic > formatSearchFailure hook > manifest features.search.messages > nil` for app defaults).
-  - `verifyStoredCookies() async throws -> Bool`
   - `fetchEpisodes(detailURL:) async throws -> SourceEpisodesOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.catalog(SourceEpisodeCatalog)`)
   - `resolveVideo(playPageURL:) async throws -> SourceVideoOutcome` (`.openInBrowser`, `.requiresCookieVerification`, `.stream(SourceVideoStream)`)
   - `executeExtension(featureName:input:) async throws -> SourceValue`
-- `SourceCookieVerificationViewController(session:challenge:autoVerifyOnNavigationFinish:onCompletion:)` — Interactive captcha/cookie verification UI.
+- `SourceCookieVerificationViewController(session:challenge:onCompletion:)` — Interactive captcha/cookie verification UI; saves cookies and completes when the user taps "完成验证".
 
 ## Implementation Notes
 

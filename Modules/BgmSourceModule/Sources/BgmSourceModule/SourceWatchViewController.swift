@@ -551,8 +551,7 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
         let verificationID = operationID
         let controller = SourceCookieVerificationViewController(
             session: session,
-            challenge: challenge,
-            autoVerifyOnNavigationFinish: false
+            challenge: challenge
         ) { [weak self] succeeded in
             guard let self, succeeded, self.operationID == verificationID,
                   self.navigationController?.topViewController === self else { return }

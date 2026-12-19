@@ -21,10 +21,9 @@
    - [YAML 书写注意事项](#38-yaml-书写注意事项)
 4. [JavaScript 入口函数与输入/输出契约](#4-javascript-入口函数与输入输出契约)
    - [函数声明与导出方式](#41-函数声明与导出方式)
-   - [`verifyCookie(ctx)` — Cookie 有效性检测](#42-verifycookiectx--cookie-有效性检测)
-   - [`parseSearch(ctx)` — 搜索结果解析](#43-parsesearchctx--搜索结果解析)
-   - [`parseEpisodes(ctx)` — 播放线路/分组/剧集列表解析](#44-parseepisodesctx--播放线路分组剧集列表解析)
-   - [`parseVideo(ctx)` — 原生播放视频流地址解析](#45-parsevideoctx--原生播放视频流地址解析)
+   - [`parseSearch(ctx)` — 搜索结果解析](#42-parsesearchctx--搜索结果解析)
+   - [`parseEpisodes(ctx)` — 播放线路/分组/剧集列表解析](#43-parseepisodesctx--播放线路分组剧集列表解析)
+   - [`parseVideo(ctx)` — 原生播放视频流地址解析](#44-parsevideoctx--原生播放视频流地址解析)
 5. [JavaScript 内置标准库 API 参考](#5-javascript-内置标准库-api-参考)
    - [`env` — 模块与运行环境元数据](#51-env--模块与运行环境元数据)
    - [`html` — SwiftSoup CSS 选择器 HTML DOM 解析](#52-html--swiftsoup-css-选择器-html-dom-解析)
@@ -80,7 +79,7 @@
 ### 模块级跨功能共享持久化存储
 
 系统为每一个搜索源（按 `packageName` 唯一区分）分配独立的本地 JSON 持久化存储空间：
-- 在模块内**任何一个功能**（包括 `verifyCookie`、`parseSearch`、`parseEpisodes`、`parseVideo`、自定义扩展功能、WebView 验证码提取出的 Cookie 以及 HTTP 响应头中的 `Set-Cookie`）写入的数据与 Cookie，**同一个模块内的所有其它功能均可实时读取与修改**。
+- 在模块内**任何一个功能**（包括 `parseSearch`、`parseEpisodes`、`parseVideo`、自定义扩展功能、WebView 验证码提取出的 Cookie 以及 HTTP 响应头中的 `Set-Cookie`）写入的数据与 Cookie，**同一个模块内的所有其它功能均可实时读取与修改**。
 - 不同 `packageName` 的搜索源模块之间完全隔离，无法读取或篡改其它源的存储和 Cookie。
 
 ---
@@ -204,23 +203,22 @@ features:
       encoding: "utf-8"                   # 可选：响应字符集（如 "utf-8"、"gbk"、"gb18030"、"big5"、"shift_jis"、"euc-jp"）
     cookieVerification:                   # 当 requiresCookieVerification 为 true 时必填
       url: "https://anime.example.com/verify"
-      checkFunction: "verifyCookie"       # 检测 Cookie 是否有效的 JS 函数名（默认 "verifyCookie"）
 ```
 
 #### `features.search` 详细行为说明
 1. **未适配原生搜索解析（`supportsNativeSearch: false`）**：
-   - 解析器不会运行 JS，而是根据 `request`（目标 `url`、`GET`/`POST`、`keywordParam`、`extraParams` 等）构建完整的 `SourceBrowserNavigationAction`，供上层直接跳转浏览器进行搜索。
+   - 解析器不会运行 JS，而是根据 `request`（目标 `url`、`GET`/`POST`、`keywordParam`、`extraParams` 等）构建完整的 `SourceBrowserNavigationAction`，供上层在应用内 WebView 中加载搜索页。
    - 若 `method: "POST"` 且 `bodyEncoding: "form"`，解析器除生成 `URLRequest` 外，还提供自动提交的 HTML `<form>` 表单，方便内置浏览器视图直接跳转 POST 搜索页。
 2. **适配原生搜索且需要 Cookie 验证（`supportsNativeSearch: true` 且 `requiresCookieVerification: true`）**：
-   - 必须提供 `cookieVerification.url`（验证页链接）与 `checkFunction`（默认 `"verifyCookie"`）。
-   - 执行搜索前，引擎先调用 `verifyCookie(ctx)` 检测持久化存储中的 Cookie 是否有效。
-   - 若返回 `false`，系统跳转到内置 `WKWebView`（`SourceCookieVerificationViewController`，自动使用该搜索源配置的 `User-Agent` 与独立无痕数据存储），待用户完成图形验证码/人机校验后，自动提取 Cookie 写入该搜索源的持久化存储，并再次调用 `verifyCookie(ctx)` 确认通过。
+   - 必须提供 `cookieVerification.url`（验证页链接）。
+   - 解析器不再提供独立的前置 Cookie 校验函数；由 `parseSearch`（以及 `parseEpisodes`、`parseVideo`）自行通过 `cookies.get(...)`、`ctx.status` 或 `ctx.html` 判断 Cookie 是否缺失或过期，并调用 `bgm.requireCookieVerification(reason?)` 或 `bgm.invalidateCookiesAndRequireVerification(reason?)` 触发验证。
+   - 系统弹出内置 `WKWebView`（`SourceCookieVerificationViewController`，自动使用该搜索源配置的 `User-Agent` 与独立无痕数据存储）；用户完成验证后手动点击“完成验证”，系统保存 Cookie 到持久化存储并重试当前步骤。
 3. **适配原生搜索解析（`supportsNativeSearch: true`）**：
    - 引擎自动携带 `User-Agent`、自定义 `headers` 及该源已持久化的 Cookie 请求 `request`（若脚本希望完全自行构造请求，可设 `skipInitialFetch: true`），随后将响应 HTML 与上下文传入 `parseSearch(ctx)`。
    - **关键词注入方式**：既可以通过 `keywordParam: "wd"` 自动拼接查询参数/表单字段，也可以在 `request.url`（如 `"https://example.com/s/{keyword}.html"`）或 `bodyTemplate` 中使用占位符 `{keyword}`（自动做 URL 或 JSON 转义）或 `{rawKeyword}`（原始字符串）。
 4. **可选自定义搜索失败提示文案（`messages` / 动态返回 / `formatSearchFailure`）**：
    - 模块完全可以不配置此能力；未配置或返回 `null`/`""` 时自动使用应用内置默认文案。
-   - **优先级**：JS 动态文案（`bgm.failSearch(message)`、`parseSearch` 返回 `{ items: [], message }` 或 `{ message }`、`verifyCookie` 返回 `{ valid: false, reason }`、`bgm.requireCookieVerification(reason)`）> 可选 JS 钩子 `formatSearchFailure(ctx)`（参数 `{ reason, keyword, errorCode, errorMessage, defaultMessage }`，其中 `reason` 为 `"empty"` / `"cookieVerification"` / `"cookieVerificationRetry"` / `"error"`）> `manifest.yaml` 中 `features.search.messages.<reason>` > 应用默认文案。
+   - **优先级**：JS 动态文案（`bgm.failSearch(message)`、`parseSearch` 返回 `{ items: [], message }` 或 `{ message }`、`bgm.requireCookieVerification(reason)`）> 可选 JS 钩子 `formatSearchFailure(ctx)`（参数 `{ reason, keyword, errorCode, errorMessage, defaultMessage }`，其中 `reason` 为 `"empty"` / `"cookieVerification"` / `"cookieVerificationRetry"` / `"error"`）> `manifest.yaml` 中 `features.search.messages.<reason>` > 应用默认文案。
 
 ### 3.5 基础功能 2：剧集列表解析功能（`features.episodes`）
 
@@ -295,7 +293,6 @@ function parseVideo(ctx) { /* ... */ }
 
 ```javascript
 module.exports = {
-  verifyCookie,
   parseSearch,
   parseEpisodes,
   parseVideo
@@ -304,44 +301,7 @@ module.exports = {
 
 ---
 
-### 4.2 `verifyCookie(ctx)` — Cookie 有效性检测
-
-当 `requiresCookieVerification: true` 时，在执行原生搜索前以及用户在 WebView 点击“完成验证”后调用。
-
-#### 传入参数 `ctx`
-```javascript
-{
-  verificationUrl: "https://anime.example.com/verify",
-  userAgent: "Mozilla/5.0 ...",
-  cookies: {                        // 当前该搜索源持久化存储中未过期的全部 Cookie 键值表
-    cf_clearance: "abc123...",
-    PHPSESSID: "xyz789..."
-  },
-  cookieHeader: "PHPSESSID=xyz789...; cf_clearance=abc123..."
-}
-```
-
-#### 返回值格式
-返回布尔值 `true` / `false`（或对象 `{ valid: true }`）：`true` 表示 Cookie 有效，`false` 表示需要跳转 WebView 让用户完成验证码验证。
-
-- **方式一：本地字段快速检查**
-  ```javascript
-  function verifyCookie(ctx) {
-    return Boolean(ctx.cookies.cf_clearance);
-  }
-  ```
-- **方式二：发起真实探测请求校验**（`http` 会自动带上已保存的 Cookie）
-  ```javascript
-  function verifyCookie(ctx) {
-    if (!ctx.cookies.verify_token) return false;
-    const resp = http.get(ctx.verificationUrl);
-    return resp.status === 200 && !resp.body.includes("请输入验证码");
-  }
-  ```
-
----
-
-### 4.3 `parseSearch(ctx)` — 搜索结果解析
+### 4.2 `parseSearch(ctx)` — 搜索结果解析
 
 将搜索页 HTML 或 JSON API 响应解析为最基本的条目列表（**仅需解析条目标题与条目详细链接，无需解析封面或其它附加数据**）。
 
@@ -380,7 +340,7 @@ function parseSearch(ctx) {
 
 ---
 
-### 4.4 `parseEpisodes(ctx)` — 播放线路/分组/剧集列表解析
+### 4.3 `parseEpisodes(ctx)` — 播放线路/分组/剧集列表解析
 
 接收上一阶段解析出的 `detailUrl` 及其页面源码，解析播放线路（如有）、剧集分组（如有）、详细的剧集列表和对应的播放页链接。
 
@@ -471,7 +431,7 @@ function parseSearch(ctx) {
 
 ---
 
-### 4.5 `parseVideo(ctx)` — 原生播放视频流地址解析
+### 4.4 `parseVideo(ctx)` — 原生播放视频流地址解析
 
 接收上一阶段解析出的 `playPageUrl` 及其源码，提取可直接播放的视频 URL（如 `.m3u8`、`.mp4` 等）。
 
@@ -569,7 +529,7 @@ env.manifest       // 完整的 manifest.yaml 解析对象（可通过 env.manif
 
 ### 5.3 `http` — 后续 HTTP 请求客户端
 
-所有 JS 函数（`verifyCookie`、`parseSearch`、`parseEpisodes`、`parseVideo` 及扩展函数）均可在后台工作线程中直接同步发起后续 HTTP 请求（无需繁琐的 `await` 回调地狱）。
+所有 JS 函数（`parseSearch`、`parseEpisodes`、`parseVideo` 及扩展函数）均可在后台工作线程中直接同步发起后续 HTTP 请求（无需繁琐的 `await` 回调地狱）。
 
 - `http.get(url, options?)` → `HttpResponse`
 - `http.post(url, body?, options?)` → `HttpResponse`
@@ -936,29 +896,18 @@ features:
       keywordParam: "q"
     cookieVerification:
       url: "https://protected.example.com/search?q=test"
-      checkFunction: "verifyCookie"
   episodes:
     supportsNativeEpisodes: false
 ```
 
-*（注意：由于 `episodes.supportsNativeEpisodes` 为 `false`，点击搜索结果后即跳转浏览器选集，因此无需再声明 `features.video`。）*
+*（注意：由于 `episodes.supportsNativeEpisodes` 为 `false`，点击搜索结果后即直接打开应用内 WebView 选集，因此无需再声明 `features.video`。）*
 
 `script.js`：
 ```javascript
-function verifyCookie(ctx) {
-  // 1. 先检查关键通过凭证 Cookie 是否存在
-  if (!ctx.cookies.verify_pass) {
-    return false;
-  }
-  // 2. 发起轻量请求确认该 Cookie 在服务端依然有效、未再次弹出验证码表单
-  const probe = http.get(ctx.verificationUrl);
-  return probe.status === 200 && !probe.body.includes("id=\"captcha-form\"");
-}
-
 function parseSearch(ctx) {
-  // 即使预检通过，若搜索途中 Cookie 突然过期被拦截，也可主动清空失效 Cookie 并唤起 WebView 验证：
-  if (ctx.status === 403 || ctx.html.includes("id=\"captcha-form\"")) {
-    bgm.invalidateCookiesAndRequireVerification("验证码已过期，请重新验证");
+  // 在 parseSearch（及 parseEpisodes / parseVideo）中自行判断 Cookie 是否缺失或过期：
+  if (!cookies.get("verify_pass") || ctx.status === 403 || ctx.html.includes("id=\"captcha-form\"")) {
+    bgm.invalidateCookiesAndRequireVerification("验证码已过期，请点击完成验证");
   }
 
   const doc = html.parse(ctx.html, ctx.url);

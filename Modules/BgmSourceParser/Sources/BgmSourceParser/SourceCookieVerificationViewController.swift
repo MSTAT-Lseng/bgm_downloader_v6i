@@ -3,34 +3,30 @@ import UIKit
 import WebKit
 
 /// Interactive `WKWebView` controller that lets the user complete captcha / anti-bot verification
-/// for a search source, extracts the resulting cookies into the source's `SourcePersistentStore`,
-/// and validates them using the source module's `verifyCookie` JavaScript function.
+/// for a search source and saves the resulting cookies into the source's `SourcePersistentStore`
+/// when the user taps "完成验证".
 public final class SourceCookieVerificationViewController: UIViewController, WKNavigationDelegate {
     private let session: SourceParserSession
     private let challenge: SourceCookieChallenge
-    private let autoVerifyOnNavigationFinish: Bool
     private let onCompletion: ((Bool) -> Void)?
 
     private var webView: WKWebView!
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private var progressObservation: NSKeyValueObservation?
-    private var isVerifying = false
+    private var isSavingCookies = false
     private var hasFinished = false
 
     /// - Parameters:
-    ///   - session: Active `SourceParserSession` whose persistent store receives the verified cookies.
+    ///   - session: Active `SourceParserSession` whose persistent store receives the cookies.
     ///   - challenge: Challenge descriptor returned by `.requiresCookieVerification`.
-    ///   - autoVerifyOnNavigationFinish: When `true`, automatically checks cookie validity silently after page loads.
-    ///   - onCompletion: Invoked once when verification succeeds (`true`) or is cancelled (`false`).
+    ///   - onCompletion: Invoked once when the user completes verification (`true`) or cancels (`false`).
     public init(
         session: SourceParserSession,
         challenge: SourceCookieChallenge,
-        autoVerifyOnNavigationFinish: Bool = true,
         onCompletion: ((Bool) -> Void)? = nil
     ) {
         self.session = session
         self.challenge = challenge
-        self.autoVerifyOnNavigationFinish = autoVerifyOnNavigationFinish
         self.onCompletion = onCompletion
         super.init(nibName: nil, bundle: nil)
     }
@@ -132,15 +128,10 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
     }
 
     @objc private func handleVerifyTapped() {
-        extractAndValidateCookies(userInitiated: true)
+        extractAndSaveCookies()
     }
 
     // MARK: - WKNavigationDelegate
-
-    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard autoVerifyOnNavigationFinish else { return }
-        extractAndValidateCookies(userInitiated: false)
-    }
 
     public func webView(
         _ webView: WKWebView,
@@ -155,21 +146,19 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
         presentAlert(title: "加载验证页面失败", message: error.localizedDescription)
     }
 
-    // MARK: - Cookie Extraction & Validation
+    // MARK: - Cookie Extraction
 
-    private func extractAndValidateCookies(userInitiated: Bool) {
-        guard !isVerifying && !hasFinished else { return }
-        isVerifying = true
-        if userInitiated {
-            navigationItem.rightBarButtonItem?.isEnabled = false
-        }
+    private func extractAndSaveCookies() {
+        guard !isSavingCookies && !hasFinished else { return }
+        isSavingCookies = true
+        navigationItem.rightBarButtonItem?.isEnabled = false
 
         let cookieStore = webView.configuration.websiteDataStore.httpCookieStore
         cookieStore.getAllCookies { [weak self] cookies in
             guard let self else { return }
             Task { @MainActor in
                 defer {
-                    self.isVerifying = false
+                    self.isSavingCookies = false
                     if !self.hasFinished {
                         self.navigationItem.rightBarButtonItem?.isEnabled = true
                     }
@@ -177,22 +166,11 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
 
                 do {
                     try self.session.store.saveHTTPCookies(cookies)
-                    let valid = try await self.session.verifyStoredCookies()
-                    if valid {
-                        BgmSourceParser.logger.i("[\(self.challenge.packageName)] Cookie verification succeeded (\(cookies.count) cookies saved)")
-                        self.finish(succeeded: true)
-                    } else if userInitiated {
-                        BgmSourceParser.logger.w("[\(self.challenge.packageName)] Cookie verification check did not pass yet")
-                        self.presentAlert(
-                            title: "验证尚未通过",
-                            message: "请先在页面中完成验证码或人机校验，然后再点击“完成验证”。"
-                        )
-                    }
+                    BgmSourceParser.logger.i("[\(self.challenge.packageName)] Cookie verification completed by user (\(cookies.count) cookies saved)")
+                    self.finish(succeeded: true)
                 } catch {
-                    BgmSourceParser.logger.e("[\(self.challenge.packageName)] Cookie verification check failed", error: error)
-                    if userInitiated {
-                        self.presentAlert(title: "校验失败", message: error.localizedDescription)
-                    }
+                    BgmSourceParser.logger.e("[\(self.challenge.packageName)] Failed to save cookies after verification", error: error)
+                    self.presentAlert(title: "保存失败", message: error.localizedDescription)
                 }
             }
         }

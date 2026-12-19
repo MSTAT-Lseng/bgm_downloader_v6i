@@ -60,11 +60,9 @@ public struct SourceRequestTemplate: Equatable, Sendable {
 /// Cookie verification settings declared under `features.search.cookieVerification`.
 public struct SourceCookieVerificationConfig: Equatable, Sendable {
     public let url: URL
-    public let checkFunction: String
 
-    public init(url: URL, checkFunction: String = "verifyCookie") {
+    public init(url: URL) {
         self.url = url
-        self.checkFunction = checkFunction
     }
 }
 
@@ -498,8 +496,7 @@ public struct SourceManifest: Equatable, Sendable {
                     "Missing valid 'features.search.cookieVerification.url'."
                 )
             }
-            let checkFn = optionalNonEmptyString("checkFunction", in: cookieObj) ?? "verifyCookie"
-            cookieConfig = SourceCookieVerificationConfig(url: verifyURL, checkFunction: checkFn)
+            cookieConfig = SourceCookieVerificationConfig(url: verifyURL)
         }
 
         if requiresCookieVerification && cookieConfig == nil {

@@ -257,15 +257,13 @@ final class BgmSourceParserTests: XCTestCase {
         """
 
         let script = """
-        function verifyCookie(ctx) {
-            if (ctx.cookies.ok === '1') return true;
-            if (ctx.cookies.custom_reason === '1') {
-                return { valid: false, reason: '动态 Cookie 验证提示' };
-            }
-            return false;
-        }
-
         function parseSearch(ctx) {
+            if (cookies.get('ok') !== '1') {
+                if (cookies.get('custom_reason') === '1') {
+                    bgm.requireCookieVerification('动态 Cookie 验证提示');
+                }
+                bgm.requireCookieVerification();
+            }
             if (ctx.keyword === 'rate_limit') {
                 bgm.failSearch('搜索过于频繁，请 10 秒后重试');
             }
@@ -308,7 +306,7 @@ final class BgmSourceParserTests: XCTestCase {
             }
         )
 
-        // 1. Cookie check returning { valid: false, reason } feeds challenge.reason -> overrides static manifest copy.
+        // 1. parseSearch calling bgm.requireCookieVerification(reason) feeds challenge.reason -> overrides static manifest copy.
         try session.store.upsertCookie(SourceStoredCookie(name: "custom_reason", value: "1", domain: "example.com"))
         let cookieOutcome = try await session.search(keyword: "芙莉莲")
         guard case .requiresCookieVerification(let challenge) = cookieOutcome else {
@@ -470,7 +468,6 @@ final class BgmSourceParserTests: XCTestCase {
               keywordParam: q
             cookieVerification:
               url: "https://example.com/verify"
-              checkFunction: "verifyCookie"
           episodes:
             supportsNativeEpisodes: true
           video:
@@ -488,11 +485,10 @@ final class BgmSourceParserTests: XCTestCase {
         let mainJS = """
         const helper = require('./helper');
 
-        function verifyCookie(ctx) {
-            return Boolean(ctx.cookies.cf_clearance && ctx.cookies.cf_clearance.length > 3);
-        }
-
         function parseSearch(ctx) {
+            if (ctx.status === 403 || !cookies.get('cf_clearance')) {
+                bgm.requireCookieVerification('请完成安全验证');
+            }
             storage.set('lastKeyword', ctx.keyword);
             const doc = html.parse(ctx.html, ctx.url);
             return doc.select('ul.results li a.item').map(function(a) {
@@ -559,7 +555,16 @@ final class BgmSourceParserTests: XCTestCase {
         let mockTransport = MockHTTPTransport { spec in
             let cookieHeader = spec.headers["Cookie"] ?? ""
             if spec.url.path == "/search" {
-                XCTAssertTrue(cookieHeader.contains("cf_clearance=verified_token"))
+                if !cookieHeader.contains("cf_clearance=verified_token") {
+                    let challengeHTML = "<html><body>captcha required</body></html>"
+                    return SourceHTTPResponseData(
+                        statusCode: 403,
+                        finalURL: spec.url,
+                        headers: ["Content-Type": "text/html; charset=utf-8"],
+                        rawBody: Data(challengeHTML.utf8),
+                        decodedBody: challengeHTML
+                    )
+                }
                 let html = """
                 <html><body>
                 <ul class="results">
@@ -637,12 +642,10 @@ final class BgmSourceParserTests: XCTestCase {
         XCTAssertEqual(challenge.verificationURL.absoluteString, "https://example.com/verify")
         XCTAssertEqual(challenge.userAgent, "TestAgent/1.0")
 
-        // 2. Simulate WebView storing verified cookie into persistent store.
+        // 2. Simulate WebView storing verified cookie into persistent store after user taps "完成验证".
         try session.store.upsertCookie(
             SourceStoredCookie(name: "cf_clearance", value: "verified_token", domain: "example.com")
         )
-        let isCookieValid = try await session.verifyStoredCookies()
-        XCTAssertTrue(isCookieValid)
 
         // 3. Re-run search; native parsing succeeds.
         let searchOutcome = try await session.search(keyword: "孤独摇滚")

@@ -3,7 +3,7 @@ import Foundation
 /// High-level runtime session bound to a loaded `SourcePackage` and its dedicated `SourcePersistentStore`.
 ///
 /// Orchestrates all three core search source workflows plus custom extensions:
-/// 1. `search(keyword:)` — In-app WebView fallback, cookie verification pre-check, or native HTML/API search parsing.
+/// 1. `search(keyword:)` — In-app WebView fallback or native HTML/API search parsing (script handles cookie expiration).
 /// 2. `fetchEpisodes(detailURL:)` — In-app WebView fallback or native play-line / group / episode list extraction.
 /// 3. `resolveVideo(playPageURL:)` — In-app WebView fallback or native playable stream URL extraction.
 public final class SourceParserSession: @unchecked Sendable {
@@ -155,59 +155,6 @@ public final class SourceParserSession: @unchecked Sendable {
         )
     }
 
-    /// Executes the module's JavaScript cookie validity check (`verifyCookie(ctx)`) against currently stored cookies.
-    public func verifyStoredCookies() async throws -> Bool {
-        try await evaluateStoredCookies().valid
-    }
-
-    private func evaluateStoredCookies() async throws -> (valid: Bool, reason: String?) {
-        let searchConfig = package.manifest.features.search
-        guard let verification = searchConfig.cookieVerification else {
-            return (true, nil)
-        }
-
-        let ua = effectiveUserAgent(featureOverride: searchConfig.userAgent)
-        let cookieDict = store.cookieDictionary(matching: verification.url)
-        let allCookieDict = store.cookieDictionary(matching: nil)
-        let mergedCookies = allCookieDict.merging(cookieDict) { _, specific in specific }
-
-        var jsCookies: [String: SourceValue] = [:]
-        for (k, v) in mergedCookies {
-            jsCookies[k] = .string(v)
-        }
-
-        let ctx: SourceValue = .object([
-            "verificationUrl": .string(verification.url.absoluteString),
-            "userAgent": .string(ua),
-            "cookies": .object(jsCookies),
-            "cookieHeader": .string(store.cookieHeader(for: verification.url) ?? store.cookieHeader(for: nil) ?? ""),
-        ])
-
-        let execution = try await jsRuntime.invoke(
-            functionName: verification.checkFunction,
-            argument: ctx,
-            effectiveUserAgent: ua
-        )
-        switch execution {
-        case .cookieVerificationRequested(let reason):
-            return (false, Self.nonEmptyTrimmed(reason))
-        case .searchFailed(let message):
-            return (false, Self.nonEmptyTrimmed(message))
-        case .value(let val):
-            if let flag = val.boolValue {
-                return (flag, nil)
-            }
-            if let obj = val.objectValue, let validProp = obj["valid"]?.boolValue {
-                let reason = Self.nonEmptyTrimmed((obj["reason"] ?? obj["message"])?.coercedStringValue)
-                return (validProp, validProp ? nil : reason)
-            }
-            throw SourceParserError.invalidScriptOutput(
-                function: verification.checkFunction,
-                message: "Expected boolean or { valid: boolean, reason?: string } from cookie check function."
-            )
-        }
-    }
-
     /// Resolves an optional module-customized user-facing message for a search failure or non-result state.
     ///
     /// Priority order:
@@ -274,10 +221,9 @@ public final class SourceParserSession: @unchecked Sendable {
     // MARK: - Feature 1: Search
 
     /// Executes Feature 1 (`search`) for `keyword`.
-    public func search(
-        keyword: String,
-        bypassCookiePrecheck: Bool = false
-    ) async throws -> SourceSearchOutcome {
+    /// Cookie validity or expiration is handled directly by the module's `parseSearch` script
+    /// (which may trigger verification via `bgm.requireCookieVerification` / `bgm.invalidateCookiesAndRequireVerification`).
+    public func search(keyword: String) async throws -> SourceSearchOutcome {
         let searchConfig = package.manifest.features.search
         let packageName = package.manifest.packageName
         let ua = effectiveUserAgent(featureOverride: searchConfig.userAgent)
@@ -287,14 +233,6 @@ public final class SourceParserSession: @unchecked Sendable {
         guard searchConfig.supportsNativeSearch else {
             BgmSourceParser.logger.v("[\(packageName)] Opening search in browser: \(action.url.absoluteString)")
             return .openInBrowser(action)
-        }
-
-        if searchConfig.requiresCookieVerification && !bypassCookiePrecheck {
-            let cookieCheck = try await evaluateStoredCookies()
-            if !cookieCheck.valid {
-                BgmSourceParser.logger.w("[\(packageName)] Cookie pre-check failed; requesting verification")
-                return .requiresCookieVerification(try makeCookieChallenge(reason: cookieCheck.reason))
-            }
         }
 
         let fetched: SourceHTTPResponseData?

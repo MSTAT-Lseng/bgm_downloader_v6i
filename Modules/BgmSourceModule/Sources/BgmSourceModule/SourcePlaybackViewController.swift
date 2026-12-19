@@ -417,7 +417,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         guard allowed else { return }
         let verificationID = operationID
         let controller = SourceCookieVerificationViewController(
-            session: session, challenge: challenge, autoVerifyOnNavigationFinish: false
+            session: session, challenge: challenge
         ) { [weak self] succeeded in
             guard let self, succeeded, self.operationID == verificationID, !self.hasLeft,
                   self.navigationController?.topViewController === self else { return }

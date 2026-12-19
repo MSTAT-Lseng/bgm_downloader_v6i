@@ -167,7 +167,7 @@ public final class SourceStorageRegistry: @unchecked Sendable {
 
 /// Thread-safe, file-backed persistent storage dedicated to a single search source (`packageName`).
 ///
-/// Every feature within the same module (`search`, `verifyCookie`, `episodes`, `video`, and extensions)
+/// Every feature within the same module (`search`, `episodes`, `video`, and extensions)
 /// reads and writes the exact same key-value entries and cookie jar.
 public final class SourcePersistentStore: @unchecked Sendable {
     private struct DiskPayload: Codable {
