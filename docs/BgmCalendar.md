@@ -74,14 +74,16 @@ weekly broadcast grid starting from the current system weekday.
 - Keyword submission accepts several paths because third-party input methods
   handle the return key differently: `searchBarSearchButtonClicked`, the text
   field's `.editingDidEndOnExit` control event, a line break inserted into the
-  text, and a “搜索” button in the keyboard accessory toolbar. All paths funnel
-  into one submission entry point that ignores duplicate submissions of the same
-  keyword within one second.
+  text. All paths funnel into one submission entry point that ignores duplicate
+  submissions of the same keyword within one second.
 - An active `UISearchController` is presented modally over the navigation
   controller, and UIKit silently drops a push issued while that presentation is
   still up or mid-dismissal. The submitted keyword is therefore held until the
   search overlay is gone (`didDismissSearchController`, with a bounded polling
   fallback) and only then emitted through `onSearchKeyword`.
+- The search bar is detached from the navigation item right before the result
+  page is pushed, and again on `viewWillAppear`, so returning from the result
+  page never leaves it floating above the calendar.
 
 ## Validation
 

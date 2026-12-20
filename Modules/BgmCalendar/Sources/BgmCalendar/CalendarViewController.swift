@@ -86,7 +86,6 @@ public final class CalendarViewController: UIViewController {
             action: #selector(handleSearchFieldReturnKey(_:)),
             for: .editingDidEndOnExit
         )
-        textField.inputAccessoryView = makeSearchAccessoryToolbar()
         return controller
     }()
 
@@ -201,6 +200,14 @@ public final class CalendarViewController: UIViewController {
         updateLayoutSizesIfNeeded()
     }
 
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // Returning from the result page: never leave the search bar floating
+        // above the calendar.
+        guard pendingSearchKeyword == nil, !searchController.isActive else { return }
+        collapseSearchBar()
+    }
+
     private func setupViews() {
         refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
         collectionView.refreshControl = refreshControl
@@ -301,35 +308,8 @@ public final class CalendarViewController: UIViewController {
     }
 
     private func hideSearchBar() {
-        lastSubmittedKeyword = ""
         searchController.isActive = false
-        navigationItem.searchController = nil
-        guard !searchKeyword.isEmpty else { return }
-        searchKeyword = ""
-        applySearchFilter()
-    }
-
-    /// Toolbar shown above the keyboard, giving input methods that swallow the return
-    /// key (they only commit the composed text) a way to submit the keyword.
-    private func makeSearchAccessoryToolbar() -> UIToolbar {
-        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 0, height: 44))
-        toolbar.autoresizingMask = .flexibleWidth
-        toolbar.items = [
-            UIBarButtonItem(systemItem: .flexibleSpace),
-            UIBarButtonItem(
-                title: "搜索",
-                style: .done,
-                target: self,
-                action: #selector(handleAccessorySearchTapped)
-            ),
-        ]
-        toolbar.sizeToFit()
-        return toolbar
-    }
-
-    @objc
-    private func handleAccessorySearchTapped() {
-        submitSearch(keyword: searchController.searchBar.text ?? "")
+        collapseSearchBar()
     }
 
     @objc
@@ -392,8 +372,23 @@ public final class CalendarViewController: UIViewController {
         pendingSearchKeyword = nil
         pendingFlushTask?.cancel()
         pendingFlushTask = nil
+        // Collapse the search bar before leaving the calendar, so coming back from
+        // the result page does not leave it floating above the calendar.
+        collapseSearchBar()
         BgmCalendar.logger.i("Forwarding search keyword \"\(keyword)\" to the host")
         onSearchKeyword?(keyword)
+    }
+
+    /// Detaches the search controller from the navigation item and clears the
+    /// keyword filter, restoring the full calendar list.
+    private func collapseSearchBar() {
+        lastSubmittedKeyword = ""
+        searchController.searchBar.text = ""
+        guard navigationItem.searchController === searchController else { return }
+        navigationItem.searchController = nil
+        guard !searchKeyword.isEmpty else { return }
+        searchKeyword = ""
+        applySearchFilter()
     }
 
     /// Applies the current keyword to the loaded calendar data and refreshes the list.

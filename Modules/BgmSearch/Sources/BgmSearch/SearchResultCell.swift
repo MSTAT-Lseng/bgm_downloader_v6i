@@ -202,13 +202,16 @@ final class SearchResultCell: UITableViewCell {
             textStackView.trailingAnchor.constraint(
                 equalTo: contentView.layoutMarginsGuide.trailingAnchor
             ),
+            // The text block is vertically centered against the cover, and stays
+            // inside the cover bounds when the titles wrap onto several lines.
+            textStackView.centerYAnchor.constraint(
+                equalTo: coverContainerView.centerYAnchor
+            ),
             textStackView.topAnchor.constraint(
-                equalTo: coverContainerView.topAnchor,
-                constant: 2
+                greaterThanOrEqualTo: coverContainerView.topAnchor
             ),
             textStackView.bottomAnchor.constraint(
-                lessThanOrEqualTo: coverContainerView.bottomAnchor,
-                constant: -2
+                lessThanOrEqualTo: coverContainerView.bottomAnchor
             ),
         ])
     }

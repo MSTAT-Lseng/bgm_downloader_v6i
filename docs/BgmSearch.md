@@ -62,6 +62,9 @@ anime subjects so the host app can open a subject detail page.
   instead of calling the API.
 - Result taps emit `SearchSubject` through `onSelectSubject`; the App target
   builds the detail page so `BgmSearch` stays decoupled from `BgmSubjectDetail`.
+- Result rows vertically center the text block against the cover; the row height
+  is fixed at `SearchResultCell.rowHeight`, so long titles are truncated rather
+  than growing the row.
 
 ## Validation
 
