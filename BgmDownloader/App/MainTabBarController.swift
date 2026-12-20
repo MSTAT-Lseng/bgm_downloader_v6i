@@ -2,6 +2,7 @@ import BgmCalendar
 import BgmComments
 import BgmFavorite
 import BgmLogger
+import BgmSearch
 import BgmSettings
 import BgmSourceModule
 import BgmSubjectDetail
@@ -29,23 +30,47 @@ final class MainTabBarController: UITabBarController {
 
     private func makeCalendarTab() -> UINavigationController {
         weak var calendarNavigation: UINavigationController?
-        let calendarViewController = CalendarViewController { [weak self] subject in
-            guard let self else { return }
-            let preview = SubjectDetailPreview(
-                title: subject.displayTitle,
-                coverURL: subject.preferredCoverURL,
-                airDate: subject.airDate,
-                ratingScore: subject.rating?.score,
-                ratingTotal: subject.rating?.total
-            )
-            let detailViewController = self.makeSubjectDetailViewController(
-                subjectID: subject.id,
-                preview: preview,
-                initialFavoriteEntry: nil
-            )
-            Self.logger.v("Navigating from Calendar to subject \(subject.id)")
-            calendarNavigation?.pushViewController(detailViewController, animated: true)
-        }
+        let calendarViewController = CalendarViewController(
+            onSelectSubject: { [weak self] subject in
+                guard let self else { return }
+                let preview = SubjectDetailPreview(
+                    title: subject.displayTitle,
+                    coverURL: subject.preferredCoverURL,
+                    airDate: subject.airDate,
+                    ratingScore: subject.rating?.score,
+                    ratingTotal: subject.rating?.total
+                )
+                let detailViewController = self.makeSubjectDetailViewController(
+                    subjectID: subject.id,
+                    preview: preview,
+                    initialFavoriteEntry: nil
+                )
+                Self.logger.v("Navigating from Calendar to subject \(subject.id)")
+                calendarNavigation?.pushViewController(detailViewController, animated: true)
+            },
+            onSearchKeyword: { [weak self] keyword in
+                guard let self else { return }
+                Self.logger.i("Searching Bangumi for keyword \"\(keyword)\"")
+                let resultsViewController = SearchResultsViewController(keyword: keyword) { [weak self] result in
+                    guard let self else { return }
+                    let preview = SubjectDetailPreview(
+                        title: result.displayTitle,
+                        coverURL: result.preferredCoverURL,
+                        airDate: result.date,
+                        ratingScore: result.rating?.score,
+                        ratingTotal: result.rating?.total
+                    )
+                    let detailViewController = self.makeSubjectDetailViewController(
+                        subjectID: result.id,
+                        preview: preview,
+                        initialFavoriteEntry: nil
+                    )
+                    Self.logger.v("Navigating from Search to subject \(result.id)")
+                    calendarNavigation?.pushViewController(detailViewController, animated: true)
+                }
+                calendarNavigation?.pushViewController(resultsViewController, animated: true)
+            }
+        )
         let navigation = makeTab(
             rootViewController: calendarViewController,
             title: "日历",

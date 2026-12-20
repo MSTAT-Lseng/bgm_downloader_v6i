@@ -34,7 +34,11 @@ weekly broadcast grid starting from the current system weekday.
 - `CalendarViewController` — entry view controller for the calendar tab; displays
   weekday sections ordered from today with a 3-column card grid (cover image,
   title, rating score, watching count) and exposes an optional `onSelectSubject`
-  callback for card taps.
+  callback for card taps. A search button in the navigation bar reveals an inline
+  `UISearchController`; typing filters the loaded calendar by title, and the
+  return key reports the keyword through the optional `onSearchKeyword` callback.
+  When the keyword matches nothing in the calendar, the list shows
+  “日历中没有，需要回车搜索详细的番剧”.
 - `CalendarOrdering` — converts `Date` to Bangumi weekday (`1` = Monday … `7` = Sunday)
   and rotates `[CalendarDay]` to start from the current weekday.
 - `CalendarClient` — fetches the calendar.
@@ -64,6 +68,20 @@ weekly broadcast grid starting from the current system weekday.
   upgrades them to `https://` to comply with App Transport Security.
 - Card taps emit `CalendarSubject` through `onSelectSubject`; the App target
   handles navigation to keep `BgmCalendar` decoupled from other feature modules.
+- Calendar search filters the already loaded data only; the keyword submission
+  path emits through `onSearchKeyword` so the App target can open the
+  `BgmSearch` result page. `BgmCalendar` does not depend on `BgmSearch`.
+- Keyword submission accepts several paths because third-party input methods
+  handle the return key differently: `searchBarSearchButtonClicked`, the text
+  field's `.editingDidEndOnExit` control event, a line break inserted into the
+  text, and a “搜索” button in the keyboard accessory toolbar. All paths funnel
+  into one submission entry point that ignores duplicate submissions of the same
+  keyword within one second.
+- An active `UISearchController` is presented modally over the navigation
+  controller, and UIKit silently drops a push issued while that presentation is
+  still up or mid-dismissal. The submitted keyword is therefore held until the
+  search overlay is gone (`didDismissSearchController`, with a bounded polling
+  fallback) and only then emitted through `onSearchKeyword`.
 
 ## Validation
 

@@ -1,12 +1,12 @@
 // BgmSearch
-// Bangumi search feature.
-// TODO: Add module implementation.
+// Bangumi search feature: keyword search over anime subjects.
 
 import BgmLogger
 import Foundation
 
 public enum BgmSearch {
-    static let logger = BgmLogger.module("BgmSearch")
+    /// Module version string used in the default User-Agent.
+    public static let version = "1.0"
 
-    // TODO: Add public API.
+    static let logger = BgmLogger.module("BgmSearch")
 }
