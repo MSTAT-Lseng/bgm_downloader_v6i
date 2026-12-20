@@ -68,6 +68,10 @@ public final class SourceCookieVerificationViewController: UIViewController, WKN
         let config = WKWebViewConfiguration()
         // Use an isolated data store per verification flow so cookies never bleed across unrelated source modules.
         config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = false
+        if #available(iOS 15.4, *) {
+            config.preferences.isElementFullscreenEnabled = true
+        }
 
         let createdWebView = WKWebView(frame: .zero, configuration: config)
         createdWebView.translatesAutoresizingMaskIntoConstraints = false

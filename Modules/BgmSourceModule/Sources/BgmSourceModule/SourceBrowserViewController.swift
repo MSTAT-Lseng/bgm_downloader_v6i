@@ -43,7 +43,10 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
 
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.allowsInlineMediaPlayback = true
+        configuration.allowsInlineMediaPlayback = false
+        if #available(iOS 15.4, *) {
+            configuration.preferences.isElementFullscreenEnabled = true
+        }
 
         let userContentController = WKUserContentController()
         let userScripts = session.webViewUserScripts(for: stage)
