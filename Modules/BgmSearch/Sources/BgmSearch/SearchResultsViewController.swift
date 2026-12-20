@@ -8,6 +8,9 @@ import UIKit
 ///
 /// The host app handles navigation by supplying `onSelectSubject`.
 public final class SearchResultsViewController: UIViewController {
+    /// Height of the paging footer shown while more results can still be loaded.
+    private static let footerHeight: CGFloat = 56
+
     private let keyword: String
     private let client: SearchClient
     private let imageLoader: SearchImageLoader
@@ -15,6 +18,10 @@ public final class SearchResultsViewController: UIViewController {
 
     private var results: [SearchSubject] = []
     private var searchTask: Task<Void, Never>?
+    private var loadMoreTask: Task<Void, Never>?
+    private var pagingGeneration = 0
+    private var hasLoadedAllResults = false
+    private var loadMoreFailed = false
 
     private lazy var tableView: UITableView = {
         let table = UITableView(frame: .zero, style: .plain)
@@ -35,6 +42,37 @@ public final class SearchResultsViewController: UIViewController {
         indicator.hidesWhenStopped = true
         indicator.translatesAutoresizingMaskIntoConstraints = false
         return indicator
+    }()
+
+    private let footerSpinner: UIActivityIndicatorView = {
+        let indicator = UIActivityIndicatorView(style: .medium)
+        indicator.hidesWhenStopped = true
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+        return indicator
+    }()
+
+    private lazy var footerRetryButton: UIButton = {
+        var config = UIButton.Configuration.gray()
+        config.title = "加载失败，点击重试"
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20)
+        let button = UIButton(configuration: config)
+        button.isHidden = true
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(handleLoadMoreRetryTapped), for: .touchUpInside)
+        return button
+    }()
+
+    private lazy var footerContainerView: UIView = {
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: Self.footerHeight))
+        container.addSubview(footerSpinner)
+        container.addSubview(footerRetryButton)
+        NSLayoutConstraint.activate([
+            footerSpinner.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            footerSpinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            footerRetryButton.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            footerRetryButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        return container
     }()
 
     private let messageLabel: UILabel = {
@@ -91,6 +129,7 @@ public final class SearchResultsViewController: UIViewController {
 
     deinit {
         searchTask?.cancel()
+        loadMoreTask?.cancel()
     }
 
     public override func viewDidLoad() {
@@ -126,19 +165,32 @@ public final class SearchResultsViewController: UIViewController {
         performSearch()
     }
 
+    @objc
+    private func handleLoadMoreRetryTapped() {
+        loadMoreIfNeeded()
+    }
+
     private func performSearch() {
         searchTask?.cancel()
+        loadMoreTask?.cancel()
+        loadMoreTask = nil
+        pagingGeneration += 1
+        loadMoreFailed = false
         messageStackView.isHidden = true
         activityIndicator.startAnimating()
+        updateFooterState()
 
         searchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let page = try await self.client.searchSubjects(keyword: self.keyword)
+                let page = try await self.client.searchSubjects(keyword: self.keyword, offset: 0)
                 guard !Task.isCancelled else { return }
 
                 self.results = page.data
+                self.hasLoadedAllResults = page.data.count >= page.total
+                self.loadMoreFailed = false
                 self.tableView.reloadData()
+                self.updateFooterState()
                 self.activityIndicator.stopAnimating()
                 if page.data.isEmpty {
                     self.showMessage("Bangumi 上没有找到“\(self.keyword)”相关的番剧", showsRetry: false)
@@ -164,6 +216,85 @@ public final class SearchResultsViewController: UIViewController {
         messageLabel.text = text
         retryButton.isHidden = !showsRetry
         messageStackView.isHidden = false
+    }
+
+    // MARK: - Paging
+
+    /// Requests the next page when the list is scrolled close to its bottom.
+    private func loadMoreIfNeeded() {
+        guard loadMoreTask == nil,
+              !results.isEmpty,
+              !hasLoadedAllResults
+        else {
+            return
+        }
+        loadMoreFailed = false
+
+        let offset = results.count
+        pagingGeneration += 1
+        let generation = pagingGeneration
+        loadMoreTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.pagingGeneration == generation {
+                    self.loadMoreTask = nil
+                    self.footerSpinner.stopAnimating()
+                    self.updateFooterState()
+                }
+            }
+            do {
+                let page = try await self.client.searchSubjects(keyword: self.keyword, offset: offset)
+                guard !Task.isCancelled, self.pagingGeneration == generation else { return }
+
+                let existingIDs = Set(self.results.map(\.id))
+                let appended = page.data.filter { !existingIDs.contains($0.id) }
+                guard !appended.isEmpty else {
+                    self.hasLoadedAllResults = true
+                    return
+                }
+
+                let firstNewRow = self.results.count
+                self.results.append(contentsOf: appended)
+                if self.results.count >= page.total {
+                    self.hasLoadedAllResults = true
+                }
+
+                let insertedIndexPaths = appended.indices.map {
+                    IndexPath(row: firstNewRow + $0, section: 0)
+                }
+                self.tableView.performBatchUpdates(
+                    {
+                        self.tableView.insertRows(at: insertedIndexPaths, with: .none)
+                    },
+                    completion: { _ in
+                        self.updateFooterState()
+                    }
+                )
+            } catch {
+                guard !Task.isCancelled, self.pagingGeneration == generation else { return }
+                BgmSearch.logger.e("Loading more results for \"\(self.keyword)\" failed", error: error)
+                self.loadMoreFailed = true
+            }
+        }
+        footerSpinner.startAnimating()
+        updateFooterState()
+    }
+
+    /// Shows the footer spinner while paging, a retry button after a failed page,
+    /// and nothing once every result is loaded.
+    private func updateFooterState() {
+        let isPaging = loadMoreTask != nil
+        let showsRetry = loadMoreFailed && !hasLoadedAllResults && !isPaging
+        guard isPaging || showsRetry else {
+            footerSpinner.stopAnimating()
+            tableView.tableFooterView = UIView()
+            return
+        }
+        footerRetryButton.isHidden = !showsRetry
+        if showsRetry {
+            footerSpinner.stopAnimating()
+        }
+        tableView.tableFooterView = footerContainerView
     }
 
     private var currentDisplayScale: CGFloat {
@@ -201,6 +332,15 @@ extension SearchResultsViewController: UITableViewDelegate {
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row < results.count else { return }
         onSelectSubject?(results[indexPath.row])
+    }
+
+    public func tableView(
+        _ tableView: UITableView,
+        willDisplay cell: UITableViewCell,
+        forRowAt indexPath: IndexPath
+    ) {
+        guard indexPath.row == results.count - 1 else { return }
+        loadMoreIfNeeded()
     }
 }
 #endif

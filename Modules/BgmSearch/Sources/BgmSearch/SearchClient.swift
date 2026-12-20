@@ -68,14 +68,17 @@ public struct SearchClient: Sendable {
     /// the JSON body restricts the subject type. A keyword without matches returns an
     /// empty `data` array with HTTP 200.
     ///
-    /// - Parameter keyword: Title to search for; surrounding whitespace is trimmed.
-    /// - Returns: The first page of matching anime subjects.
+    /// - Parameters:
+    ///   - keyword: Title to search for; surrounding whitespace is trimmed.
+    ///   - offset: Number of leading results to skip; `0` returns the first page.
+    /// - Returns: One page of matching anime subjects.
     @discardableResult
-    public func searchSubjects(keyword: String) async throws -> SearchSubjectPage {
+    public func searchSubjects(keyword: String, offset: Int = 0) async throws -> SearchSubjectPage {
         let trimmedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKeyword.isEmpty else {
             throw SearchClientError.emptyKeyword
         }
+        let safeOffset = max(0, offset)
 
         let endpointURL = baseURL.appendingPathComponent("v0/search/subjects")
         guard var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false) else {
@@ -83,13 +86,15 @@ public struct SearchClient: Sendable {
         }
         components.queryItems = [
             URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "offset", value: "0"),
+            URLQueryItem(name: "offset", value: String(safeOffset)),
         ]
         guard let requestURL = components.url else {
             throw SearchClientError.invalidResponse
         }
 
-        BgmSearch.logger.v("Searching subjects for keyword \"\(trimmedKeyword)\" at \(requestURL.absoluteString)")
+        BgmSearch.logger.v(
+            "Searching subjects for keyword \"\(trimmedKeyword)\" (offset=\(safeOffset)) at \(requestURL.absoluteString)"
+        )
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
@@ -130,7 +135,7 @@ public struct SearchClient: Sendable {
         do {
             let page = try JSONDecoder().decode(SearchSubjectPage.self, from: data)
             BgmSearch.logger.i(
-                "Search for \"\(trimmedKeyword)\" returned \(page.data.count) of \(page.total) subjects"
+                "Search for \"\(trimmedKeyword)\" (offset=\(safeOffset)) returned \(page.data.count) of \(page.total) subjects"
             )
             return page
         } catch {

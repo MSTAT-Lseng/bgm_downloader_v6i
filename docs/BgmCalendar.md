@@ -38,7 +38,7 @@ weekly broadcast grid starting from the current system weekday.
   `UISearchController`; typing filters the loaded calendar by title, and the
   return key reports the keyword through the optional `onSearchKeyword` callback.
   When the keyword matches nothing in the calendar, the list shows
-  “日历中没有，需要回车搜索详细的番剧”.
+  “键入回车可以获得更多搜索结果”.
 - `CalendarOrdering` — converts `Date` to Bangumi weekday (`1` = Monday … `7` = Sunday)
   and rotates `[CalendarDay]` to start from the current weekday.
 - `CalendarClient` — fetches the calendar.

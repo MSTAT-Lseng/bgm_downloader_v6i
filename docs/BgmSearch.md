@@ -36,9 +36,9 @@ anime subjects so the host app can open a subject detail page.
   - Exposes `onSelectSubject` with the tapped `SearchSubject`; the App target
     handles navigation to the detail page.
 - `SearchClient` — queries the search endpoint.
-  - `searchSubjects(keyword: String) async throws -> SearchSubjectPage` — `POST /v0/search/subjects`
-    with a JSON body `{ "keyword": …, "filter": { "type": [2] } }` and `limit`/`offset`
-    as query parameters.
+  - `searchSubjects(keyword: String, offset: Int = 0) async throws -> SearchSubjectPage` —
+    `POST /v0/search/subjects` with a JSON body `{ "keyword": …, "filter": { "type": [2] } }`
+    and `limit`/`offset` as query parameters.
   - Configurable `baseURL` (default `https://api.bgm.tv`), `userAgent`
     (default `BgmDownloader/1.0 (m20.bgm.downloader.v5; iOS)`), `session`, and `limit`
     (default 20).
@@ -56,8 +56,18 @@ anime subjects so the host app can open a subject detail page.
 - The top-level `type` field in the request body is ignored by the API; anime
   filtering must be sent as `filter.type: [2]`. Verified against the live endpoint.
 - `limit` and `offset` are only honored as query parameters; values inside the
-  JSON body are ignored. The client sends them as query parameters and requests
-  a single page (no paging UI).
+  JSON body are ignored. The client sends them as query parameters.
+- The result page pages on demand: `tableView(_:willDisplay:forRowAt:)` starts the
+  next request when the last loaded row appears, so scrolling to the bottom of the
+  page loads more without a button. The next `offset` is the number of rows already
+  shown; already-present subject ids are dropped, and paging stops when the loaded
+  count reaches `total` or a page adds nothing. New rows are inserted with
+  `insertRows` instead of reloading the list, so the scroll position is kept.
+- Each page request carries a generation number; a retry of the whole search drops
+  any in-flight page so its rows cannot be appended to the fresh list.
+- The table footer shows a spinner while a page is loading and a
+  "加载失败，点击重试" button when a page request fails; it is empty once
+  everything is loaded.
 - An empty keyword is rejected client-side with `SearchClientError.emptyKeyword`
   instead of calling the API.
 - Result taps emit `SearchSubject` through `onSelectSubject`; the App target

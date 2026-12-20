@@ -129,7 +129,7 @@ public final class CalendarViewController: UIViewController {
 
     private let searchHintLabel: UILabel = {
         let label = UILabel()
-        label.text = "日历中没有，需要回车搜索详细的番剧"
+        label.text = "键入回车可以获得更多搜索结果"
         label.font = .systemFont(ofSize: 15)
         label.textColor = .secondaryLabel
         label.textAlignment = .center
