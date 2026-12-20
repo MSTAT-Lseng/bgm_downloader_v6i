@@ -54,6 +54,16 @@ automatic age/size retention, plus an interactive UIKit log viewer.
 - `didPruneNotification` removes expired displayed entries after scrolling ends,
   preserving pagination offsets and in-flight exports.
 
+## Logging Switch
+
+- `LogFileStore.isLoggingEnabled` reports whether new entries are persisted;
+  `setLoggingEnabled(_:)` persists the choice in `UserDefaults`
+  (`BgmLogger.loggingEnabled`, default `true`).
+- While disabled, `append(_:)` drops every entry, so no file is written and no
+  history accumulates. System (`os.Logger`) output is unaffected.
+- Disabling deletes all existing log files in the same call and posts
+  `didClearNotification`, so an open viewer refreshes to an empty list.
+
 ## Viewer Pagination
 
 - The viewer decodes 100 matching entries per page, newest first, and appends the

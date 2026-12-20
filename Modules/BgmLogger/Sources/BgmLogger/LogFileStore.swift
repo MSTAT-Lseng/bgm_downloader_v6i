@@ -42,10 +42,16 @@ public final class LogFileStore: @unchecked Sendable {
     private static let fileExtension = "jsonl"
     private static let retentionCheckInterval = 50
     private static let retentionHoursKey = "BgmLogger.retentionHours"
+    private static let loggingEnabledKey = "BgmLogger.loggingEnabled"
 
     public let directoryURL: URL
     public var retentionPolicy: LogRetentionPolicy {
         queue.sync { currentRetentionPolicy }
+    }
+
+    /// Whether new entries are persisted to disk.
+    public var isLoggingEnabled: Bool {
+        queue.sync { currentLoggingEnabled }
     }
 
     private let queue = DispatchQueue(
@@ -56,6 +62,7 @@ public final class LogFileStore: @unchecked Sendable {
     private let decoder: JSONDecoder
     private let preferences: UserDefaults?
     private var currentRetentionPolicy: LogRetentionPolicy
+    private var currentLoggingEnabled: Bool
     private var retentionTimer: DispatchSourceTimer?
     private var writesSinceLastPrune = 0
     private var lastWrittenDayKey: String?
@@ -72,6 +79,7 @@ public final class LogFileStore: @unchecked Sendable {
             policy.maxAgeHours = savedHours
         }
         self.currentRetentionPolicy = policy
+        self.currentLoggingEnabled = preferences?.object(forKey: Self.loggingEnabledKey) as? Bool ?? true
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
@@ -102,6 +110,26 @@ public final class LogFileStore: @unchecked Sendable {
             preferences?.set(currentRetentionPolicy.maxAgeHours, forKey: Self.retentionHoursKey)
         }
         pruneIfNeeded()
+    }
+
+    /// Enables or disables persistence of new entries.
+    ///
+    /// Disabling also deletes every persisted log file, so no history survives the switch.
+    public func setLoggingEnabled(_ enabled: Bool) throws {
+        try queue.sync {
+            currentLoggingEnabled = enabled
+            preferences?.set(enabled, forKey: Self.loggingEnabledKey)
+            guard !enabled else { return }
+            for fileURL in listLogFilesLocked() {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+            writesSinceLastPrune = 0
+            lastWrittenDayKey = nil
+        }
+        guard !enabled else { return }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.didClearNotification, object: self)
+        }
     }
 
     /// Asynchronously appends `entry` to the current day's log file.
@@ -236,6 +264,7 @@ public final class LogFileStore: @unchecked Sendable {
     // MARK: - Queue-confined Helpers
 
     private func appendLocked(_ entry: LogEntry) {
+        guard currentLoggingEnabled else { return }
         let now = Date()
         guard entry.timestamp >= retentionCutoffLocked(now: now) else { return }
         let fileManager = FileManager.default

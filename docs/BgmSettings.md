@@ -8,7 +8,8 @@ Basic information page implemented and connected to the settings tab.
 
 Displays the installed app version and build number, an update-check placeholder,
 an official website link, and a Logs group to view/export application logs and
-configure their maximum age in hours.
+configure their maximum age in hours. A switch at the top of the Logs group turns
+logging on or off.
 
 ## Structure
 
@@ -43,6 +44,9 @@ configure their maximum age in hours.
   unit and a minus / number / plus control. Each tap changes the limit by one hour (minimum one),
   saves it through the injected log store, and triggers expiration cleanup.
   The default is 24 hours; previously saved user preferences remain in effect.
+- The "启用日志" row holds a switch. Turning it off deletes every existing log
+  file, blocks the "查看日志" row from selection, and disables the retention
+  stepper until logging is turned back on. Turning it on restores both rows.
 
 ## Validation
 

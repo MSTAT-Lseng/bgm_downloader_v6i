@@ -41,11 +41,13 @@ public final class SettingsViewController: UITableViewController {
     }
 
     private enum LogsRow: Int, CaseIterable {
+        case enableLogging
         case viewLogs
         case retention
 
         var title: String {
             switch self {
+            case .enableLogging: return "启用日志"
             case .viewLogs: return "查看日志"
             case .retention: return "日志保留"
             }
@@ -53,6 +55,7 @@ public final class SettingsViewController: UITableViewController {
 
         var symbolName: String {
             switch self {
+            case .enableLogging: return "square.and.pencil"
             case .viewLogs: return "doc.text.magnifyingglass"
             case .retention: return "clock"
             }
@@ -134,7 +137,8 @@ public final class SettingsViewController: UITableViewController {
            LogsRow(rawValue: indexPath.row) == .retention {
             let cell = tableView.dequeueReusableCell(withIdentifier: LogRetentionCell.reuseIdentifier)
                 as? LogRetentionCell ?? LogRetentionCell()
-            cell.configure(hours: logStore.retentionPolicy.maxAgeHours) { [weak self] hours in
+            let isEnabled = logStore.isLoggingEnabled
+            cell.configure(hours: logStore.retentionPolicy.maxAgeHours, isEnabled: isEnabled) { [weak self] hours in
                 self?.logStore.setRetentionHours(hours)
             }
             return cell
@@ -191,16 +195,38 @@ public final class SettingsViewController: UITableViewController {
 
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
+            let isLoggingEnabled = logStore.isLoggingEnabled
+
+            if row == .enableLogging {
+                let content = LogRowContent.configuration(
+                    title: row.title, symbolName: row.symbolName
+                )
+                cell.contentConfiguration = content
+                cell.accessoryType = .none
+                cell.selectionStyle = .none
+
+                let toggle = UISwitch()
+                toggle.isOn = isLoggingEnabled
+                toggle.accessibilityLabel = row.title
+                toggle.addTarget(self, action: #selector(handleLoggingSwitchChanged(_:)), for: .valueChanged)
+                cell.accessoryView = toggle
+                cell.isAccessibilityElement = false
+                return cell
+            }
+
+            cell.accessoryView = nil
             cell.contentConfiguration = LogRowContent.configuration(
-                title: row.title, symbolName: row.symbolName
+                title: row.title,
+                symbolName: row.symbolName,
+                isEnabled: isLoggingEnabled
             )
             cell.accessoryType = .disclosureIndicator
-            cell.selectionStyle = .default
+            cell.selectionStyle = isLoggingEnabled ? .default : .none
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = row.title
             cell.accessibilityValue = nil
-            cell.accessibilityTraits = .button
-            cell.accessibilityHint = "打开应用日志查看器"
+            cell.accessibilityTraits = isLoggingEnabled ? .button : [.button, .notEnabled]
+            cell.accessibilityHint = isLoggingEnabled ? "打开应用日志查看器" : "请先开启日志"
         }
 
         return cell
@@ -212,7 +238,13 @@ public final class SettingsViewController: UITableViewController {
         case .about:
             return AboutRow(rawValue: indexPath.row) == .website ? indexPath : nil
         case .logs:
-            return LogsRow(rawValue: indexPath.row) == .viewLogs ? indexPath : nil
+            guard let row = LogsRow(rawValue: indexPath.row) else { return nil }
+            switch row {
+            case .enableLogging, .retention:
+                return nil
+            case .viewLogs:
+                return logStore.isLoggingEnabled ? indexPath : nil
+            }
         }
     }
 
@@ -241,22 +273,57 @@ public final class SettingsViewController: UITableViewController {
             }
 
         case .logs:
-            guard LogsRow(rawValue: indexPath.row) == .viewLogs else { return }
-            Self.logger.i("Opening log viewer from Settings")
-            let logViewer = LogViewerViewController(store: logStore)
-            navigationController?.pushViewController(logViewer, animated: true)
+            guard let row = LogsRow(rawValue: indexPath.row) else { return }
+            switch row {
+            case .enableLogging:
+                break
+            case .viewLogs:
+                guard logStore.isLoggingEnabled else { return }
+                Self.logger.i("Opening log viewer from Settings")
+                let logViewer = LogViewerViewController(store: logStore)
+                navigationController?.pushViewController(logViewer, animated: true)
+            case .retention:
+                break
+            }
         }
+    }
+
+    @objc private func handleLoggingSwitchChanged(_ sender: UISwitch) {
+        let targetState = sender.isOn
+        do {
+            try logStore.setLoggingEnabled(targetState)
+        } catch {
+            sender.setOn(!targetState, animated: true)
+            let alert = UIAlertController(
+                title: "操作失败",
+                message: "无法更新日志开关，请稍后重试。",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
+
+        if !targetState {
+            Self.logger.i("Logging disabled from Settings; existing logs removed")
+        }
+        tableView.reloadSections(IndexSet(integer: Section.logs.rawValue), with: .none)
     }
 }
 
 private enum LogRowContent {
-    static func configuration(title: String, symbolName: String) -> UIListContentConfiguration {
+    static func configuration(
+        title: String,
+        symbolName: String,
+        isEnabled: Bool = true
+    ) -> UIListContentConfiguration {
         var content = UIListContentConfiguration.subtitleCell()
         content.text = title
         content.textProperties.font = .preferredFont(forTextStyle: .body)
         content.textProperties.numberOfLines = 0
+        content.textProperties.color = isEnabled ? .label : .secondaryLabel
         content.image = UIImage(systemName: symbolName)
-        content.imageProperties.tintColor = .systemBlue
+        content.imageProperties.tintColor = isEnabled ? .systemBlue : .tertiaryLabel
         content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 0)
         return content
     }
@@ -266,6 +333,7 @@ private final class LogRetentionCell: UITableViewCell {
     static let reuseIdentifier = "LogRetentionCell"
     static let minimumRowHeight: CGFloat = 56
 
+    private let titleContentView: UIListContentView
     private let valueLabel = UILabel()
     private let hourUnitLabel = UILabel()
     private let decreaseButton = RetentionStepperButton(symbolName: "minus", accessibilityLabel: "减少日志保留")
@@ -273,17 +341,19 @@ private final class LogRetentionCell: UITableViewCell {
     private let rowStack = UIStackView()
     private let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
     private var hours = 1
+    private var isRowEnabled = true
     private var onChange: ((Int) -> Void)?
 
     init() {
-        super.init(style: .default, reuseIdentifier: Self.reuseIdentifier)
-        selectionStyle = .none
-        isAccessibilityElement = false
-
         var titleContent = LogRowContent.configuration(title: "日志保留", symbolName: "clock")
         // The surrounding row already supplies the cell's layout margins.
         titleContent.directionalLayoutMargins = .zero
         let titleContentView = UIListContentView(configuration: titleContent)
+        self.titleContentView = titleContentView
+
+        super.init(style: .default, reuseIdentifier: Self.reuseIdentifier)
+        selectionStyle = .none
+        isAccessibilityElement = false
 
         valueLabel.font = .preferredFont(forTextStyle: .body)
         valueLabel.adjustsFontForContentSizeCategory = true
@@ -349,8 +419,9 @@ private final class LogRetentionCell: UITableViewCell {
         updateLayout()
     }
 
-    func configure(hours: Int, onChange: @escaping (Int) -> Void) {
+    func configure(hours: Int, isEnabled: Bool, onChange: @escaping (Int) -> Void) {
         self.hours = hours
+        self.isRowEnabled = isEnabled
         self.onChange = onChange
         updateValue()
     }
@@ -365,10 +436,20 @@ private final class LogRetentionCell: UITableViewCell {
         valueLabel.text = "\(hours)"
         let accessibleValue = "\(hours) 小时"
         valueLabel.accessibilityLabel = accessibleValue
-        decreaseButton.isEnabled = hours > 1
-        increaseButton.isEnabled = hours < Int.max
+        decreaseButton.isEnabled = isRowEnabled && hours > 1
+        increaseButton.isEnabled = isRowEnabled && hours < Int.max
         decreaseButton.accessibilityValue = accessibleValue
         increaseButton.accessibilityValue = accessibleValue
+        valueLabel.textColor = isRowEnabled ? .label : .tertiaryLabel
+        hourUnitLabel.textColor = isRowEnabled ? .label : .tertiaryLabel
+        var titleContent = LogRowContent.configuration(
+            title: "日志保留",
+            symbolName: "clock",
+            isEnabled: isRowEnabled
+        )
+        // The surrounding row already supplies the cell's layout margins.
+        titleContent.directionalLayoutMargins = .zero
+        titleContentView.configuration = titleContent
     }
 
     @objc private func prepareHaptics() {
@@ -376,7 +457,7 @@ private final class LogRetentionCell: UITableViewCell {
     }
 
     @objc private func decreaseHours() {
-        guard hours > 1 else { return }
+        guard isRowEnabled, hours > 1 else { return }
         hours -= 1
         hapticGenerator.impactOccurred()
         updateValue()
@@ -384,7 +465,7 @@ private final class LogRetentionCell: UITableViewCell {
     }
 
     @objc private func increaseHours() {
-        guard hours < Int.max else { return }
+        guard isRowEnabled, hours < Int.max else { return }
         hours += 1
         hapticGenerator.impactOccurred()
         updateValue()
