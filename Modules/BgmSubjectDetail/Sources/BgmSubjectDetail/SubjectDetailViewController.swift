@@ -646,12 +646,12 @@ public final class SubjectDetailViewController: UIViewController {
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = nil
 
-        let moreItem = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis"),
-            style: .plain,
-            target: self,
-            action: #selector(handleMoreTapped)
-        )
+        let moreMenu = UIMenu(children: [
+            UIAction(title: "在 Bangumi 查看", image: UIImage(systemName: "safari")) { [weak self] _ in
+                self?.openSubjectPageInBrowser()
+            }
+        ])
+        let moreItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu)
         moreItem.accessibilityLabel = "更多"
         navigationItem.rightBarButtonItem = moreItem
     }
@@ -1490,10 +1490,16 @@ public final class SubjectDetailViewController: UIViewController {
         onWatchTapped?(subject)
     }
 
-    @objc
-    private func handleMoreTapped() {
-        // TODO: Present more actions menu when implemented.
-        onMoreTapped?(subject)
+    private func openSubjectPageInBrowser() {
+        guard let url = URL(string: "https://bgm.tv/subject/\(subjectID)") else { return }
+        BgmSubjectDetail.logger.v("Opening Bangumi subject page: \(url.absoluteString)")
+        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+            guard !success, let self else { return }
+            BgmSubjectDetail.logger.e("Failed to open Bangumi subject page: \(url.absoluteString)")
+            let alert = UIAlertController(title: "无法打开链接", message: url.absoluteString, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            self.present(alert, animated: true)
+        }
     }
 
     // MARK: - Helpers

@@ -39,6 +39,7 @@ renders the subject detail screen.
 
 - `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
   - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, `initialFavoriteState: SubjectFavoriteButtonState`, optional `favoriteStateProvider`, and action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
+  - The navigation bar's trailing "更多" item presents a menu with "在 Bangumi 查看", which opens `https://bgm.tv/subject/{subjectID}` in the system browser via `UIApplication.open` and shows an alert when the URL cannot be opened. `onMoreTapped` is no longer invoked.
   - Exposes `updateFavoriteState(_:)` to update the favorite button appearance immediately and refreshes via `favoriteStateProvider` on load and `viewWillAppear`.
   - Exposes `commentsView: UIView?` for injecting a 吐槽 panel from the App target (e.g. `BgmComments.CommentsSectionView`). The detail module does not depend on `BgmComments`; when unset, the 吐槽 tab keeps its placeholder.
   - Exposes `onCommentsViewportChanged: ((UIScrollView) -> Void)?` after scrolling or layout while the injected comments panel is visible. The App target forwards it to the comments panel for automatic pagination.
