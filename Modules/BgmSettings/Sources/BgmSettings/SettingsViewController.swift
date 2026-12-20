@@ -77,7 +77,7 @@ public final class SettingsViewController: UITableViewController {
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         switch (version, build) {
         case let (version?, build?):
-            versionDescription = "\(version)（构建 \(build)）"
+            versionDescription = "\(version)（\(build)）"
         case let (version?, nil):
             versionDescription = version
         case let (nil, build?):

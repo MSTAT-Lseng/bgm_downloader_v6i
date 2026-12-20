@@ -214,13 +214,21 @@ public final class SourceDetailViewController: UITableViewController {
             )
 
         case .signature:
-            let sigText: String
-            if let summary = record.signatureSummary, !summary.isEmpty {
-                sigText = "\(record.signatureMode.displayName)（\(summary)）"
-            } else {
-                sigText = record.signatureMode.displayName
-            }
-            return makeKeyValueCell(title: "签名信息", value: sigText)
+            let cell = makeInlineKeyValueCell(title: "签名信息", value: record.signatureMode.displayName)
+            let isSigned = record.signatureMode != .unsigned
+            let symbolName = isSigned ? "checkmark.shield" : "xmark"
+            let symbol = UIImage(
+                systemName: symbolName,
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .body)
+            )
+            let statusView = UIImageView(image: symbol)
+            statusView.tintColor = isSigned ? .systemGreen : .systemRed
+            statusView.isAccessibilityElement = false
+            cell.accessoryView = statusView
+            cell.accessibilityValue = isSigned
+                ? "\(record.signatureMode.displayName)，已签名"
+                : "\(record.signatureMode.displayName)，未通过签名校验"
+            return cell
 
         case .enabledToggle:
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
@@ -294,10 +302,21 @@ public final class SourceDetailViewController: UITableViewController {
             )
 
         case .updateEndpoint:
-            return makeKeyValueCell(
+            let hasEndpoint = record.updateURL != nil
+            let cell = makeInlineKeyValueCell(
                 title: "检测更新 URL",
-                value: record.updateURL?.absoluteString ?? "未配置"
+                value: hasEndpoint ? "已配置" : "未配置"
             )
+            let symbol = UIImage(
+                systemName: hasEndpoint ? "checkmark" : "xmark",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .body)
+            )
+            let statusView = UIImageView(image: symbol)
+            statusView.tintColor = hasEndpoint ? .systemGreen : .systemRed
+            statusView.isAccessibilityElement = false
+            cell.accessoryView = statusView
+            cell.accessibilityValue = hasEndpoint ? "已配置" : "未配置"
+            return cell
 
         case .checkForUpdate:
             let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
