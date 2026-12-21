@@ -467,7 +467,7 @@ public final class SettingsViewController: UITableViewController {
         alert.addAction(UIAlertAction(title: "立即更新", style: .default) { [weak self] _ in
             guard let self else { return }
             Self.logger.i("Opening update download URL: \(manifest.downloadURL.absoluteString)")
-            UIApplication.shared.open(manifest.downloadURL, options: [:]) { success in
+            UIApplication.shared.open(manifest.downloadURL, options: [:]) { [weak self] success in
                 guard !success, let self,
                       self.viewIfLoaded?.window != nil,
                       self.presentedViewController == nil else { return }
