@@ -2,11 +2,12 @@
 
 ## Status
 
-Basic information page implemented and connected to the settings tab.
+Basic information page implemented and connected to the settings tab. Manual
+app-update checking is implemented against the published manifest endpoint.
 
 ## Responsibility
 
-Displays the installed app version and build number, an update-check placeholder,
+Displays the installed app version and build number, a manual "检查更新" row,
 an official website link, an import/export group, and a Logs group to view/export
 application logs and configure their maximum age in hours. A switch at the top of
 the Logs group turns logging on or off.
@@ -18,7 +19,12 @@ the Logs group turns logging on or off.
   - `Modules/BgmSettings/Sources/BgmSettings/SettingsViewController.swift` — native
     inset-grouped information list with Dynamic Type and VoiceOver support, including
     the optional import/export group.
+  - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateManifest.swift` — `AppVersion`,
+    the `AppUpdateManifest` JSON model, and `compareAppUpdate(manifest:currentVersion:currentBuild:)`.
+  - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateClient.swift` — `AppUpdateClient`
+    (manifest fetch) and `AppUpdateError`.
 - `Modules/BgmSettings/Tests/BgmSettingsTests/` — placeholder tests.
+- `ServerConfig/app-update.json.example` — sample remote manifest published on the update server.
 
 ## Dependencies
 
@@ -32,6 +38,12 @@ the Logs group turns logging on or off.
   is supplied by the App target; the bundle defaults to `.main` and supplies
   `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
   `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:updateClient:)` —
+  `updateClient` defaults to `AppUpdateClient()`, which points at
+  `AppUpdateClient.defaultManifestURL`.
+- `AppUpdateClient(manifestURL:session:userAgent:maxManifestBytes:)` and
+  `checkForUpdate(currentVersion:currentBuild:) -> AppUpdateCheckResult`.
+- `AppUpdateManifest`, `AppVersion`, `AppUpdateCheckResult`, `AppUpdateError`.
 - `SettingsViewController.ImportExportActions` — `onExport` / `onImport` closures supplied by
   the App target. The group is omitted entirely when no actions are provided, so this module
   keeps its existing dependency set.
@@ -41,9 +53,32 @@ the Logs group turns logging on or off.
 - The App target supplies `https://mstat.top/bgm_downloader/` as the official
   website. Selecting its row opens the system browser; an open failure displays
   a localized alert.
-- Update checking is intentionally inactive. The service
-  endpoint and update behavior remain TODO until specified; no update request or
-  latest-version claim is made.
+- Update checking is manual only: nothing runs at launch. Tapping "检查更新" requests
+  the manifest, shows "正在检查…" on the row while the request is in flight (the row is
+  not selectable during that time), and then presents an alert. Up to date shows
+  "已是最新版本"; a newer build shows the changelog plus "稍后" / "立即更新", where
+  "立即更新" opens `downloadURL` in the system browser. Failures show "检查更新失败"
+  with the error description. An update is reported when the remote `version` is newer,
+  or when the versions are equal and the remote `build` is greater than the installed one.
+- The endpoint is `https://mstat.top/bgm_downloader/update_v6/ios.json`
+  (`AppUpdateClient.defaultManifestURL`), served from
+  `/var/www/html/bgm_downloader/update_v6/ios.json` on the `mstat.top` host.
+
+## Update manifest
+
+`ServerConfig/app-update.json.example` is the sample file published on the remote server as
+`bgm_downloader/update_v6/ios.json`. It must be served over HTTP(S) and is parsed
+with `JSONDecoder`:
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `version` | yes | `major[.minor[.patch]]`, optional `v` prefix |
+| `build` | no | Integer build number; compared only when `version` matches |
+| `releaseNotes` | no | Free-form changelog text shown in the alert |
+| `downloadURL` | yes | `http`/`https` link opened when the user accepts the update |
+
+Unknown fields are ignored. An invalid `version` or a non-HTTP(S) `downloadURL`
+rejects the whole manifest. Responses larger than 64 KB are rejected.
 - Below the log viewer entry, the retention row displays a label naming the hour
   unit and a minus / number / plus control. Each tap changes the limit by one hour (minimum one),
   saves it through the injected log store, and triggers expiration cleanup.

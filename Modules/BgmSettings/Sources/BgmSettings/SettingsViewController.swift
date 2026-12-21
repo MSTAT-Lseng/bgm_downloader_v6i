@@ -1,5 +1,5 @@
 // BgmSettings
-// Basic app information, official website entry, and log settings.
+// Basic app information, update check, official website entry, and log settings.
 
 #if canImport(UIKit)
 import BgmLogger
@@ -108,8 +108,14 @@ public final class SettingsViewController: UITableViewController {
 
     private let officialWebsiteURL: URL
     private let versionDescription: String
+    private let currentVersion: String?
+    private let currentBuild: Int?
     private let logStore: LogFileStore
     private let importExportActions: ImportExportActions?
+    private let updateClient: AppUpdateClient
+
+    /// `true` while an update check request is in flight.
+    private var isCheckingUpdate = false
 
     /// Sections actually shown; the import/export group appears only when the host supplies actions.
     private var visibleSections: [Section] {
@@ -120,14 +126,19 @@ public final class SettingsViewController: UITableViewController {
         officialWebsiteURL: URL,
         bundle: Bundle = .main,
         logStore: LogFileStore = .shared,
-        importExportActions: ImportExportActions? = nil
+        importExportActions: ImportExportActions? = nil,
+        updateClient: AppUpdateClient = AppUpdateClient()
     ) {
         self.officialWebsiteURL = officialWebsiteURL
         self.logStore = logStore
         self.importExportActions = importExportActions
+        self.updateClient = updateClient
 
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let build = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? NSNumber)?.stringValue
+        currentVersion = version
+        currentBuild = build.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         switch (version, build) {
         case let (version?, build?):
             versionDescription = "\(version)（\(build)）"
@@ -232,24 +243,28 @@ public final class SettingsViewController: UITableViewController {
             case .version:
                 content.secondaryText = versionDescription
             case .updates:
-                // TODO: Connect the update service after its endpoint is defined.
-                content.textProperties.color = .secondaryLabel
-                content.imageProperties.tintColor = .secondaryLabel
+                content.secondaryText = isCheckingUpdate ? "正在检查…" : nil
             case .website:
                 break
             }
 
             cell.contentConfiguration = content
             cell.accessoryType = row == .website ? .disclosureIndicator : .none
-            cell.selectionStyle = row == .website ? .default : .none
+            cell.selectionStyle = (row == .website || row == .updates) ? .default : .none
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = row.title
             cell.accessibilityValue = content.secondaryText
-            cell.accessibilityTraits = row == .website ? .link : .staticText
-            if row == .updates {
-                cell.accessibilityTraits.insert(.notEnabled)
+            switch row {
+            case .website:
+                cell.accessibilityTraits = .link
+                cell.accessibilityHint = "在浏览器中打开官方网站"
+            case .updates:
+                cell.accessibilityTraits = isCheckingUpdate ? [.button, .notEnabled] : .button
+                cell.accessibilityHint = "连接服务器查询是否有新版本"
+            case .version:
+                cell.accessibilityTraits = .staticText
+                cell.accessibilityHint = nil
             }
-            cell.accessibilityHint = row == .website ? "在浏览器中打开官方网站" : nil
 
         case .importExport:
             guard let row = ImportExportRow(rawValue: indexPath.row) else { return cell }
@@ -309,7 +324,15 @@ public final class SettingsViewController: UITableViewController {
         let section = visibleSections[indexPath.section]
         switch section {
         case .about:
-            return AboutRow(rawValue: indexPath.row) == .website ? indexPath : nil
+            guard let row = AboutRow(rawValue: indexPath.row) else { return nil }
+            switch row {
+            case .version:
+                return nil
+            case .updates:
+                return isCheckingUpdate ? nil : indexPath
+            case .website:
+                return indexPath
+            }
         case .importExport:
             return indexPath
         case .logs:
@@ -330,22 +353,29 @@ public final class SettingsViewController: UITableViewController {
 
         switch section {
         case .about:
-            guard AboutRow(rawValue: indexPath.row) == .website else { return }
-            Self.logger.i("Opening official website: \(officialWebsiteURL.absoluteString)")
-            UIApplication.shared.open(officialWebsiteURL, options: [:]) { [weak self] success in
-                if !success {
-                    Self.logger.e("Failed to open official website: \(self?.officialWebsiteURL.absoluteString ?? "")")
+            guard let row = AboutRow(rawValue: indexPath.row) else { return }
+            switch row {
+            case .version:
+                return
+            case .updates:
+                checkForUpdate()
+            case .website:
+                Self.logger.i("Opening official website: \(officialWebsiteURL.absoluteString)")
+                UIApplication.shared.open(officialWebsiteURL, options: [:]) { [weak self] success in
+                    if !success {
+                        Self.logger.e("Failed to open official website: \(self?.officialWebsiteURL.absoluteString ?? "")")
+                    }
+                    guard !success, let self,
+                          self.viewIfLoaded?.window != nil,
+                          self.presentedViewController == nil else { return }
+                    let alert = UIAlertController(
+                        title: "无法打开网站",
+                        message: "请稍后重试。",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    self.present(alert, animated: true)
                 }
-                guard !success, let self,
-                      self.viewIfLoaded?.window != nil,
-                      self.presentedViewController == nil else { return }
-                let alert = UIAlertController(
-                    title: "无法打开网站",
-                    message: "请稍后重试。",
-                    preferredStyle: .alert
-                )
-                alert.addAction(UIAlertAction(title: "好", style: .default))
-                self.present(alert, animated: true)
             }
 
         case .importExport:
@@ -374,6 +404,105 @@ public final class SettingsViewController: UITableViewController {
                 break
             }
         }
+    }
+
+    // MARK: - Update check
+
+    private func checkForUpdate() {
+        guard !isCheckingUpdate else { return }
+        guard let currentVersion else {
+            presentUpdateAlert(title: "无法检查更新", message: "无法识别当前应用版本。")
+            return
+        }
+
+        isCheckingUpdate = true
+        reloadUpdatesRow()
+        let client = updateClient
+        let currentBuild = self.currentBuild
+
+        Task { @MainActor [weak self] in
+            let result: Result<AppUpdateCheckResult, Error>
+            do {
+                let value = try await client.checkForUpdate(
+                    currentVersion: currentVersion,
+                    currentBuild: currentBuild
+                )
+                result = .success(value)
+            } catch is CancellationError {
+                self?.isCheckingUpdate = false
+                self?.reloadUpdatesRow()
+                return
+            } catch {
+                result = .failure(error)
+            }
+
+            guard let self else { return }
+            self.isCheckingUpdate = false
+            self.reloadUpdatesRow()
+            guard self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+
+            switch result {
+            case .success(.upToDate(let manifest)):
+                self.presentUpdateAlert(
+                    title: "已是最新版本",
+                    message: "当前版本 \(self.versionDescription)，服务器最新版本 \(manifest.version)。"
+                )
+            case .success(.updateAvailable(let manifest)):
+                self.presentUpdateAvailable(manifest)
+            case .failure(let error):
+                Self.logger.e("App update check failed", error: error)
+                self.presentUpdateAlert(
+                    title: "检查更新失败",
+                    message: (error as? LocalizedError)?.errorDescription
+                        ?? "无法连接更新服务器，请稍后重试。"
+                )
+            }
+        }
+    }
+
+    private func presentUpdateAvailable(_ manifest: AppUpdateManifest) {
+        let message = Self.updateMessage(for: manifest)
+        let alert = UIAlertController(title: "发现新版本 \(manifest.version)", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
+        alert.addAction(UIAlertAction(title: "立即更新", style: .default) { [weak self] _ in
+            guard let self else { return }
+            Self.logger.i("Opening update download URL: \(manifest.downloadURL.absoluteString)")
+            UIApplication.shared.open(manifest.downloadURL, options: [:]) { success in
+                guard !success, let self,
+                      self.viewIfLoaded?.window != nil,
+                      self.presentedViewController == nil else { return }
+                self.presentUpdateAlert(title: "无法打开下载链接", message: "请稍后重试。")
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private static func updateMessage(for manifest: AppUpdateManifest) -> String {
+        var lines: [String] = []
+        if let notes = manifest.releaseNotes, !notes.isEmpty {
+            lines.append(notes)
+        }
+        if let build = manifest.build {
+            lines.append("新版本构建号：\(build)")
+        }
+        if lines.isEmpty {
+            lines.append("服务器上发布了新版本，是否前往下载？")
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    private func presentUpdateAlert(title: String, message: String) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        present(alert, animated: true)
+    }
+
+    private func reloadUpdatesRow() {
+        guard viewIfLoaded != nil,
+              let aboutIndex = visibleSections.firstIndex(of: .about),
+              let rowIndex = AboutRow.allCases.firstIndex(of: .updates) else { return }
+        tableView.reloadRows(at: [IndexPath(row: rowIndex, section: aboutIndex)], with: .none)
     }
 
     @objc private func handleLoggingSwitchChanged(_ sender: UISwitch) {

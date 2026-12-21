@@ -1,0 +1,6 @@
+{
+  "version": "6.0.1",
+  "build": 6010,
+  "releaseNotes": "1. 示例更新说明，请在发布新版本时替换本文件内容。\n2. version 填写新版本号，build 填写新版本构建号。",
+  "downloadURL": "https://example.com/bgm_downloader/download"
+}
