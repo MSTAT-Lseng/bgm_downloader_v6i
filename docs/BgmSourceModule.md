@@ -51,6 +51,7 @@ Manages installed `.zip` search source modules on device:
   - `listSources(onlyEnabled:) throws -> [InstalledSourceRecord]`
   - `source(forPackageName:) throws -> InstalledSourceRecord?`
   - `localIconData(forPackageName:) throws -> Data?`
+  - `installedArchiveData(forPackageName:) throws -> Data` — raw `.zip` bytes of the installed archive, used by import/export backups.
   - `loadPackage(forPackageName:validateCompatibility:verifyCryptographicSignature:) throws -> SourcePackage`
   - `makeSession(forPackageName:httpTransport:runtimeConfiguration:) throws -> SourceParserSession`
   - `makeEnabledSessions(httpTransport:runtimeConfiguration:) throws -> [(record: InstalledSourceRecord, session: SourceParserSession)]`

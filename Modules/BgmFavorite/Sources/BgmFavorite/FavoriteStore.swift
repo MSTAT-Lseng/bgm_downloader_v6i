@@ -117,6 +117,60 @@ public actor FavoriteStore {
         return true
     }
 
+    /// Merges a batch of imported entries into the store in a single atomic write.
+    ///
+    /// Rules:
+    /// - A subject that is not favorited locally is inserted as-is.
+    /// - An existing local entry is replaced only when the imported entry is strictly newer
+    ///   (`updatedAt` is greater than the local one); otherwise the local entry is kept.
+    /// - Duplicate subject IDs inside `entries` collapse to the most recently updated entry.
+    ///
+    /// The whole batch is validated before anything is written, so an invalid entry aborts the
+    /// import and leaves the stored collection untouched.
+    @discardableResult
+    public func importFavorites(_ entries: [FavoriteEntry]) throws -> FavoriteImportSummary {
+        var incoming: [Int: FavoriteEntry] = [:]
+        for entry in entries {
+            guard entry.subjectID >= 1 else {
+                throw FavoriteStoreError.invalidSubjectID(entry.subjectID)
+            }
+            if let rating = entry.rating, !(1...10).contains(rating) {
+                throw FavoriteStoreError.invalidRating(rating)
+            }
+            if let existing = incoming[entry.subjectID], existing.updatedAt >= entry.updatedAt {
+                continue
+            }
+            incoming[entry.subjectID] = entry
+        }
+
+        var stored = try loadEntries()
+        var inserted = 0
+        var overwritten = 0
+        var keptLocal = 0
+
+        for (subjectID, entry) in incoming {
+            guard let index = stored.firstIndex(where: { $0.subjectID == subjectID }) else {
+                stored.append(entry)
+                inserted += 1
+                continue
+            }
+            if entry.updatedAt > stored[index].updatedAt {
+                stored[index] = entry
+                overwritten += 1
+            } else {
+                keptLocal += 1
+            }
+        }
+
+        if inserted + overwritten > 0 {
+            try save(stored)
+        }
+        BgmFavorite.logger.i(
+            "Imported favorites: inserted=\(inserted), overwritten=\(overwritten), keptLocal=\(keptLocal)"
+        )
+        return FavoriteImportSummary(inserted: inserted, overwritten: overwritten, keptLocal: keptLocal)
+    }
+
     // MARK: - Persistence
 
     private func loadEntries() throws -> [FavoriteEntry] {

@@ -7,7 +7,7 @@ project contains a single App target (`BgmDownloader`). Every feature is a
 local Swift Package under `Modules/`.
 
 The BgmCalendar, BgmSubjectDetail, BgmComments, BgmFavorite, BgmSourceParser,
-BgmSourceModule, and BgmSettings modules are implemented: `BgmCalendar`,
+BgmSourceModule, BgmImportExport, and BgmSettings modules are implemented: `BgmCalendar`,
 `BgmFavorite`, `BgmSourceModule`, and `BgmSettings` back the four root tabs,
 tapping a subject pushes `SubjectDetailViewController` (with injected
 `BgmComments` panel) via the App target, and the detail screen's favorite button
@@ -21,7 +21,7 @@ App target  ->  feature modules  ->  BgmCore
 ```
 
 - `BgmCore` must not depend on feature modules.
-- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`, and all feature modules -> `BgmLogger`).
+- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`, `BgmImportExport -> BgmFavorite` + `BgmSourceModule`, and all feature modules -> `BgmLogger`).
 - Feature modules may depend only on `BgmCore`, `BgmLogger`, Foundation and UIKit unless the
   user explicitly approves another dependency.
 
@@ -37,6 +37,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmSourceParser | Search source ZIP/YAML/JS parser engine | [BgmSourceParser.md](BgmSourceParser.md) |
 | BgmSourceModule | Search source management | [BgmSourceModule.md](BgmSourceModule.md) |
 | BgmSettings | App settings | [BgmSettings.md](BgmSettings.md) |
+| BgmImportExport | Favorites + search source import/export | [BgmImportExport.md](BgmImportExport.md) |
 | BgmLogger | 4-level (`v/i/w/e`) logging, local persistence, and log viewer UI | [BgmLogger.md](BgmLogger.md) |
 | BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
 

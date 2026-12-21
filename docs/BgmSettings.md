@@ -7,16 +7,17 @@ Basic information page implemented and connected to the settings tab.
 ## Responsibility
 
 Displays the installed app version and build number, an update-check placeholder,
-an official website link, and a Logs group to view/export application logs and
-configure their maximum age in hours. A switch at the top of the Logs group turns
-logging on or off.
+an official website link, an import/export group, and a Logs group to view/export
+application logs and configure their maximum age in hours. A switch at the top of
+the Logs group turns logging on or off.
 
 ## Structure
 
 - `Modules/BgmSettings/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSettings/Sources/BgmSettings/` — public module source.
-- `Modules/BgmSettings/Sources/BgmSettings/SettingsViewController.swift` — native
-  inset-grouped information list with Dynamic Type and VoiceOver support.
+  - `Modules/BgmSettings/Sources/BgmSettings/SettingsViewController.swift` — native
+    inset-grouped information list with Dynamic Type and VoiceOver support, including
+    the optional import/export group.
 - `Modules/BgmSettings/Tests/BgmSettingsTests/` — placeholder tests.
 
 ## Dependencies
@@ -27,10 +28,13 @@ logging on or off.
 
 ## Public API
 
-- `SettingsViewController(officialWebsiteURL:bundle:logStore:)` — the website URL
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:)` — the website URL
   is supplied by the App target; the bundle defaults to `.main` and supplies
   `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
   `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
+- `SettingsViewController.ImportExportActions` — `onExport` / `onImport` closures supplied by
+  the App target. The group is omitted entirely when no actions are provided, so this module
+  keeps its existing dependency set.
 
 ## Integration
 
@@ -47,6 +51,8 @@ logging on or off.
 - The "启用日志" row holds a switch. Turning it off deletes every existing log
   file, blocks the "查看日志" row from selection, and disables the retention
   stepper until logging is turned back on. Turning it on restores both rows.
+- The "导入导出" group holds "导出数据" and "导入数据" rows. Both delegate to the App
+  target; see [BgmImportExport.md](BgmImportExport.md) for the archive format and rules.
 
 ## Validation
 

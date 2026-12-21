@@ -70,6 +70,21 @@ public actor SourceModuleStore {
         return try? Data(contentsOf: url)
     }
 
+    /// Returns the raw `.zip` bytes of the archive currently installed for `packageName`.
+    ///
+    /// Used by backup/export flows that must preserve the originally installed package byte-for-byte.
+    public func installedArchiveData(forPackageName packageName: String) throws -> Data {
+        guard let record = try source(forPackageName: packageName) else {
+            throw SourceModuleError.sourceNotFound(packageName)
+        }
+        let zipURL = packagesDirectoryURL.appendingPathComponent(record.archiveFileName, isDirectory: false)
+        do {
+            return try Data(contentsOf: zipURL)
+        } catch {
+            throw SourceModuleError.fileReadFailed(error.localizedDescription)
+        }
+    }
+
     /// Loads and unpacks the `SourcePackage` for an installed `packageName`.
     public func loadPackage(
         forPackageName packageName: String,

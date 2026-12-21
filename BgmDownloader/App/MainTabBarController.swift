@@ -1,6 +1,7 @@
 import BgmCalendar
 import BgmComments
 import BgmFavorite
+import BgmImportExport
 import BgmLogger
 import BgmSearch
 import BgmSettings
@@ -16,6 +17,17 @@ final class MainTabBarController: UITabBarController {
     private let sourceModuleStore = SourceModuleStore()
     private let subjectDetailClient = SubjectDetailClient()
     private weak var favoritesViewController: FavoritesViewController?
+    private weak var sourcesViewController: SourceManagementViewController?
+    private lazy var importExportCoordinator = ImportExportCoordinator(
+        service: ImportExportService(
+            favoriteStore: favoriteStore,
+            sourceModuleStore: sourceModuleStore
+        ),
+        onImportFinished: { [weak self] _ in
+            self?.favoritesViewController?.reloadFavorites()
+            self?.sourcesViewController?.reloadSources()
+        }
+    )
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -82,13 +94,27 @@ final class MainTabBarController: UITabBarController {
 
     private func makeSourcesTab() -> UINavigationController {
         let sourcesViewController = SourceManagementViewController(store: sourceModuleStore)
+        self.sourcesViewController = sourcesViewController
         return makeTab(rootViewController: sourcesViewController, title: "源", icon: "globe")
     }
 
     private func makeSettingsTab() -> UINavigationController {
-        let settingsViewController = SettingsViewController(
-            officialWebsiteURL: URL(string: "https://mstat.top/bgm_downloader/")!
+        weak var settingsRef: SettingsViewController?
+        let importExportActions = SettingsViewController.ImportExportActions(
+            onExport: { [weak self] in
+                guard let self, let presenter = settingsRef else { return }
+                self.importExportCoordinator.exportArchive(from: presenter)
+            },
+            onImport: { [weak self] in
+                guard let self, let presenter = settingsRef else { return }
+                self.importExportCoordinator.importArchive(from: presenter)
+            }
         )
+        let settingsViewController = SettingsViewController(
+            officialWebsiteURL: URL(string: "https://mstat.top/bgm_downloader/")!,
+            importExportActions: importExportActions
+        )
+        settingsRef = settingsViewController
         return makeTab(rootViewController: settingsViewController, title: "设置", icon: "gearshape")
     }
 

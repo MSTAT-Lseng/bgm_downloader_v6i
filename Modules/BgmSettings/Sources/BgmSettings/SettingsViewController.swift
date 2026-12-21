@@ -6,13 +6,29 @@ import BgmLogger
 import UIKit
 
 public final class SettingsViewController: UITableViewController {
+    /// Host-provided entry points for the import/export feature.
+    ///
+    /// `BgmSettings` deliberately does not depend on the import/export module; the App target
+    /// wires these closures to the real coordinator and leaves them `nil` when unavailable.
+    public struct ImportExportActions {
+        public let onExport: () -> Void
+        public let onImport: () -> Void
+
+        public init(onExport: @escaping () -> Void, onImport: @escaping () -> Void) {
+            self.onExport = onExport
+            self.onImport = onImport
+        }
+    }
+
     private enum Section: Int, CaseIterable {
         case about
+        case importExport
         case logs
 
         var title: String {
             switch self {
             case .about: return "关于应用"
+            case .importExport: return "导入导出"
             case .logs: return "日志"
             }
         }
@@ -62,19 +78,53 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
+    private enum ImportExportRow: Int, CaseIterable {
+        case export
+        case importData
+
+        var title: String {
+            switch self {
+            case .export: return "导出数据"
+            case .importData: return "导入数据"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .export: return "收藏与已安装的搜索源"
+            case .importData: return "导入导出压缩包、收藏文件或搜索源压缩包"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .export: return "square.and.arrow.up"
+            case .importData: return "square.and.arrow.down"
+            }
+        }
+    }
+
     private static let logger = BgmLogger.module("BgmSettings")
 
     private let officialWebsiteURL: URL
     private let versionDescription: String
     private let logStore: LogFileStore
+    private let importExportActions: ImportExportActions?
+
+    /// Sections actually shown; the import/export group appears only when the host supplies actions.
+    private var visibleSections: [Section] {
+        Section.allCases.filter { $0 != .importExport || importExportActions != nil }
+    }
 
     public init(
         officialWebsiteURL: URL,
         bundle: Bundle = .main,
-        logStore: LogFileStore = .shared
+        logStore: LogFileStore = .shared,
+        importExportActions: ImportExportActions? = nil
     ) {
         self.officialWebsiteURL = officialWebsiteURL
         self.logStore = logStore
+        self.importExportActions = importExportActions
 
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -114,26 +164,34 @@ public final class SettingsViewController: UITableViewController {
     }
 
     public override func numberOfSections(in tableView: UITableView) -> Int {
-        Section.allCases.count
+        visibleSections.count
     }
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        guard let kind = Section(rawValue: section) else { return 0 }
+        guard visibleSections.indices.contains(section) else { return 0 }
+        let kind = visibleSections[section]
         switch kind {
         case .about: return AboutRow.allCases.count
+        case .importExport: return ImportExportRow.allCases.count
         case .logs: return LogsRow.allCases.count
         }
     }
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        Section(rawValue: section)?.title
+        guard visibleSections.indices.contains(section) else { return nil }
+        return visibleSections[section].title
     }
 
     public override func tableView(
         _ tableView: UITableView,
         cellForRowAt indexPath: IndexPath
     ) -> UITableViewCell {
-        if Section(rawValue: indexPath.section) == .logs,
+        guard visibleSections.indices.contains(indexPath.section) else {
+            return UITableViewCell()
+        }
+        let sectionKind = visibleSections[indexPath.section]
+
+        if sectionKind == .logs,
            LogsRow(rawValue: indexPath.row) == .retention {
             let cell = tableView.dequeueReusableCell(withIdentifier: LogRetentionCell.reuseIdentifier)
                 as? LogRetentionCell ?? LogRetentionCell()
@@ -143,7 +201,7 @@ public final class SettingsViewController: UITableViewController {
             }
             return cell
         }
-        let isLogRow = Section(rawValue: indexPath.section) == .logs
+        let isLogRow = sectionKind == .logs
         let reuseIdentifier = isLogRow ? "LogSettingsCell" : "SettingsCell"
         let cell = tableView.dequeueReusableCell(withIdentifier: reuseIdentifier) ?? {
             let cell = UITableViewCell(style: .subtitle, reuseIdentifier: reuseIdentifier)
@@ -154,7 +212,7 @@ public final class SettingsViewController: UITableViewController {
             }
             return cell
         }()
-        guard let section = Section(rawValue: indexPath.section) else { return cell }
+        let section = sectionKind
 
         var content = cell.defaultContentConfiguration()
         content.textProperties.font = .preferredFont(forTextStyle: .body)
@@ -192,6 +250,20 @@ public final class SettingsViewController: UITableViewController {
                 cell.accessibilityTraits.insert(.notEnabled)
             }
             cell.accessibilityHint = row == .website ? "在浏览器中打开官方网站" : nil
+
+        case .importExport:
+            guard let row = ImportExportRow(rawValue: indexPath.row) else { return cell }
+            content.text = row.title
+            content.secondaryText = row.detail
+            content.image = UIImage(systemName: row.symbolName)
+            cell.contentConfiguration = content
+            cell.accessoryType = .none
+            cell.selectionStyle = .default
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = row.title
+            cell.accessibilityValue = row.detail
+            cell.accessibilityTraits = .button
+            cell.accessibilityHint = row == .export ? "生成压缩包并分享或保存" : "从文件选择导入"
 
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
@@ -233,10 +305,13 @@ public final class SettingsViewController: UITableViewController {
     }
 
     public override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        guard let section = Section(rawValue: indexPath.section) else { return nil }
+        guard visibleSections.indices.contains(indexPath.section) else { return nil }
+        let section = visibleSections[indexPath.section]
         switch section {
         case .about:
             return AboutRow(rawValue: indexPath.row) == .website ? indexPath : nil
+        case .importExport:
+            return indexPath
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return nil }
             switch row {
@@ -250,7 +325,8 @@ public final class SettingsViewController: UITableViewController {
 
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard let section = Section(rawValue: indexPath.section) else { return }
+        guard visibleSections.indices.contains(indexPath.section) else { return }
+        let section = visibleSections[indexPath.section]
 
         switch section {
         case .about:
@@ -270,6 +346,18 @@ public final class SettingsViewController: UITableViewController {
                 )
                 alert.addAction(UIAlertAction(title: "好", style: .default))
                 self.present(alert, animated: true)
+            }
+
+        case .importExport:
+            guard let row = ImportExportRow(rawValue: indexPath.row),
+                  let actions = importExportActions else { return }
+            switch row {
+            case .export:
+                Self.logger.i("Starting data export from Settings")
+                actions.onExport()
+            case .importData:
+                Self.logger.i("Starting data import from Settings")
+                actions.onImport()
             }
 
         case .logs:
@@ -307,7 +395,9 @@ public final class SettingsViewController: UITableViewController {
         if !targetState {
             Self.logger.i("Logging disabled from Settings; existing logs removed")
         }
-        tableView.reloadSections(IndexSet(integer: Section.logs.rawValue), with: .none)
+        if let logsIndex = visibleSections.firstIndex(of: .logs) {
+            tableView.reloadSections(IndexSet(integer: logsIndex), with: .none)
+        }
     }
 }
 

@@ -45,7 +45,9 @@ lazily via an injected `MetadataLoader` closure from the App target.
   - `listFavorites() throws -> [FavoriteEntry]` — all entries, most recently updated first.
   - `favorite(forSubjectID:) throws -> FavoriteEntry?` — query one subject.
   - `addOrUpdateFavorite(subjectID:status:rating:comment:) throws -> FavoriteEntry` — insert or replace mutable fields while preserving `createdAt`.
+  - `importFavorites(_:) throws -> FavoriteImportSummary` — merge a batch of imported entries in one atomic write; inserts unknown subjects, replaces a local entry only when the imported `updatedAt` is strictly newer, otherwise keeps the local entry.
   - `removeFavorite(subjectID:) throws -> Bool` — delete; returns whether an entry existed.
+- `FavoriteImportSummary: Equatable, Sendable` — `inserted`, `overwritten`, `keptLocal` counts returned by `importFavorites(_:)`.
 - `FavoritesViewController` — entry view controller for the favorites tab; accepts `store`, optional `metadataLoader`, and `onSelectFavorite`, and exposes `reloadFavorites()` and `updateCachedMetadata(_:forSubjectID:)`.
 - `FavoriteEditorViewController` — modal editor sheet; accepts `subjectID`, optional `subjectTitle`, `existingEntry`, `store`, `onDidSave`, and `onDidRemove`.
 
