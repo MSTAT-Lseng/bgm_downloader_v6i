@@ -4,7 +4,7 @@ import UIKit
 
 /// A standalone playback screen with a persistent native player and grouped episode grids.
 public final class SourcePlaybackViewController: UIViewController, UICollectionViewDataSource,
-    UICollectionViewDelegate {
+    UICollectionViewDelegateFlowLayout {
     private enum Operation {
         case catalog
         case episode(IndexPath)
@@ -29,6 +29,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private var operationID = UUID()
     private var browserToFlush: SourceBrowserViewController?
     private var hasLeft = false
+    private var episodeSizeCache: [String: CGSize] = [:]
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
 
     /// Builds the appropriate destination view controller for a selected search result:
@@ -120,6 +121,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            episodeSizeCache.removeAll()
             collectionView.collectionViewLayout.invalidateLayout()
         }
     }
@@ -158,33 +160,52 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     }
 
     private func makeLayout() -> UICollectionViewLayout {
-        let configuration = UICollectionViewCompositionalLayoutConfiguration()
-        configuration.contentInsetsReference = .none
-        return UICollectionViewCompositionalLayout(sectionProvider: { _, environment in
-            let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            let available = environment.container.effectiveContentSize.width - 32
-            let minimumWidth: CGFloat = accessible ? 200 : 64
-            let columns = max(1, Int((available + 6) / (minimumWidth + 6)))
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)
-            ))
-            let group = NSCollectionLayoutGroup.horizontal(
-                layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)
-                ), subitem: item, count: columns
-            )
-            group.interItemSpacing = .fixed(6)
-            let section = NSCollectionLayoutSection(group: group)
-            section.interGroupSpacing = 6
-            section.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
-            let header = NSCollectionLayoutBoundarySupplementaryItem(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(52)),
-                elementKind: UICollectionView.elementKindSectionHeader, alignment: .top
-            )
-            section.boundarySupplementaryItems = [header]
-            return section
-        }, configuration: configuration)
+        // Episodes flow horizontally and wrap onto a new line whenever the next one no longer fits.
+        let layout = LeftAlignedFlowLayout()
+        layout.sectionInset = UIEdgeInsets(top: 0, left: Self.sectionInset, bottom: 0, right: Self.sectionInset)
+        layout.minimumInteritemSpacing = Self.episodeSpacing
+        layout.minimumLineSpacing = Self.episodeSpacing
+        layout.headerReferenceSize = CGSize(width: 0, height: Self.minimumHeaderHeight)
+        return layout
     }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        guard sections.indices.contains(indexPath.section),
+              sections[indexPath.section].episodes.indices.contains(indexPath.item) else {
+            return CGSize(width: EpisodeCell.minimumWidth, height: EpisodeCell.height)
+        }
+        let title = sections[indexPath.section].episodes[indexPath.item].title
+        let available = max(
+            EpisodeCell.minimumWidth,
+            collectionView.bounds.width - Self.sectionInset * 2
+        )
+        let key = "\(Int(available.rounded()))|\(traitCollection.preferredContentSizeCategory.rawValue)|\(title)"
+        if let cached = episodeSizeCache[key] { return cached }
+        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+        // A single episode never takes more than one line; overlong titles are truncated.
+        let width = min(max(ceil(textWidth) + EpisodeCell.horizontalPadding * 2, EpisodeCell.minimumWidth), available)
+        let size = CGSize(
+            width: width,
+            height: max(EpisodeCell.height, ceil(font.lineHeight) + EpisodeCell.verticalPadding * 2)
+        )
+        episodeSizeCache[key] = size
+        return size
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+        referenceSizeForHeaderInSection section: Int
+    ) -> CGSize {
+        CGSize(width: collectionView.bounds.width, height: Self.minimumHeaderHeight)
+    }
+
+    private static let sectionInset: CGFloat = 14
+    private static let episodeSpacing: CGFloat = 6
+    private static let minimumHeaderHeight: CGFloat = 52
 
     public func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
 
@@ -474,24 +495,31 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
 
 private final class EpisodeCell: UICollectionViewCell {
     static let reuseIdentifier = "PlaybackEpisode"
+    static let minimumWidth: CGFloat = 56
+    static let height: CGFloat = 44
+    static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 6
+
     private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 0
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         contentView.addSubview(label)
         contentView.layer.cornerRadius = 10
         contentView.layer.borderWidth = 1
         NSLayoutConstraint.activate([
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
-            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
-            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.verticalPadding),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.verticalPadding),
+            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalPadding),
+            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalPadding),
         ])
         isAccessibilityElement = true
     }
@@ -521,6 +549,10 @@ private final class EpisodeCell: UICollectionViewCell {
 
 private final class EpisodeHeader: UICollectionReusableView {
     static let reuseIdentifier = "PlaybackLine"
+    static let verticalPadding: CGFloat = 4
+    // Headers span the full collection width, so they carry their own horizontal inset.
+    static let horizontalInset: CGFloat = 14
+
     private let button = UIButton(type: .system)
     private var onTap: (() -> Void)?
 
@@ -528,7 +560,8 @@ private final class EpisodeHeader: UICollectionReusableView {
         super.init(frame: frame)
         button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
         button.contentHorizontalAlignment = .leading
         button.setTitleColor(.label, for: .normal)
         button.setImage(UIImage(systemName: "play.circle"), for: .normal)
@@ -536,10 +569,10 @@ private final class EpisodeHeader: UICollectionReusableView {
         button.translatesAutoresizingMaskIntoConstraints = false
         addSubview(button)
         NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalInset),
+            button.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalPadding),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalPadding),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
@@ -558,5 +591,41 @@ private final class EpisodeHeader: UICollectionReusableView {
     }
 
     @objc private func tap() { onTap?() }
+}
+
+/// Keeps every wrapped line flush to the leading edge.
+private final class LeftAlignedFlowLayout: UICollectionViewFlowLayout {
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        // Query the full width so partially visible lines are still laid out from their first item.
+        let fullWidth = CGRect(
+            x: 0, y: rect.minY, width: collectionViewContentSize.width, height: rect.height
+        )
+        guard let attributes = super.layoutAttributesForElements(in: fullWidth) else { return nil }
+        return align(attributes).filter { $0.frame.intersects(rect) }
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let attribute = super.layoutAttributesForItem(at: indexPath) else { return nil }
+        let row = CGRect(x: 0, y: attribute.frame.minY, width: collectionViewContentSize.width, height: 1)
+        guard let attributes = super.layoutAttributesForElements(in: row) else { return attribute }
+        return align(attributes).first { $0.indexPath == indexPath } ?? attribute
+    }
+
+    private func align(_ attributes: [UICollectionViewLayoutAttributes]) -> [UICollectionViewLayoutAttributes] {
+        var lineStart: CGFloat = sectionInset.left
+        var previous: UICollectionViewLayoutAttributes?
+        for attribute in attributes {
+            guard attribute.representedElementCategory == .cell else { continue }
+            // A new wrapped line begins whenever the flow layout moves to a new row.
+            if let previous, abs(attribute.frame.minY - previous.frame.minY) > 0.5
+                || attribute.frame.minX <= previous.frame.minX {
+                lineStart = sectionInset.left
+            }
+            attribute.frame.origin.x = lineStart
+            lineStart = attribute.frame.maxX + minimumInteritemSpacing
+            previous = attribute
+        }
+        return attributes
+    }
 }
 #endif
