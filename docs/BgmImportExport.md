@@ -44,7 +44,7 @@ The archive can be unpacked with any standard tool; `favorites/favorites.json` a
 - `ImportExportError.swift` — localized error enum.
 - `ImportExportZip.swift` — ZIP reading/writing built on ZIPFoundation with entry-count, per-entry, and total size limits plus path-traversal rejection.
 - `ImportExportService.swift` — `actor` driving export and import against `FavoriteStore` and `SourceModuleStore`.
-- `ImportExportCoordinator.swift` — UIKit coordinator: export via `UIActivityViewController`, import via `UIDocumentPickerViewController`, blocking progress overlay, result alert.
+- `ImportExportCoordinator.swift` — UIKit coordinator: export via `UIActivityViewController`, import via `UIDocumentPickerViewController`, blocking progress overlay (black dim layer — 50% in dark mode, 25% in light mode — with a centered elevated card: dark surface with white text in dark mode, white surface with black text in light mode), result alert.
 - `Modules/BgmImportExport/Tests/BgmImportExportTests/` — favorites merge rules, full round trip, source upgrade, standalone payloads, and failure reporting.
 
 ## Dependencies

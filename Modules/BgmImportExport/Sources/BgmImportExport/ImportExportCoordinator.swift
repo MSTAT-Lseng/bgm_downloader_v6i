@@ -127,8 +127,17 @@ public final class ImportExportCoordinator: NSObject, UIDocumentPickerDelegate {
     private func beginBusy(in presenter: UIViewController) {
         isBusy = true
         let overlay = ImportExportBusyOverlay(message: "正在处理…")
-        overlay.present(in: presenter.view)
+        overlay.present(in: Self.overlayContainer(for: presenter))
         busyOverlay = overlay
+    }
+
+    /// Container the blocking overlay is attached to.
+    ///
+    /// The host may be a `UITableViewController`, whose `view` is the table view itself; adding
+    /// the overlay there would make it scroll with the content instead of covering the screen.
+    /// Attaching to the window keeps it centered on the screen.
+    private static func overlayContainer(for presenter: UIViewController) -> UIView {
+        presenter.viewIfLoaded?.window ?? presenter.view
     }
 
     private func endBusy() {
@@ -148,24 +157,58 @@ public final class ImportExportCoordinator: NSObject, UIDocumentPickerDelegate {
     }
 }
 
-/// Full-screen blocking spinner shown while an archive is being built or imported.
+/// Full-screen blocking dim layer with a centered modal card, shown while an archive is
+/// being built or imported.
 private final class ImportExportBusyOverlay: UIView {
     private let messageLabel = UILabel()
+    private let cardView = UIView()
+    private let indicator = UIActivityIndicatorView(style: .large)
+
+    /// Card surface: dark in dark mode, white in light mode.
+    private static let cardBackgroundColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 0.12, alpha: 0.96)
+            : UIColor.white
+    }
+
+    /// Full-screen dim layer: a 50% black scrim in dark mode, a lighter one in light mode.
+    private static let dimBackgroundColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.5)
+            : UIColor.black.withAlphaComponent(0.25)
+    }
+
+    /// Message color: white in dark mode, black in light mode.
+    private static let messageColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor.white : UIColor.black
+    }
+
+    /// Hairline around the card, tuned per appearance.
+    private static func cardBorderColor(for traits: UITraitCollection) -> CGColor {
+        traits.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.12).cgColor
+            : UIColor.black.withAlphaComponent(0.08).cgColor
+    }
+
+    /// Drop shadow strength of the card: strong in dark mode, softer in light mode.
+    private static func cardShadowOpacity(for traits: UITraitCollection) -> Float {
+        traits.userInterfaceStyle == .dark ? 0.45 : 0.16
+    }
 
     init(message: String) {
         super.init(frame: .zero)
-        backgroundColor = UIColor.systemBackground.withAlphaComponent(0.72)
+        backgroundColor = Self.dimBackgroundColor
         translatesAutoresizingMaskIntoConstraints = false
         isHidden = true
 
-        let indicator = UIActivityIndicatorView(style: .large)
         indicator.translatesAutoresizingMaskIntoConstraints = false
+        indicator.color = Self.messageColor
         indicator.startAnimating()
 
         messageLabel.text = message
-        messageLabel.font = .preferredFont(forTextStyle: .subheadline)
+        messageLabel.font = .preferredFont(forTextStyle: .headline)
         messageLabel.adjustsFontForContentSizeCategory = true
-        messageLabel.textColor = .secondaryLabel
+        messageLabel.textColor = Self.messageColor
         messageLabel.textAlignment = .center
         messageLabel.numberOfLines = 0
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -173,15 +216,33 @@ private final class ImportExportBusyOverlay: UIView {
         let stack = UIStackView(arrangedSubviews: [indicator, messageLabel])
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 12
+        stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+
+        // Layered card: a soft outer glow, an elevated surface, and a hairline highlight on top.
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.backgroundColor = Self.cardBackgroundColor
+        cardView.layer.cornerRadius = 22
+        cardView.layer.cornerCurve = .continuous
+        cardView.layer.shadowColor = UIColor.black.cgColor
+        cardView.layer.shadowOpacity = Self.cardShadowOpacity(for: traitCollection)
+        cardView.layer.shadowRadius = 28
+        cardView.layer.shadowOffset = CGSize(width: 0, height: 14)
+        cardView.layer.borderWidth = 1
+        cardView.layer.borderColor = Self.cardBorderColor(for: traitCollection)
+        cardView.addSubview(stack)
+        addSubview(cardView)
 
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -24),
+            cardView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            cardView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            cardView.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 40),
+            cardView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40),
+            cardView.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            stack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 28),
+            stack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -28),
+            stack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -24),
         ])
 
         isAccessibilityElement = true
@@ -194,6 +255,13 @@ private final class ImportExportBusyOverlay: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        cardView.layer.borderColor = Self.cardBorderColor(for: traitCollection)
+        cardView.layer.shadowOpacity = Self.cardShadowOpacity(for: traitCollection)
+    }
+
     func present(in container: UIView) {
         container.addSubview(self)
         NSLayoutConstraint.activate([
@@ -203,10 +271,33 @@ private final class ImportExportBusyOverlay: UIView {
             bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
         isHidden = false
+        cardView.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+        cardView.alpha = 0
+        UIView.animate(
+            withDuration: 0.22,
+            delay: 0,
+            usingSpringWithDamping: 0.85,
+            initialSpringVelocity: 0.4,
+            options: [.allowUserInteraction]
+        ) {
+            self.cardView.transform = .identity
+            self.cardView.alpha = 1
+        }
     }
 
     func dismiss() {
-        removeFromSuperview()
+        UIView.animate(
+            withDuration: 0.18,
+            animations: {
+                self.cardView.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+                self.cardView.alpha = 0
+                self.alpha = 0
+            },
+            completion: { _ in
+                self.removeFromSuperview()
+                self.alpha = 1
+            }
+        )
     }
 }
 #endif

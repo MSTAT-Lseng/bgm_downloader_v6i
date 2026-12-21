@@ -92,7 +92,7 @@ public final class SettingsViewController: UITableViewController {
         var detail: String {
             switch self {
             case .export: return "收藏与已安装的搜索源"
-            case .importData: return "导入导出压缩包、收藏文件或搜索源压缩包"
+            case .importData: return "压缩包、收藏、搜索源"
             }
         }
 

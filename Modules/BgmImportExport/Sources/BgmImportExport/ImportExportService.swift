@@ -405,7 +405,7 @@ public actor ImportExportService {
         }
     }
 
-    private static let fileNamePrefix = "番剧下载-导入导出"
+    private static let fileNamePrefix = "番剧下载"
 
     private static func fileNameStamp(for date: Date) -> String {
         let formatter = DateFormatter()
