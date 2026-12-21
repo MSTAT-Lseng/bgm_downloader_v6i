@@ -12,6 +12,7 @@ let package = Package(
         .package(path: "../BgmLogger"),
         .package(path: "../BgmFavorite"),
         .package(path: "../BgmSourceModule"),
+        .package(path: "../BgmSourceParser"),
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.19"),
     ],
     targets: [
