@@ -69,7 +69,7 @@
 
 1. **环境与依赖**
    - 工程文件为 `BgmDownloader.xcodeproj`，最低部署目标为 **iOS 15.0**。
-   - 不使用 CocoaPods，所有第三方库都通过 Swift Package Manager 管理。首次用 Xcode 打开工程时，需要等待 SPM 拉取 `SwiftSoup`、`ZIPFoundation`（`0.9.19`）和 `FSPlayer`（`debugly/fsplayer-spm` `1.1.5-beta-5`）。
+   - 不使用 CocoaPods，所有第三方库都通过 Swift Package Manager 管理。首次用 Xcode 打开工程时，需要等待 SPM 拉取 `SwiftSoup`、`ZIPFoundation`（`0.9.19`）和 `FSPlayer`（`debugly/fsplayer-spm` `1.1.5`）。
 
 2. **项目结构与模块边界**
    - 业务代码全部拆在 `Modules/` 目录下，作为本地 Swift Package 独立维护（包含日历、详情、吐槽、搜索、收藏、搜索源解析器、搜索源管理、设置、导入导出、URL 重写、日志、首次引导等模块），App 主工程只负责组装页面和注入回调。

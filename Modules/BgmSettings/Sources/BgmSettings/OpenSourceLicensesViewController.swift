@@ -43,7 +43,7 @@ final class OpenSourceLicensesViewController: UITableViewController {
             LicenseEntry(
                 name: "FSPlayer",
                 license: "GNU Lesser General Public License v2.1 或更高版本（LGPL-2.1-or-later）",
-                version: "1.1.5-beta-5",
+                version: "1.1.5",
                 resourceName: "LGPLv2.1"
             ),
             LicenseEntry(

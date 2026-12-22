@@ -42,7 +42,7 @@ Manages installed `.zip` search source modules on device:
 
 - `BgmCore`
 - `BgmSourceParser`
-- FSPlayer `1.1.5-beta-5`, pinned through the official `https://github.com/debugly/fsplayer-spm.git` package. The FFmpeg playback engine receives the resolved headers, effective User-Agent, and per-source cookies. The source adapter supplies native playback controls and presents fullscreen playback using UIKit APIs. See `FSPlayerIntegration.md` for integration and distribution details.
+- FSPlayer `1.1.5`, pinned through the official `https://github.com/debugly/fsplayer-spm.git` package. The FFmpeg playback engine receives the resolved headers, effective User-Agent, and per-source cookies. The source adapter supplies native playback controls and presents fullscreen playback using UIKit APIs. See `FSPlayerIntegration.md` for integration and distribution details.
 - Apple system frameworks: `Foundation`, `UIKit`, `WebKit`, `AVFoundation`, `MediaPlayer`, `ImageIO`, `UniformTypeIdentifiers`, `CryptoKit`
 
 ## Public API

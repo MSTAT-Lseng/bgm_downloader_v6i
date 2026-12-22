@@ -1,8 +1,8 @@
 # FSPlayer Integration
 
 `BgmSourceModule` uses the official `FSPlayer` binary product from
-`https://github.com/debugly/fsplayer-spm.git`, pinned to `1.1.5-beta-5`.
-The release was published on December 14, 2026. Its Objective-C framework uses
+`https://github.com/debugly/fsplayer-spm.git`, pinned to `1.1.5`.
+The release was published on December 18, 2026. Its Objective-C framework uses
 FFmpeg for playback, not AVPlayer. The framework is dynamic; FFmpeg is linked
 statically inside it. The official XCFramework includes iOS arm64 and iOS
 Simulator arm64/x86_64 slices and requires iOS 12 or later.
@@ -153,13 +153,13 @@ corresponding-source and relinking requirements above still apply.
 
 ## Official Evidence
 
-- [Release and binary assets](https://github.com/debugly/fsplayer/releases/tag/1.1.5-beta-5)
-- [Pinned package manifest](https://github.com/debugly/fsplayer-spm/blob/1.1.5-beta-5/Package.swift)
-- [Public playback API](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSMediaPlayback.h)
-- [Actual timing/lifecycle implementation](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSPlayer.m)
-- [Options API](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/ijkmedia/wrapper/apple/FSOptions.h)
-- [LGPL text](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/COPYING.LGPLv2.1)
-- [Third-party notices](https://github.com/debugly/fsplayer/blob/1.1.5-beta-5/NOTICE)
+- [Release and binary assets](https://github.com/debugly/fsplayer/releases/tag/1.1.5)
+- [Pinned package manifest](https://github.com/debugly/fsplayer-spm/blob/1.1.5/Package.swift)
+- [Public playback API](https://github.com/debugly/fsplayer/blob/1.1.5/ijkmedia/wrapper/apple/FSMediaPlayback.h)
+- [Actual timing/lifecycle implementation](https://github.com/debugly/fsplayer/blob/1.1.5/ijkmedia/wrapper/apple/FSPlayer.m)
+- [Options API](https://github.com/debugly/fsplayer/blob/1.1.5/ijkmedia/wrapper/apple/FSOptions.h)
+- [LGPL text](https://github.com/debugly/fsplayer/blob/1.1.5/COPYING.LGPLv2.1)
+- [Third-party notices](https://github.com/debugly/fsplayer/blob/1.1.5/NOTICE)
 
 Only syntax/file-format and package-resolution checks were used during the
 migration. App builds, tests, simulator actions, and runtime playback/fullscreen

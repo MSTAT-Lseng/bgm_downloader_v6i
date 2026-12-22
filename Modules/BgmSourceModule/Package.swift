@@ -11,7 +11,7 @@ let package = Package(
         .package(path: "../BgmCore"),
         .package(path: "../BgmLogger"),
         .package(path: "../BgmSourceParser"),
-        .package(url: "https://github.com/debugly/fsplayer-spm.git", exact: "1.1.5-beta-5"),
+        .package(url: "https://github.com/debugly/fsplayer-spm.git", exact: "1.1.5"),
     ],
     targets: [
         .target(

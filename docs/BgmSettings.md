@@ -125,10 +125,10 @@ rejects the whole manifest. Responses larger than 64 KB are rejected.
   SwiftSoup (MIT), and ZIPFoundation (MIT). Each row pushes a read-only, scrollable page with
   the full license text bundled under `Resources`. The bundled texts are verbatim copies of
   the repository `LICENSE` and of the license files shipped by the pinned dependency versions
-  (`FSPlayer 1.1.5-beta-5`, `SwiftSoup 2.15.0`, `ZIPFoundation 0.9.19`); update them together
+  (`FSPlayer 1.1.5`, `SwiftSoup 2.15.0`, `ZIPFoundation 0.9.19`); update them together
   with those pins. A missing resource shows "未找到许可证全文。" instead of an empty page.
 - A third group, "FSPlayer 静态链接的组件", lists the libraries compiled into the
-  `FSPlayer 1.1.5-beta-5` binary, each with its own bundled license text: FFmpeg 8.1.2
+  `FSPlayer 1.1.5` binary, each with its own bundled license text: FFmpeg 8.1.2
   (LGPL-2.1-or-later), OpenSSL 3.5.9 (Apache-2.0), libopus 1.6.1 (BSD-3-Clause), dav1d 1.5.4
   (BSD-2-Clause), libsmb2 6.2 (LGPL-2.1-or-later), libbluray 1.5.0 (LGPL-2.1), libwebp 1.6.0
   (BSD-3-Clause), libxml2 2.15.3 (MIT), libuavs3d 1.2.1 (BSD-3-Clause), libass 0.17.5 (ISC),
