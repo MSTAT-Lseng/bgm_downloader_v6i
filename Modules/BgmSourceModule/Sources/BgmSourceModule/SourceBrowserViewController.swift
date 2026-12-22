@@ -46,9 +46,11 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
     private var webView: WKWebView!
     private var moduleUserScripts: [WKUserScript] = []
     private var hydratedOrigins: Set<String> = []
-    private let progressView = UIProgressView(progressViewStyle: .bar)
+    private let progressBar = WebViewProgressBar()
     private var progressObservation: NSKeyValueObservation?
     private var hasLeft = false
+
+    private var progressView: UIProgressView { progressBar.progressView }
 
     init(
         action: SourceBrowserNavigationAction,
@@ -140,8 +142,9 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
             barButtonSystemItem: .refresh, target: self, action: #selector(reload)
         )
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
-            self?.progressView.progress = Float(webView.estimatedProgress)
-            self?.progressView.isHidden = webView.estimatedProgress >= 1
+            let progress = webView.estimatedProgress
+            guard progress < 1 else { return }
+            self?.progressBar.update(progress)
         }
         NotificationCenter.default.addObserver(
             self,
@@ -244,7 +247,7 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
         guard !hasLeft else { return }
         guard let scheme = action.url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
             BgmSourceModule.logger.w("Blocked unsupported URL scheme in source WebView: \(action.url.absoluteString)")
-            progressView.isHidden = true
+            progressBar.hide()
             let alert = UIAlertController(
                 title: "无法打开链接",
                 message: "该搜索源返回了不支持的网页链接。",
@@ -267,8 +270,14 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard !hasLeft else { return }
+        progressBar.start()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !hasLeft else { return }
+        progressBar.finish()
         captureMainFrameSessionStorage()
     }
 
@@ -301,7 +310,7 @@ final class SourceBrowserViewController: UIViewController, WKNavigationDelegate,
         BgmSourceModule.logger.e("Source browser navigation failed (\(action.url.absoluteString))", error: error)
         guard presentedViewController == nil,
               navigationController?.topViewController === self else { return }
-        progressView.isHidden = true
+        progressBar.hide()
         let alert = UIAlertController(title: "打开页面失败", message: error.localizedDescription, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in self?.reload() })
