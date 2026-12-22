@@ -9,7 +9,12 @@
 </p>
 
 <p align="center">
-  iOS 15.0+ · Swift / UIKit · GPL-3.0 · <a href="https://mstat.top/bgm_downloader/">官方网站</a>
+  <img src="https://img.shields.io/badge/%20-iOS%2015.0%2B-555555?logo=apple&logoColor=white&labelColor=green" alt="iOS 15.0+"> 
+  <img src="https://img.shields.io/static/v1?label=%20&message=Swift%2FUIKit&color=555555&logo=swift&logoColor=white&labelColor=F05138" alt="Swift/UIKit"> 
+  <img src="https://img.shields.io/github/license/MSTAT-Lseng/bgm_downloader_v6i?label=%20&color=555555&logo=opensourceinitiative&logoColor=white&labelColor=007EC6" alt="License">
+  <a href="https://mstat.top/bgm_downloader/" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.shields.io/static/v1?label=%20&message=Website&color=555555&logo=safari&logoColor=white&labelColor=8957E5" alt="Website">
+  </a>
 </p>
 
 ## 应用截图
