@@ -1,32 +1,37 @@
 // BgmImportExport
-// Builds and imports the import/export archive containing favorites and search sources.
+// Builds and imports the import/export archive containing favorites, search sources, and URL rewrite rules.
 
 import BgmFavorite
 import BgmSourceModule
+import BgmURLRewrite
 import Foundation
 
 /// Builds an import/export `.zip` archive and merges such an archive back into the local stores.
 ///
 /// Archive layout:
 /// ```
-/// import-export.json          manifest (format version, favorites path, source descriptors)
+/// import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path)
 /// favorites/favorites.json    JSON array of FavoriteEntry (same schema as the local store)
 /// sources/<package>.zip       byte-identical copies of the installed source packages
+/// url-rewrite/rules.json      JSON array of URLRewriteRule (same schema as the local store)
 /// ```
-/// The archive can be unpacked and each part imported separately: `favorites/favorites.json`
-/// and every `sources/*.zip` are accepted as standalone import payloads.
+/// The archive can be unpacked and each part imported separately: `favorites/favorites.json`,
+/// every `sources/*.zip`, and `url-rewrite/rules.json` are accepted as standalone import payloads.
 public actor ImportExportService {
     private let favoriteStore: FavoriteStore
     private let sourceModuleStore: SourceModuleStore
+    private let urlRewriteStore: URLRewriteStore
     private let now: @Sendable () -> Date
 
     public init(
         favoriteStore: FavoriteStore = FavoriteStore(),
         sourceModuleStore: SourceModuleStore = SourceModuleStore(),
+        urlRewriteStore: URLRewriteStore = .shared,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.favoriteStore = favoriteStore
         self.sourceModuleStore = sourceModuleStore
+        self.urlRewriteStore = urlRewriteStore
         self.now = now
     }
 
@@ -83,10 +88,27 @@ public actor ImportExportService {
             )
         }
 
+        let urlRewriteRules = urlRewriteStore.listRules()
+        var urlRewritePath: String?
+        if !urlRewriteRules.isEmpty {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            let payload: Data
+            do {
+                payload = try encoder.encode(urlRewriteRules)
+            } catch {
+                throw ImportExportError.exportFailed("URL 重写规则编码失败：\(error.localizedDescription)")
+            }
+            urlRewritePath = ImportExportFormat.defaultURLRewritePath
+            entries.append(ImportExportZipEntry(path: ImportExportFormat.defaultURLRewritePath, data: payload))
+        }
+
         let manifest = ImportExportManifest(
             exportedAt: timestamp,
             favoritesFile: favoritesPath,
-            sources: descriptors
+            sources: descriptors,
+            urlRewriteFile: urlRewritePath
         )
         let manifestEncoder = JSONEncoder()
         manifestEncoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -117,7 +139,7 @@ public actor ImportExportService {
         }
 
         BgmImportExport.logger.i(
-            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), bytes=\(archiveData.count))"
+            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), urlRewrite=\(urlRewriteRules.count), bytes=\(archiveData.count))"
         )
         return destinationURL
     }
@@ -126,9 +148,10 @@ public actor ImportExportService {
 
     /// Imports the payload at `fileURL`.
     ///
-    /// Accepts a full import/export archive, a standalone `favorites.json`, or a standalone
-    /// search source `.zip` package. Failures of individual sections or sources are reported in
-    /// the returned result instead of aborting the whole import.
+    /// Accepts a full import/export archive, a standalone `favorites.json`, a standalone
+    /// search source `.zip` package, or a standalone URL rewrite `rules.json`. Failures of
+    /// individual sections or sources are reported in the returned result instead of aborting
+    /// the whole import.
     public func importPayload(from fileURL: URL) async throws -> ImportExportResult {
         let didStartAccessing = fileURL.startAccessingSecurityScopedResource()
         defer {
@@ -150,6 +173,16 @@ public actor ImportExportService {
         if let entries = decodeFavorites(from: data) {
             let favorites = await importFavorites(entries)
             return ImportExportResult(payloadKind: .favoritesFile, favorites: favorites, sources: [])
+        }
+
+        if let rules = decodeURLRewriteRules(from: data) {
+            let outcome = importURLRewriteRules(rules)
+            return ImportExportResult(
+                payloadKind: .urlRewriteRulesFile,
+                favorites: .notPresent,
+                sources: [],
+                urlRewrite: outcome
+            )
         }
 
         if ImportExportZip.looksLikeArchive(data) {
@@ -224,13 +257,30 @@ public actor ImportExportService {
             await applyExportedSourceState(importedDescriptors)
         }
 
+        let urlRewriteOutcome: URLRewriteImportOutcome
+        if let urlRewriteFile = manifest.urlRewriteFile {
+            let normalized = Self.normalizeArchivePath(urlRewriteFile)
+            if let payload = files[rootPrefix + normalized] {
+                if let rules = decodeURLRewriteRules(from: payload) {
+                    urlRewriteOutcome = importURLRewriteRules(rules)
+                } else {
+                    urlRewriteOutcome = .failed("URL 重写文件内容无效，已跳过。")
+                }
+            } else {
+                urlRewriteOutcome = .failed("压缩包内缺少 URL 重写文件“\(normalized)”。")
+            }
+        } else {
+            urlRewriteOutcome = .notPresent
+        }
+
         BgmImportExport.logger.i(
-            "Imported archive (favorites=\(favoritesOutcome), sources=\(sourceOutcomes.count), failures=\(sourceOutcomes.filter(\.isFailure).count))"
+            "Imported archive (favorites=\(favoritesOutcome), sources=\(sourceOutcomes.count), failures=\(sourceOutcomes.filter(\.isFailure).count), urlRewrite=\(urlRewriteOutcome))"
         )
         return ImportExportResult(
             payloadKind: .fullArchive,
             favorites: favoritesOutcome,
-            sources: sourceOutcomes
+            sources: sourceOutcomes,
+            urlRewrite: urlRewriteOutcome
         )
     }
 
@@ -349,6 +399,28 @@ public actor ImportExportService {
             }
         } catch {
             BgmImportExport.logger.w("Failed to restore exported source order: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - URL rewrite rules
+
+    private func decodeURLRewriteRules(from data: Data) -> [URLRewriteRule]? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            return try decoder.decode([URLRewriteRule].self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private func importURLRewriteRules(_ rules: [URLRewriteRule]) -> URLRewriteImportOutcome {
+        do {
+            let summary = try urlRewriteStore.importRules(rules)
+            return .imported(summary)
+        } catch {
+            BgmImportExport.logger.e("Failed to import \(rules.count) URL rewrite rules", error: error)
+            return .failed(error.localizedDescription)
         }
     }
 

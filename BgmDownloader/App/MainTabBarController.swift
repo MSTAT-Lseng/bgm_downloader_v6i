@@ -7,6 +7,7 @@ import BgmSearch
 import BgmSettings
 import BgmSourceModule
 import BgmSubjectDetail
+import BgmURLRewrite
 import UIKit
 
 /// Root tab bar controller: calendar / favorites / sources / settings.
@@ -21,7 +22,8 @@ final class MainTabBarController: UITabBarController {
     private lazy var importExportCoordinator = ImportExportCoordinator(
         service: ImportExportService(
             favoriteStore: favoriteStore,
-            sourceModuleStore: sourceModuleStore
+            sourceModuleStore: sourceModuleStore,
+            urlRewriteStore: .shared
         ),
         onImportFinished: { [weak self] _ in
             self?.favoritesViewController?.reloadFavorites()
@@ -110,9 +112,19 @@ final class MainTabBarController: UITabBarController {
                 self.importExportCoordinator.importArchive(from: presenter)
             }
         )
+        let miscActions = SettingsViewController.MiscActions(
+            onOpenURLRewrite: {
+                guard let presenter = settingsRef else { return }
+                presenter.navigationController?.pushViewController(
+                    URLRewriteListViewController(store: .shared),
+                    animated: true
+                )
+            }
+        )
         let settingsViewController = SettingsViewController(
             officialWebsiteURL: URL(string: "https://mstat.top/bgm_downloader/")!,
-            importExportActions: importExportActions
+            importExportActions: importExportActions,
+            miscActions: miscActions
         )
         settingsRef = settingsViewController
         return makeTab(rootViewController: settingsViewController, title: "设置", icon: "gearshape")

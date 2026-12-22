@@ -6,20 +6,21 @@ Implemented and wired into the Settings tab as the `导入导出` group.
 
 ## Responsibility
 
-Exports the user's favorites and installed search source modules into a single `.zip`
-archive, and imports such an archive (or any of its unpacked parts) back into the
-local stores.
+Exports the user's favorites, installed search source modules, and URL rewrite rules
+into a single `.zip` archive, and imports such an archive (or any of its unpacked parts)
+back into the local stores.
 
 ## Archive layout
 
 ```
-import-export.json          manifest (format version, favorites path, source descriptors)
+import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path)
 favorites/favorites.json    JSON array of FavoriteEntry, same schema as the local store
 sources/<package>.zip       byte-identical copies of the installed source packages
+url-rewrite/rules.json      JSON array of URLRewriteRule, same schema as the local store
 ```
 
-The archive can be unpacked with any standard tool; `favorites/favorites.json` and every
-`sources/*.zip` are accepted as standalone import payloads.
+The archive can be unpacked with any standard tool; `favorites/favorites.json`, every
+`sources/*.zip`, and `url-rewrite/rules.json` are accepted as standalone import payloads.
 
 ## Import rules
 
@@ -35,6 +36,9 @@ The archive can be unpacked with any standard tool; `favorites/favorites.json` a
   aborts the rest of the import.
 - The exported enable state and relative priority order are restored for the sources that
   were actually imported. Per-source persistent data and cookies are not exported.
+- **URL rewrite rules**: unknown names are inserted at the top in archive order as user
+  rules. Existing built-in rules are skipped. Existing user rules are updated in place
+  only when `imported.version > local.version`. Invalid entries are skipped and counted.
 
 ## Structure
 
@@ -52,12 +56,13 @@ The archive can be unpacked with any standard tool; `favorites/favorites.json` a
 - `BgmCore`, `BgmLogger`
 - `BgmFavorite`
 - `BgmSourceModule`
+- `BgmURLRewrite`
 - `ZIPFoundation` `0.9.19` (exact)
 
 ## Public API
 
 - `ImportExportService` (actor):
-  - `init(favoriteStore:sourceModuleStore:now:)`
+  - `init(favoriteStore:sourceModuleStore:urlRewriteStore:now:)`
   - `exportArchive(to:) async throws -> URL`
   - `importPayload(from:) async throws -> ImportExportResult`
 - `ImportExportCoordinator` — `@MainActor`; `exportArchive(from:)` and `importArchive(from:)`,

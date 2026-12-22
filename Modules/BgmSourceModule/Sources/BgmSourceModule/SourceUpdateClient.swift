@@ -1,3 +1,4 @@
+import BgmCore
 import BgmSourceParser
 import CryptoKit
 import Foundation
@@ -53,7 +54,7 @@ public struct SourceUpdateClient: Sendable {
     /// Downloads a `.zip` package from `url`.
     public func downloadZip(from url: URL) async throws -> Data {
         BgmSourceModule.logger.i("Downloading source ZIP from \(url.absoluteString)")
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(url), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         let data: Data
@@ -96,7 +97,7 @@ public struct SourceUpdateClient: Sendable {
         }
         BgmSourceModule.logger.i("Checking update for '\(record.packageName)' from \(updateURL.absoluteString)")
 
-        var request = URLRequest(url: updateURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(updateURL), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/x-yaml, text/yaml, text/plain;q=0.9, */*;q=0.8", forHTTPHeaderField: "Accept")
 

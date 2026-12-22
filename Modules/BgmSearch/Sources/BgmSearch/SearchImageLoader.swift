@@ -3,6 +3,7 @@
 // and an in-memory cache.
 
 #if canImport(UIKit)
+import BgmCore
 import Foundation
 import ImageIO
 import UIKit
@@ -55,7 +56,7 @@ final class SearchImageLoader: @unchecked Sendable {
             return cached
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(url))
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         do {

@@ -23,6 +23,7 @@
 		00AA00000000000000000021 /* BgmSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000015 /* BgmSettings */; };
 		00AA0000000000000000004B /* BgmLogger in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA0000000000000000004C /* BgmLogger */; };
 		00AA00000000000000000051 /* BgmImportExport in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000052 /* BgmImportExport */; };
+		00AA00000000000000000056 /* BgmURLRewrite in Frameworks */ = {isa = PBXBuildFile; productRef = 00AA00000000000000000057 /* BgmURLRewrite */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 		00AA0000000000000000001B /* BgmSettings.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmSettings.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA0000000000000000004D /* BgmLogger.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmLogger.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		00AA00000000000000000053 /* BgmImportExport.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmImportExport.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		00AA00000000000000000058 /* BgmURLRewrite.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BgmURLRewrite.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +64,7 @@
 				00AA00000000000000000021 /* BgmSettings in Frameworks */,
 				00AA0000000000000000004B /* BgmLogger in Frameworks */,
 				00AA00000000000000000051 /* BgmImportExport in Frameworks */,
+				00AA00000000000000000056 /* BgmURLRewrite in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -120,6 +123,7 @@
 				00AA0000000000000000001B /* BgmSettings.framework */,
 				00AA0000000000000000004D /* BgmLogger.framework */,
 				00AA00000000000000000053 /* BgmImportExport.framework */,
+				00AA00000000000000000058 /* BgmURLRewrite.framework */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -149,6 +153,7 @@
 				00AA0000000000000000002E /* PBXTargetDependency */,
 				00AA0000000000000000004F /* PBXTargetDependency */,
 				00AA00000000000000000054 /* PBXTargetDependency */,
+				00AA00000000000000000059 /* PBXTargetDependency */,
 			);
 			name = BgmDownloader;
 			packageProductDependencies = (
@@ -163,6 +168,7 @@
 				00AA00000000000000000015 /* BgmSettings */,
 				00AA0000000000000000004C /* BgmLogger */,
 				00AA00000000000000000052 /* BgmImportExport */,
+				00AA00000000000000000057 /* BgmURLRewrite */,
 			);
 			productName = BgmDownloader;
 			productReference = 00AA00000000000000000009 /* BgmDownloader.app */;
@@ -203,6 +209,7 @@
 				00AA0000000000000000000F /* XCLocalSwiftPackageReference "Modules/BgmSettings" */,
 				00AA0000000000000000004E /* XCLocalSwiftPackageReference "Modules/BgmLogger" */,
 				00AA00000000000000000050 /* XCLocalSwiftPackageReference "Modules/BgmImportExport" */,
+				00AA00000000000000000055 /* XCLocalSwiftPackageReference "Modules/BgmURLRewrite" */,
 			);
 			productRefGroup = 00AA00000000000000000027 /* Products */;
 			projectDirPath = "";
@@ -282,6 +289,10 @@
 		00AA00000000000000000054 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			productRef = 00AA00000000000000000052 /* BgmImportExport */;
+		};
+		00AA00000000000000000059 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = 00AA00000000000000000057 /* BgmURLRewrite */;
 		};
 /* End PBXTargetDependency section */
 
@@ -449,6 +460,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/BgmImportExport;
 		};
+		00AA00000000000000000055 /* XCLocalSwiftPackageReference "Modules/BgmURLRewrite" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/BgmURLRewrite;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -506,6 +521,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 00AA00000000000000000050 /* XCLocalSwiftPackageReference "Modules/BgmImportExport" */;
 			productName = BgmImportExport;
+		};
+		00AA00000000000000000057 /* BgmURLRewrite */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00AA00000000000000000055 /* XCLocalSwiftPackageReference "Modules/BgmURLRewrite" */;
+			productName = BgmURLRewrite;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

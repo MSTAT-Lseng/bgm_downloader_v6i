@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BgmCore
 import Foundation
 import ImageIO
 import UIKit
@@ -43,7 +44,7 @@ final class SourceIconLoader: @unchecked Sendable {
         }
 
         if let remoteURL = Self.upgradedHTTPSURL(from: record.remoteIconURL) {
-            var request = URLRequest(url: remoteURL, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
+            var request = URLRequest(url: URLRewriteCenter.rewrite(remoteURL), cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
             request.setValue("BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)", forHTTPHeaderField: "User-Agent")
             if let (data, response) = try? await session.data(for: request),
                let http = response as? HTTPURLResponse,

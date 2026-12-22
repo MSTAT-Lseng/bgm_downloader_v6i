@@ -1,6 +1,7 @@
 // BgmSubjectDetail
 // Network client for GET /v0/subjects/{subject_id} and GET /v0/episodes.
 
+import BgmCore
 import Foundation
 
 /// Reasons a subject detail request can fail.
@@ -137,7 +138,7 @@ public struct SubjectDetailClient: Sendable {
 
         let endpointURL = baseURL.appendingPathComponent("v0/subjects/\(id)")
         BgmSubjectDetail.logger.v("Fetching subject detail \(id) from \(endpointURL.absoluteString)")
-        var request = URLRequest(url: endpointURL)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(endpointURL))
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -228,7 +229,7 @@ public struct SubjectDetailClient: Sendable {
         }
 
         BgmSubjectDetail.logger.v("Fetching episodes for subject \(subjectID) (offset=\(offset), limit=\(limit))")
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(url))
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

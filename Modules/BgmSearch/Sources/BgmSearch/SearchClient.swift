@@ -1,6 +1,7 @@
 // BgmSearch
 // Network client for the subject search endpoint (POST /v0/search/subjects).
 
+import BgmCore
 import Foundation
 
 /// Reasons a search request can fail.
@@ -95,7 +96,7 @@ public struct SearchClient: Sendable {
         BgmSearch.logger.v(
             "Searching subjects for keyword \"\(trimmedKeyword)\" (offset=\(safeOffset)) at \(requestURL.absoluteString)"
         )
-        var request = URLRequest(url: requestURL)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(requestURL))
         request.httpMethod = "POST"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -1,6 +1,7 @@
 // BgmSettings
 // Network client that fetches the remote app-update manifest.
 
+import BgmCore
 import BgmLogger
 import Foundation
 
@@ -79,7 +80,7 @@ public struct AppUpdateClient: Sendable {
 
         Self.logger.i("Checking app update from \(manifestURL.absoluteString)")
         var request = URLRequest(
-            url: manifestURL,
+            url: URLRewriteCenter.rewrite(manifestURL),
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: 20
         )

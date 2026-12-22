@@ -3,6 +3,7 @@
 // memory/disk caching, and in-flight request deduplication.
 
 #if canImport(UIKit)
+import BgmCore
 import Foundation
 import ImageIO
 import UIKit
@@ -96,7 +97,7 @@ final class FavoriteCoverImageLoader: @unchecked Sendable {
         scale: CGFloat,
         cacheKey: String
     ) async -> UIImage? {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(url))
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         do {

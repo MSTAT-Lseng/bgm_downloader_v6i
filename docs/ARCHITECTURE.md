@@ -21,7 +21,7 @@ App target  ->  feature modules  ->  BgmCore
 ```
 
 - `BgmCore` must not depend on feature modules.
-- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`, `BgmImportExport -> BgmFavorite` + `BgmSourceModule`, and all feature modules -> `BgmLogger`).
+- Feature modules must not depend on each other unless explicitly approved (such as `BgmSourceModule -> BgmSourceParser`, `BgmImportExport -> BgmFavorite` + `BgmSourceModule` + `BgmURLRewrite`, and all feature modules -> `BgmLogger`).
 - Feature modules may depend only on `BgmCore`, `BgmLogger`, Foundation and UIKit unless the
   user explicitly approves another dependency.
 
@@ -40,6 +40,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmImportExport | Favorites + search source import/export | [BgmImportExport.md](BgmImportExport.md) |
 | BgmLogger | 4-level (`v/i/w/e`) logging, local persistence, and log viewer UI | [BgmLogger.md](BgmLogger.md) |
 | BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
+| BgmURLRewrite | URL rewrite rule store, engine, and management UI | [BgmURLRewrite.md](BgmURLRewrite.md) |
 
 ## App composition
 

@@ -1,4 +1,5 @@
 #if canImport(UIKit) && canImport(WebKit)
+import BgmCore
 import BgmSourceParser
 import UIKit
 
@@ -435,8 +436,9 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                             $0.toHTTPCookie(fallbackURL: stream.url)
                         }
                         self.selectedEpisode = indexPath
+                        let playURL = URLRewriteCenter.rewrite(stream.url)
                         self.playerView.play(
-                            url: stream.url, headers: headers, cookies: cookies,
+                            url: playURL, headers: headers, cookies: cookies,
                             title: "\(self.item.title) · \(episode.title)"
                         )
                         self.showStatus(nil)

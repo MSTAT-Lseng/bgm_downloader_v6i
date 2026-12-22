@@ -38,6 +38,7 @@ Modules/BgmSourceParser/   搜索源解析器
 Modules/BgmSourceModule/   搜索源模块
 Modules/BgmSettings/       设置功能
 Modules/BgmImportExport/   收藏与搜索源导入导出
+Modules/BgmURLRewrite/     URL 重写
 docs/                      English module/architecture docs
 Scripts/                   Helper scripts (empty for now)
 ```
@@ -47,7 +48,7 @@ Scripts/                   Helper scripts (empty for now)
 - Confirm with the user before adding or deleting any module.
 - Always explicitly tell the user which modules are being modified.
 - A module may depend only on `BgmCore` and Foundation/UIKit unless the user approves more.
-- Approved exceptions: `BgmSourceModule -> BgmSourceParser`; `BgmImportExport -> BgmFavorite`, `BgmSourceModule`, and `ZIPFoundation`.
+- Approved exceptions: `BgmSourceModule -> BgmSourceParser`; `BgmImportExport -> BgmFavorite`, `BgmSourceModule`, `BgmURLRewrite`, and `ZIPFoundation`.
 - Keep module public API in its `Sources/<Module>/` files; App code only composes modules.
 - Tests are placeholders until behavior exists.
 

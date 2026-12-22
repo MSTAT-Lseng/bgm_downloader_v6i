@@ -1,6 +1,7 @@
 // BgmComments
 // Async network client that fetches and parses Bangumi subject comments pages.
 
+import BgmCore
 import Foundation
 
 /// Fetches 吐槽 (short comments) from the Bangumi subject comments HTML page.
@@ -162,7 +163,7 @@ public struct CommentsClient: Sendable {
     // MARK: - Private
 
     private func fetchHTML(url: URL) async throws -> String {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(url))
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("https://bgm.tv/", forHTTPHeaderField: "Referer")

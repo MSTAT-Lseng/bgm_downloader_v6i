@@ -38,9 +38,11 @@ the Logs group turns logging on or off.
   is supplied by the App target; the bundle defaults to `.main` and supplies
   `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
   `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
-- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:updateClient:)` —
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:miscActions:updateClient:)` —
   `updateClient` defaults to `AppUpdateClient()`, which points at
   `AppUpdateClient.defaultManifestURL`.
+- `SettingsViewController.MiscActions` — `onOpenURLRewrite` closure supplied by the App
+  target. The `杂项` group is omitted when no actions are provided.
 - `AppUpdateClient(manifestURL:session:userAgent:maxManifestBytes:)` and
   `checkForUpdate(currentVersion:currentBuild:) -> AppUpdateCheckResult`.
 - `AppUpdateManifest`, `AppVersion`, `AppUpdateCheckResult`, `AppUpdateError`.

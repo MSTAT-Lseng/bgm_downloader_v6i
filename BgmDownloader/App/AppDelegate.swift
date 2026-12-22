@@ -1,5 +1,7 @@
+import BgmCore
 import BgmLogger
 import BgmSourceModule
+import BgmURLRewrite
 import UIKit
 
 @main
@@ -11,6 +13,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         BgmLogger.prepareStorage()
+        URLRewriteCenter.install(URLRewriteStore.shared)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         Self.logger.i("Application launched (version=\(version), build=\(build))")

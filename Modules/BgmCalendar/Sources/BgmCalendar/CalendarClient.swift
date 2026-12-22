@@ -1,6 +1,7 @@
 // BgmCalendar
 // Network client for the daily broadcast endpoint (GET /calendar).
 
+import BgmCore
 import Foundation
 
 /// Reasons a calendar request can fail.
@@ -57,7 +58,7 @@ public struct CalendarClient: Sendable {
     public func fetchCalendar() async throws -> [CalendarDay] {
         let endpointURL = baseURL.appendingPathComponent("calendar")
         BgmCalendar.logger.v("Fetching broadcast calendar from \(endpointURL.absoluteString)")
-        var request = URLRequest(url: endpointURL)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(endpointURL))
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

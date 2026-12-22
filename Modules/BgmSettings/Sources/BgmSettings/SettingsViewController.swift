@@ -20,16 +20,46 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
+    /// Host-provided entry points for miscellaneous tools.
+    ///
+    /// `BgmSettings` deliberately does not depend on feature modules; the App target
+    /// wires these closures and leaves them `nil` when unavailable.
+    public struct MiscActions {
+        public let onOpenURLRewrite: () -> Void
+
+        public init(onOpenURLRewrite: @escaping () -> Void) {
+            self.onOpenURLRewrite = onOpenURLRewrite
+        }
+    }
+
     private enum Section: Int, CaseIterable {
         case about
         case importExport
+        case misc
         case logs
 
         var title: String {
             switch self {
             case .about: return "关于应用"
             case .importExport: return "导入导出"
+            case .misc: return "杂项"
             case .logs: return "日志"
+            }
+        }
+    }
+
+    private enum MiscRow: Int, CaseIterable {
+        case urlRewrite
+
+        var title: String {
+            switch self {
+            case .urlRewrite: return "URL 重写"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .urlRewrite: return "arrow.triangle.swap"
             }
         }
     }
@@ -91,8 +121,8 @@ public final class SettingsViewController: UITableViewController {
 
         var detail: String {
             switch self {
-            case .export: return "收藏与已安装的搜索源"
-            case .importData: return "压缩包、收藏、搜索源"
+            case .export: return "收藏、搜索源与 URL 重写规则"
+            case .importData: return "压缩包、收藏、搜索源、URL 重写"
             }
         }
 
@@ -112,14 +142,21 @@ public final class SettingsViewController: UITableViewController {
     private let currentBuild: Int?
     private let logStore: LogFileStore
     private let importExportActions: ImportExportActions?
+    private let miscActions: MiscActions?
     private let updateClient: AppUpdateClient
 
     /// `true` while an update check request is in flight.
     private var isCheckingUpdate = false
 
-    /// Sections actually shown; the import/export group appears only when the host supplies actions.
+    /// Sections actually shown; optional groups appear only when the host supplies actions.
     private var visibleSections: [Section] {
-        Section.allCases.filter { $0 != .importExport || importExportActions != nil }
+        Section.allCases.filter { section in
+            switch section {
+            case .importExport: return importExportActions != nil
+            case .misc: return miscActions != nil
+            case .about, .logs: return true
+            }
+        }
     }
 
     public init(
@@ -127,11 +164,13 @@ public final class SettingsViewController: UITableViewController {
         bundle: Bundle = .main,
         logStore: LogFileStore = .shared,
         importExportActions: ImportExportActions? = nil,
+        miscActions: MiscActions? = nil,
         updateClient: AppUpdateClient = AppUpdateClient()
     ) {
         self.officialWebsiteURL = officialWebsiteURL
         self.logStore = logStore
         self.importExportActions = importExportActions
+        self.miscActions = miscActions
         self.updateClient = updateClient
 
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -184,6 +223,7 @@ public final class SettingsViewController: UITableViewController {
         switch kind {
         case .about: return AboutRow.allCases.count
         case .importExport: return ImportExportRow.allCases.count
+        case .misc: return MiscRow.allCases.count
         case .logs: return LogsRow.allCases.count
         }
     }
@@ -280,6 +320,19 @@ public final class SettingsViewController: UITableViewController {
             cell.accessibilityTraits = .button
             cell.accessibilityHint = row == .export ? "生成压缩包并分享或保存" : "从文件选择导入"
 
+        case .misc:
+            guard let row = MiscRow(rawValue: indexPath.row) else { return cell }
+            content.text = row.title
+            content.image = UIImage(systemName: row.symbolName)
+            cell.contentConfiguration = content
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = row.title
+            cell.accessibilityValue = nil
+            cell.accessibilityTraits = .button
+            cell.accessibilityHint = "管理 URL 重写规则"
+
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
             let isLoggingEnabled = logStore.isLoggingEnabled
@@ -335,6 +388,8 @@ public final class SettingsViewController: UITableViewController {
             }
         case .importExport:
             return indexPath
+        case .misc:
+            return indexPath
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return nil }
             switch row {
@@ -388,6 +443,15 @@ public final class SettingsViewController: UITableViewController {
             case .importData:
                 Self.logger.i("Starting data import from Settings")
                 actions.onImport()
+            }
+
+        case .misc:
+            guard let row = MiscRow(rawValue: indexPath.row),
+                  let actions = miscActions else { return }
+            switch row {
+            case .urlRewrite:
+                Self.logger.i("Opening URL rewrite manager from Settings")
+                actions.onOpenURLRewrite()
             }
 
         case .logs:

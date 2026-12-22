@@ -1,3 +1,4 @@
+import BgmCore
 import CoreFoundation
 import Foundation
 
@@ -113,7 +114,7 @@ public final class URLSessionSourceHTTPTransport: SourceHTTPTransport, @unchecke
 
     public func send(_ spec: SourceHTTPRequestSpec) throws -> SourceHTTPResponseData {
         BgmSourceParser.logger.v("HTTP \(spec.method) \(spec.url.absoluteString)")
-        var request = URLRequest(url: spec.url, timeoutInterval: spec.timeoutInterval)
+        var request = URLRequest(url: URLRewriteCenter.rewrite(spec.url), timeoutInterval: spec.timeoutInterval)
         request.httpMethod = spec.method
         request.httpBody = spec.body
         for (key, value) in spec.headers {

@@ -2,6 +2,7 @@
 // Flat card rendering a single 吐槽: user, rating, status, time, text and likes.
 
 #if canImport(UIKit)
+import BgmCore
 import UIKit
 
 /// A small label that draws its text with padding, used for the status badge.
@@ -37,7 +38,7 @@ private final class CommentEmojiLoader {
         if let cached = cache.object(forKey: key) { return cached }
         guard let url = URL(string: "https://bgm.tv/img/smiles/tv/\(emojiID).gif") else { return nil }
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(from: URLRewriteCenter.rewrite(url))
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return nil
             }

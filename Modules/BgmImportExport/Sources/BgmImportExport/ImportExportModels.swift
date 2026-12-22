@@ -2,6 +2,7 @@
 // Archive layout constants, manifest models, and import result types.
 
 import BgmFavorite
+import BgmURLRewrite
 import Foundation
 
 /// Layout constants shared by the exporter and the importer.
@@ -16,10 +17,19 @@ public enum ImportExportFormat {
     public static let favoritesFileName = "favorites.json"
     /// Directory holding the exported search source packages.
     public static let sourcesDirectoryName = "sources"
+    /// Directory holding the exported URL rewrite rules.
+    public static let urlRewriteDirectoryName = "url-rewrite"
+    /// URL rewrite rules payload file name.
+    public static let urlRewriteFileName = "rules.json"
 
     /// Default archive path of the favorites payload.
     public static var defaultFavoritesPath: String {
         "\(favoritesDirectoryName)/\(favoritesFileName)"
+    }
+
+    /// Default archive path of the URL rewrite rules payload.
+    public static var defaultURLRewritePath: String {
+        "\(urlRewriteDirectoryName)/\(urlRewriteFileName)"
     }
 }
 
@@ -32,6 +42,8 @@ struct ImportExportManifest: Codable, Equatable {
     let favoritesFile: String?
     /// Exported search sources in their exported priority order.
     let sources: [ExportedSourceDescriptor]
+    /// Archive-relative path of the URL rewrite rules payload, or `nil` when nothing was exported.
+    let urlRewriteFile: String?
 
     private enum CodingKeys: String, CodingKey {
         case formatVersion = "format_version"
@@ -39,6 +51,7 @@ struct ImportExportManifest: Codable, Equatable {
         case exportedAt = "exported_at"
         case favoritesFile = "favorites_file"
         case sources
+        case urlRewriteFile = "url_rewrite_file"
     }
 
     init(
@@ -46,13 +59,15 @@ struct ImportExportManifest: Codable, Equatable {
         moduleVersion: String = BgmImportExport.version,
         exportedAt: Date,
         favoritesFile: String?,
-        sources: [ExportedSourceDescriptor]
+        sources: [ExportedSourceDescriptor],
+        urlRewriteFile: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.moduleVersion = moduleVersion
         self.exportedAt = exportedAt
         self.favoritesFile = favoritesFile
         self.sources = sources
+        self.urlRewriteFile = urlRewriteFile
     }
 }
 
@@ -86,6 +101,18 @@ public enum ImportExportPayloadKind: String, Equatable, Sendable {
     case favoritesFile
     /// A standalone search source `.zip` package.
     case searchSourceArchive
+    /// A standalone URL rewrite rules file.
+    case urlRewriteRulesFile
+}
+
+/// Outcome of importing the URL rewrite rules section.
+public enum URLRewriteImportOutcome: Equatable, Sendable {
+    /// The payload contained no URL rewrite rules section.
+    case notPresent
+    /// The URL rewrite rules were merged into the local store.
+    case imported(URLRewriteImportSummary)
+    /// The URL rewrite rules section could not be imported; the local rules are unchanged.
+    case failed(String)
 }
 
 /// Outcome of importing the favorites section.
@@ -138,26 +165,33 @@ public struct ImportExportResult: Equatable, Sendable {
     public let payloadKind: ImportExportPayloadKind
     public let favorites: FavoritesImportOutcome
     public let sources: [SourceImportOutcome]
+    public let urlRewrite: URLRewriteImportOutcome
 
     public init(
         payloadKind: ImportExportPayloadKind,
         favorites: FavoritesImportOutcome,
-        sources: [SourceImportOutcome]
+        sources: [SourceImportOutcome],
+        urlRewrite: URLRewriteImportOutcome = .notPresent
     ) {
         self.payloadKind = payloadKind
         self.favorites = favorites
         self.sources = sources
+        self.urlRewrite = urlRewrite
     }
 
     /// Whether any section or source failed to import.
     public var hasFailures: Bool {
         if case .failed = favorites { return true }
+        if case .failed = urlRewrite { return true }
         return sources.contains(where: \.isFailure)
     }
 
-    /// Whether the import changed local favorites or installed search sources.
+    /// Whether the import changed local favorites, installed search sources, or URL rewrite rules.
     public var didChangeContent: Bool {
         if case .imported(let summary) = favorites, !summary.isEmpty {
+            return true
+        }
+        if case .imported(let summary) = urlRewrite, summary.didChange {
             return true
         }
         return sources.contains {
@@ -200,6 +234,26 @@ public struct ImportExportResult: Equatable, Sendable {
             case .failed(let name, let message):
                 lines.append("搜索源“\(name)”导入失败：\(message)")
             }
+        }
+
+        switch urlRewrite {
+        case .notPresent:
+            break
+        case .imported(let summary):
+            if !summary.didChange && summary.skipped == 0 && summary.invalid == 0 {
+                lines.append("URL 重写：没有可导入的新内容")
+            } else {
+                var detail = "URL 重写：新增 \(summary.inserted) 条，更新 \(summary.updated) 条"
+                if summary.skipped > 0 {
+                    detail += "，跳过 \(summary.skipped) 条"
+                }
+                if summary.invalid > 0 {
+                    detail += "，无效 \(summary.invalid) 条"
+                }
+                lines.append(detail)
+            }
+        case .failed(let message):
+            lines.append("URL 重写导入失败：\(message)")
         }
 
         if lines.isEmpty {
