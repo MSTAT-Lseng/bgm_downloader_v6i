@@ -38,7 +38,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
     private var icons: [String: UIImage] = [:]
     private var iconTasks: [String: Task<Void, Never>] = [:]
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    private var browserToFlush: SourceBrowserViewController?
     private var sections: [Section] = []
     private var task: Task<Void, Never>?
     private var operationID = UUID()
@@ -377,11 +376,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
                 }
             }
             do {
-                if let browser = self.browserToFlush {
-                    await browser.flushCookies()
-                    try Task.checkCancellation()
-                    self.browserToFlush = nil
-                }
                 switch operation {
                 case .sources:
                     let records = try await self.store.listSources(onlyEnabled: true)
@@ -519,7 +513,6 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
             onOpenWebView(browser)
         } else {
             guard presentedViewController == nil else { return }
-            browserToFlush = browser
             let navigation = UINavigationController(rootViewController: browser)
             navigation.modalPresentationStyle = .fullScreen
             present(navigation, animated: true)

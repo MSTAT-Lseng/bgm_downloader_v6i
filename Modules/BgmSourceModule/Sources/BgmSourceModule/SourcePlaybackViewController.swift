@@ -28,7 +28,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private var retryOperation: Operation = .catalog
     private var task: Task<Void, Never>?
     private var operationID = UUID()
-    private var browserToFlush: SourceBrowserViewController?
     private var hasLeft = false
     private var episodeSizeCache: [String: CGSize] = [:]
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
@@ -382,11 +381,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                 }
             }
             do {
-                if let browser = self.browserToFlush {
-                    await browser.flushCookies()
-                    try Task.checkCancellation()
-                    self.browserToFlush = nil
-                }
                 switch operation {
                 case .catalog:
                     let outcome = try await self.session.fetchEpisodes(detailURL: self.item.detailURL)
@@ -472,7 +466,6 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         }
         let browser = SourceBrowserViewController(action: action, session: session, stage: stage)
         browser.title = title
-        browserToFlush = browser
         navigationController?.pushViewController(browser, animated: true)
     }
 

@@ -119,6 +119,9 @@ final class MainTabBarController: UITabBarController {
                     URLRewriteListViewController(store: .shared),
                     animated: true
                 )
+            },
+            onClearWebViewCache: {
+                try await SourceWebViewDataStore.shared.clearAllData()
             }
         )
         let settingsViewController = SettingsViewController(

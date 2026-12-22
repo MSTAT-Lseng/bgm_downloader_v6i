@@ -25,10 +25,15 @@ public final class SettingsViewController: UITableViewController {
     /// `BgmSettings` deliberately does not depend on feature modules; the App target
     /// wires these closures and leaves them `nil` when unavailable.
     public struct MiscActions {
-        public let onOpenURLRewrite: () -> Void
+        public let onOpenURLRewrite: (() -> Void)?
+        public let onClearWebViewCache: (() async throws -> Void)?
 
-        public init(onOpenURLRewrite: @escaping () -> Void) {
+        public init(
+            onOpenURLRewrite: (() -> Void)? = nil,
+            onClearWebViewCache: (() async throws -> Void)? = nil
+        ) {
             self.onOpenURLRewrite = onOpenURLRewrite
+            self.onClearWebViewCache = onClearWebViewCache
         }
     }
 
@@ -51,11 +56,13 @@ public final class SettingsViewController: UITableViewController {
     private enum MiscRow: Int, CaseIterable {
         case urlRewrite
         case autoCheckUpdate
+        case clearWebViewCache
 
         var title: String {
             switch self {
             case .urlRewrite: return "URL 重写"
             case .autoCheckUpdate: return "自动检查更新"
+            case .clearWebViewCache: return "清理 WebView 缓存"
             }
         }
 
@@ -63,6 +70,7 @@ public final class SettingsViewController: UITableViewController {
             switch self {
             case .urlRewrite: return "arrow.triangle.swap"
             case .autoCheckUpdate: return "arrow.down.circle"
+            case .clearWebViewCache: return "trash"
             }
         }
     }
@@ -151,6 +159,8 @@ public final class SettingsViewController: UITableViewController {
 
     /// `true` while an update check request is in flight.
     private var isCheckingUpdate = false
+    /// `true` while global WebView cache cleanup is in flight.
+    private var isClearingWebViewCache = false
 
     /// Sections actually shown; optional groups appear only when the host supplies actions.
     private var visibleSections: [Section] {
@@ -163,12 +173,13 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
-    /// Rows actually shown in the `杂项` group; `URL 重写` needs host-supplied actions.
+    /// Rows actually shown in the `杂项` group; host-supplied actions toggle their rows.
     private var visibleMiscRows: [MiscRow] {
         MiscRow.allCases.filter { row in
             switch row {
-            case .urlRewrite: return miscActions != nil
+            case .urlRewrite: return miscActions?.onOpenURLRewrite != nil
             case .autoCheckUpdate: return true
+            case .clearWebViewCache: return miscActions?.onClearWebViewCache != nil
             }
         }
     }
@@ -368,6 +379,16 @@ public final class SettingsViewController: UITableViewController {
                     for: .valueChanged
                 )
                 cell.accessoryView = toggle
+            case .clearWebViewCache:
+                content.secondaryText = isClearingWebViewCache ? "正在清理…" : nil
+                cell.contentConfiguration = content
+                cell.accessoryType = .none
+                cell.selectionStyle = isClearingWebViewCache ? .none : .default
+                cell.isAccessibilityElement = true
+                cell.accessibilityLabel = row.title
+                cell.accessibilityValue = content.secondaryText
+                cell.accessibilityTraits = isClearingWebViewCache ? [.button, .notEnabled] : .button
+                cell.accessibilityHint = "清理全局 WebView 缓存与网页存储数据"
             }
 
         case .logs:
@@ -433,6 +454,8 @@ public final class SettingsViewController: UITableViewController {
                 return indexPath
             case .autoCheckUpdate:
                 return nil
+            case .clearWebViewCache:
+                return isClearingWebViewCache ? nil : indexPath
             }
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return nil }
@@ -494,11 +517,13 @@ public final class SettingsViewController: UITableViewController {
             let row = visibleMiscRows[indexPath.row]
             switch row {
             case .urlRewrite:
-                guard let actions = miscActions else { return }
+                guard let onOpenURLRewrite = miscActions?.onOpenURLRewrite else { return }
                 Self.logger.i("Opening URL rewrite manager from Settings")
-                actions.onOpenURLRewrite()
+                onOpenURLRewrite()
             case .autoCheckUpdate:
                 break
+            case .clearWebViewCache:
+                confirmClearWebViewCache(from: indexPath)
             }
 
         case .logs:
@@ -581,6 +606,67 @@ public final class SettingsViewController: UITableViewController {
               let aboutIndex = visibleSections.firstIndex(of: .about),
               let rowIndex = AboutRow.allCases.firstIndex(of: .updates) else { return }
         tableView.reloadRows(at: [IndexPath(row: rowIndex, section: aboutIndex)], with: .none)
+    }
+
+    // MARK: - WebView cache cleanup
+
+    private func confirmClearWebViewCache(from indexPath: IndexPath) {
+        guard !isClearingWebViewCache,
+              miscActions?.onClearWebViewCache != nil,
+              presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: "清理 WebView 缓存",
+            message: "确定要清理全局 WebView 缓存吗？将清除网页 Cookie、登录状态及本地存储，不影响应用内其他数据。",
+            preferredStyle: .actionSheet
+        )
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "清理", style: .destructive) { [weak self] _ in
+            self?.performClearWebViewCache()
+        })
+        if let popover = alert.popoverPresentationController {
+            popover.sourceView = tableView
+            popover.sourceRect = tableView.rectForRow(at: indexPath)
+        }
+        present(alert, animated: true)
+    }
+
+    private func performClearWebViewCache() {
+        guard !isClearingWebViewCache,
+              let onClear = miscActions?.onClearWebViewCache else { return }
+        isClearingWebViewCache = true
+        reloadClearWebViewCacheRow()
+
+        Task { @MainActor [weak self] in
+            let failure: Error?
+            do {
+                try await onClear()
+                failure = nil
+            } catch {
+                failure = error
+            }
+
+            guard let self else { return }
+            self.isClearingWebViewCache = false
+            self.reloadClearWebViewCacheRow()
+            if let failure {
+                Self.logger.e("Failed to clear global WebView cache from Settings", error: failure)
+                if self.viewIfLoaded?.window != nil, self.presentedViewController == nil {
+                    self.presentUpdateAlert(title: "清理失败", message: failure.localizedDescription)
+                }
+            } else {
+                Self.logger.i("Cleared global WebView cache from Settings")
+                if self.viewIfLoaded?.window != nil, self.presentedViewController == nil {
+                    self.presentUpdateAlert(title: "已清理", message: "全局 WebView 缓存已清理。")
+                }
+            }
+        }
+    }
+
+    private func reloadClearWebViewCacheRow() {
+        guard viewIfLoaded != nil,
+              let miscIndex = visibleSections.firstIndex(of: .misc),
+              let rowIndex = visibleMiscRows.firstIndex(of: .clearWebViewCache) else { return }
+        tableView.reloadRows(at: [IndexPath(row: rowIndex, section: miscIndex)], with: .none)
     }
 
     @objc private func handleAutoCheckSwitchChanged(_ sender: UISwitch) {
