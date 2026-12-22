@@ -1,57 +1,117 @@
-# 番剧下载
+<p align="center">
+  <img src="icon.png" alt="番剧下载图标" width="96" height="96" />
+</p>
 
-从零开始的原生 iOS 看番/下载工具工程。
+<h1 align="center">番剧下载 iOS 端</h1>
 
-## 基本信息
+<p align="center">
+  原生 iOS 番剧信息浏览与插件化看番工具，基于 Swift + UIKit 开发。
+</p>
 
-- 包名（Bundle ID）：`m20.bgm.downloader.v5`
-- 项目名称：番剧下载
-- 最低系统：iOS 15
-- 技术栈：Swift + UIKit
-- 工程文件：`BgmDownloader.xcodeproj`
+<p align="center">
+  iOS 15.0+ · Swift / UIKit · GPL-3.0 · <a href="https://mstat.top/bgm_downloader/">官方网站</a>
+</p>
 
-## 当前状态
+## 应用截图
 
-工程骨架与底部四个主标签页（日历、收藏、搜索源、设置）均已就位；番剧日历、番剧详情（含吐槽）、番剧收藏、搜索源解析器、搜索源管理与设置模块均已实现，搜索番剧模块仍为待实现状态。
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/Screenshots/1_calendar.PNG" alt="番剧日历" width="260" /><br />
+      <sub>番剧日历</sub>
+    </td>
+    <td align="center">
+      <img src="docs/Screenshots/2_favorite.PNG" alt="番剧收藏" width="260" /><br />
+      <sub>番剧收藏</sub>
+    </td>
+    <td align="center">
+      <img src="docs/Screenshots/3_source.PNG" alt="搜索源管理" width="260" /><br />
+      <sub>搜索源管理</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="docs/Screenshots/4_detail.PNG" alt="番剧详情与吐槽" width="260" /><br />
+      <sub>番剧详情与吐槽</sub>
+    </td>
+    <td align="center">
+      <img src="docs/Screenshots/5_search.PNG" alt="番剧搜索" width="260" /><br />
+      <sub>番剧搜索</sub>
+    </td>
+    <td align="center">
+      <img src="docs/Screenshots/6_play.PNG" alt="播放与选集" width="260" /><br />
+      <sub>播放与选集</sub>
+    </td>
+  </tr>
+</table>
 
-## 功能模块（规划）
+## 软件介绍
 
-| 模块 | 说明 | 状态 |
-| --- | --- | --- |
-| 番剧日历 | 按日期查看番剧更新 | 已实现（数据层 + 界面，已接入日历标签页） |
-| 番剧详情 | 展示番剧详情与标签 | 已实现（数据层 + 界面，由日历条目进入） |
-| 搜索番剧 | 搜索番剧信息 | 待实现 |
-| 番剧收藏 | 收藏/管理番剧（本地持久化） | 已实现（本地存储 + 界面，已接入收藏标签页） |
-| 搜索源解析器 | 解析并运行 ZIP/YAML/JS 搜索源模块 | 核心解析引擎与 Cookie 验证视图已实现 |
-| 搜索源模块 | 管理搜索数据源（导入、排序、启停、更新、卸载） | 已实现（本地存储 + 远程更新 + 界面，已接入源标签页） |
-| 设置功能 | 应用版本、检查更新、官方网站 | 已实现（手动检查更新 + 启动自动检查开关，已接入线上更新配置） |
-| 导入导出 | 收藏、搜索源与 URL 重写规则的导入导出 | 已实现（压缩包导出/导入，已接入设置页） |
-| URL 重写 | 非 WebView 请求 URL 正则重写与规则管理 | 已实现（规则存储 + 管理界面，已接入设置页杂项分组） |
-| BgmCore | 公共基础代码（URL 重写钩子等） | 基础 API 已实现 |
-| 日志模块 | 日志级别与控制台输出 | 基础 API 已实现 |
+**番剧下载**是一个用纯原生 UIKit 写的 iOS 看番工具。软件本身不包含任何影视资源，只负责提供番剧信息浏览、本地收藏管理以及一套可扩展的搜索源解析与播放框架。
 
-## 目录结构
+主要功能：
 
-```
-BgmDownloader.xcodeproj/   Xcode 工程
-BgmDownloader/App/         应用入口与根界面（AppDelegate / SceneDelegate / 根 TabBar）
-BgmDownloader/Resources/   资源目录（AppIcon）
-Modules/                   各功能模块（本地 Swift Package，彼此独立）
-ServerConfig/              需推送到远端服务器的配置文件示例（应用更新配置）
-docs/                      英文设计与模块说明文档
-Scripts/                   辅助脚本（暂空）
-AGENTS.md                  AI 协作规则（保持简洁）
-```
+- **番剧日历与搜索**：接入 Bangumi（番组计划）数据，按星期查看每日新番放送，支持关键词搜索条目。
+- **详情与吐槽**：查看番剧简介、标签、评分以及 Bangumi 吐槽区。
+- **本地收藏**：支持记录收藏状态、个人评分和备注，全部保存在本地，不需要登录账号。
+- **插件化搜索源**：通过导入 `.zip` 格式的搜索源模块来扩展看番来源，支持排序、启停、在线检查更新以及签名校验。
+- **内置播放器**：集成基于 FFmpeg 的 FSPlayer，支持横竖屏切换、画中画（PiP）、倍速播放、长按二倍速快进，以及手势滑动调节亮度、音量和进度。
+- **辅助工具**：提供收藏/搜索源/URL 重写规则的打包导入导出、非 WebView 请求的正则 URL 重写、本地运行日志查看与导出，以及 WebView 缓存清理。
 
-各模块的详细说明见 `docs/` 目录。
+## 二次开发注意事项
 
-## 开发约定
+如果你想自己编译、魔改或者基于这个工程做二次开发，下面几件事建议提前留意：
 
-1. 像搭积木一样逐模块推进，模块之间保持独立。
-2. 不擅自添加需求之外的功能；不确定就先问。
-3. 除界面文案和本 README 外，代码注释与文档按 AGENTS.md 约定书写。
-4. 默认只做语法级校验；编译、运行、测试需要明确同意。
+1. **环境与依赖**
+   - 工程文件为 `BgmDownloader.xcodeproj`，最低部署目标为 **iOS 15.0**。
+   - 不使用 CocoaPods，所有第三方库都通过 Swift Package Manager 管理。首次用 Xcode 打开工程时，需要等待 SPM 拉取 `SwiftSoup`、`ZIPFoundation`（`0.9.19`）和 `FSPlayer`（`debugly/fsplayer-spm` `1.1.5-beta-5`）。
 
-## 图标
+2. **项目结构与模块边界**
+   - 业务代码全部拆在 `Modules/` 目录下，作为本地 Swift Package 独立维护（包含日历、详情、吐槽、搜索、收藏、搜索源解析器、搜索源管理、设置、导入导出、URL 重写、日志、首次引导等模块），App 主工程只负责组装页面和注入回调。
+   - 详细架构与模块依赖关系可以看 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，各模块也有对应的说明文档放在 `docs/` 下。
+   - 如果你打算配合 AI 编程工具修改代码，根目录的 [`AGENTS.md`](AGENTS.md) 里写了模块边界和编码约定（例如 UI 文案用中文、代码注释和模块文档用英文等），可以直接让工具参考。
 
-根目录 `icon.png` 为原始图标（192×192）；已据此生成 1024×1024 的 AppIcon 资源并配置到工程中。若有高清原图，直接替换 `BgmDownloader/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png` 即可。
+3. **自行分发前需要修改的配置**
+   - **Bundle ID**：默认包名为 `m20.bgm.downloader.v5`，真机调试或自签打包前请改成你自己的 Bundle ID 和签名团队。
+   - **官网与更新检查**：设置页中的官网链接以及应用更新检查接口（`AppUpdateClient.defaultManifestURL`）目前指向原作者服务器；如果自己维护分支，记得改掉对应地址。更新配置格式参考 [`ServerConfig/app-update.json.example`](ServerConfig/app-update.json.example)。
+   - **推荐模块列表**：首次启动引导和“安装推荐模块”默认从远端拉取 `preset_list.json`（定义在 `BgmOnboarding` 模块），需要独立维护模块源的话可以替换该地址。
+   - **应用图标**：根目录 `icon.png` 是原始图标，工程内的 AppIcon 资源位于 `BgmDownloader/Resources/Assets.xcassets/AppIcon.appiconset/`。
+
+4. **FSPlayer 协议提醒**
+   - 播放内核使用的 `FSPlayer` 采用 **LGPL-2.1-or-later** 协议，且内部静态链接了 FFmpeg。如果你准备对外分发打包好的应用，请务必先阅读 [`docs/FSPlayerIntegration.md`](docs/FSPlayerIntegration.md) 中的协议说明并做好合规检查。
+
+## 搜索源模块开发
+
+搜索源模块是一个 `.zip` 压缩包，核心文件就两个：
+
+- `manifest.yaml`：声明模块名称、包名、版本号、更新地址、请求模板以及支持的能力。
+- `script.js`（可选）：运行在 `JavaScriptCore` 沙箱里的解析脚本，引擎内置了基于 `SwiftSoup` 的 HTML DOM 解析（`html`）、网络请求（`http`）、按模块隔离的持久化存储（`storage` / `cookies`）以及常用编解码与哈希工具（`codec`）。
+
+模块能力采用**三级渐进式回退**设计（搜索 → 选集 → 视频流解析）。每一级都可以按站点情况自由决定是写原生 JS 解析，还是直接交给内置 WebView 加载网页；WebView 模式下还可以挂接独立的 `.js` 文件用来去广告或美化页面。如果目标站有反爬或人机验证，也可以通过配置 `requiresCookieVerification` 唤起验证网页，拿到 Cookie 后再继续原生解析。
+
+### 推荐方式：许愿式编程
+
+不用从头啃完整个规范，直接把项目里的开发文档发给常用的 AI 工具（如 Claude、ChatGPT、Gemini 等）来生成模块是最省事的：
+
+1. 将 [`docs/SOURCE_MODULE_DEVELOPER_GUIDE.md`](docs/SOURCE_MODULE_DEVELOPER_GUIDE.md)（或中文版 [`docs/SOURCE_MODULE_DEVELOPER_GUIDE.zh-CN.md`](docs/SOURCE_MODULE_DEVELOPER_GUIDE.zh-CN.md)）作为上下文发给 AI。
+2. 把目标网站的搜索页、详情页、播放页的网页源码（或抓包接口结构）贴给 AI，告诉它你希望做到哪一级（比如只做 WebView 去广告，或者三段全原生解析）。
+3. 让 AI 按文档规范生成 `manifest.yaml` 和 `script.js`，打包成 `.zip` 后直接导入 App 测试。
+
+**调试小提示**：脚本里可以直接用 `console.log` / `console.error` 输出调试信息，运行后在 App 的 **设置 → 查看日志** 中筛选 `BgmSourceParser` 模块就能看到完整日志和报错堆栈，发回给 AI 修 Bug 非常方便。
+
+如果想手动编写或给模块加 Ed25519 防篡改签名、配置远端自动更新，文档第 6、7 节有完整示例和打包脚本。
+
+## 鸣谢
+
+- [Bangumi (番组计划)](https://bgm.tv/) — 提供番剧日历、搜索、条目详情与吐槽数据
+- [FSPlayer](https://github.com/debugly/fsplayer) — 视频播放引擎
+- [SwiftSoup](https://github.com/scinfu/SwiftSoup) — HTML 解析库
+- [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) — ZIP 归档处理
+
+## 免责声明
+
+本项目仅用于技术学习与交流，应用本身不提供、不存储、不分发任何视频或版权内容。搜索源模块由用户自行编写或从第三方获取，使用本软件及第三方模块所产生的一切后果与法律责任均由使用者自行承担。
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0](LICENSE) 协议开源。
