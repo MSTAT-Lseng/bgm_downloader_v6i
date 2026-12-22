@@ -1,0 +1,73 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Print Xcode version
+        run: xcodebuild -version
+
+      - name: Archive unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project BgmDownloader.xcodeproj \
+            -scheme BgmDownloader \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "${RUNNER_TEMP}/BgmDownloader.xcarchive" \
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP_PATH="${RUNNER_TEMP}/BgmDownloader.xcarchive/Products/Applications/BgmDownloader.app"
+          if [ ! -d "${APP_PATH}" ]; then
+            echo "Expected app bundle not found at ${APP_PATH}" >&2
+            exit 1
+          fi
+
+          # Strip leftover code signatures from embedded binary frameworks.
+          find "${APP_PATH}" -name "_CodeSignature" -type d -exec rm -rf {} +
+
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP_PATH}/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${APP_PATH}/Info.plist")"
+          IPA_NAME="BgmDownloader-${VERSION}-${BUILD}-unsigned.ipa"
+          IPA_PATH="${RUNNER_TEMP}/${IPA_NAME}"
+          STAGING_DIR="${RUNNER_TEMP}/ipa-staging"
+
+          rm -rf "${STAGING_DIR}" "${IPA_PATH}"
+          mkdir -p "${STAGING_DIR}/Payload"
+          cp -R "${APP_PATH}" "${STAGING_DIR}/Payload/"
+
+          (cd "${STAGING_DIR}" && zip -r -y -q "${IPA_PATH}" Payload)
+
+          echo "ipa_name=${IPA_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "ipa_path=${IPA_PATH}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${IPA_PATH}"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.ipa_path }}
+          archive: false
+          if-no-files-found: error
