@@ -24,6 +24,24 @@ public struct URLRewriteBuiltInRule: Sendable, Equatable {
 }
 
 public enum URLRewriteBuiltInRules {
-    // TODO: Add built-in rules when provided.
-    public static let all: [URLRewriteBuiltInRule] = []
+    public static let all: [URLRewriteBuiltInRule] = [
+        URLRewriteBuiltInRule(
+            name: "GitHub CDN",
+            originalURLPattern: #"^(https://github\.com/.+)$"#,
+            replacementURL: "https://gh-proxy.org/$1",
+            version: 1
+        ),
+        URLRewriteBuiltInRule(
+            name: "GitHub RAW CDN",
+            originalURLPattern: #"^(https://raw.githubusercontent.com/.+)$"#,
+            replacementURL: "https://gh-proxy.org/$1",
+            version: 1
+        ),
+        URLRewriteBuiltInRule(
+            name: "Bangumi API CDN",
+            originalURLPattern: #"^https://api\.bgm\.tv(/.*)?$"#,
+            replacementURL: "https://bgmapi.anibt.net$1",
+            version: 1
+        )
+    ]
 }
