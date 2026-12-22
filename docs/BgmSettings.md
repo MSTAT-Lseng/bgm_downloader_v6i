@@ -3,14 +3,16 @@
 ## Status
 
 Basic information page implemented and connected to the settings tab. Manual
-app-update checking is implemented against the published manifest endpoint.
+app-update checking is implemented against the published manifest endpoint, and
+an opt-in launch-time check is available through the `杂项` group.
 
 ## Responsibility
 
 Displays the installed app version and build number, a manual "检查更新" row,
-an official website link, an import/export group, and a Logs group to view/export
-application logs and configure their maximum age in hours. A switch at the top of
-the Logs group turns logging on or off.
+an official website link, an import/export group, a `杂项` group holding the
+"自动检查更新" switch, and a Logs group to view/export application logs and
+configure their maximum age in hours. A switch at the top of the Logs group turns
+logging on or off.
 
 ## Structure
 
@@ -23,6 +25,12 @@ the Logs group turns logging on or off.
     the `AppUpdateManifest` JSON model, and `compareAppUpdate(manifest:currentVersion:currentBuild:)`.
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateClient.swift` — `AppUpdateClient`
     (manifest fetch) and `AppUpdateError`.
+  - `Modules/BgmSettings/Sources/BgmSettings/AppUpdatePreferences.swift` — `AppUpdatePreferences`,
+    the `UserDefaults`-backed "自动检查更新" flag (`BgmSettings.autoCheckUpdate`, default `true`).
+  - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateAlert.swift` — `AppUpdateAlert`, the shared
+    alert builders used by both the manual and the launch-time check.
+  - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateAutoChecker.swift` — `AppUpdateAutoChecker`,
+    the launch-time check.
 - `Modules/BgmSettings/Tests/BgmSettingsTests/` — placeholder tests.
 - `ServerConfig/app-update.json.example` — sample remote manifest published on the update server.
 
@@ -38,14 +46,18 @@ the Logs group turns logging on or off.
   is supplied by the App target; the bundle defaults to `.main` and supplies
   `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
   `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
-- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:miscActions:updateClient:)` —
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:miscActions:updateClient:updatePreferences:)` —
   `updateClient` defaults to `AppUpdateClient()`, which points at
-  `AppUpdateClient.defaultManifestURL`.
+  `AppUpdateClient.defaultManifestURL`; `updatePreferences` defaults to `AppUpdatePreferences.shared`.
 - `SettingsViewController.MiscActions` — `onOpenURLRewrite` closure supplied by the App
-  target. The `杂项` group is omitted when no actions are provided.
+  target. The `URL 重写` row is omitted when no actions are provided; the `杂项` group itself
+  disappears only when it has no visible rows.
 - `AppUpdateClient(manifestURL:session:userAgent:maxManifestBytes:)` and
   `checkForUpdate(currentVersion:currentBuild:) -> AppUpdateCheckResult`.
 - `AppUpdateManifest`, `AppVersion`, `AppUpdateCheckResult`, `AppUpdateError`.
+- `AppUpdatePreferences(defaults:)` with `isAutoCheckEnabled` / `setAutoCheckEnabled(_:)`.
+- `AppUpdateAutoChecker(preferences:client:bundle:)` and
+  `checkOnLaunch(presenter:) -> Task<Void, Never>?`, which returns `nil` when the switch is off.
 - `SettingsViewController.ImportExportActions` — `onExport` / `onImport` closures supplied by
   the App target. The group is omitted entirely when no actions are provided, so this module
   keeps its existing dependency set.
@@ -55,13 +67,19 @@ the Logs group turns logging on or off.
 - The App target supplies `https://mstat.top/bgm_downloader/` as the official
   website. Selecting its row opens the system browser; an open failure displays
   a localized alert.
-- Update checking is manual only: nothing runs at launch. Tapping "检查更新" requests
+- Tapping "检查更新" requests
   the manifest, shows "正在检查…" on the row while the request is in flight (the row is
   not selectable during that time), and then presents an alert. Up to date shows
   "已是最新版本"; a newer build shows the changelog plus "稍后" / "立即更新", where
   "立即更新" opens `downloadURL` in the system browser. Failures show "检查更新失败"
   with the error description. An update is reported when the remote `version` is newer,
   or when the versions are equal and the remote `build` is greater than the installed one.
+- The `杂项` group holds the "自动检查更新" switch, which defaults to on. While it is on, the
+  app checks once on every launch: `SceneDelegate` calls
+  `AppUpdateAutoChecker.checkOnLaunch(presenter:)` with the root view controller. Only a newer
+  build is surfaced, using the same "发现新版本" alert as the manual check; an up-to-date
+  result, a failure, and a missing presenter all stay silent. Nothing runs at launch while
+  the switch is off.
 - The endpoint is `https://mstat.top/bgm_downloader/update_v6/ios.json`
   (`AppUpdateClient.defaultManifestURL`), served from
   `/var/www/html/bgm_downloader/update_v6/ios.json` on the `mstat.top` host.

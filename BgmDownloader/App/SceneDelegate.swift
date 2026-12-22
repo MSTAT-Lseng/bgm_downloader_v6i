@@ -1,10 +1,13 @@
 import BgmLogger
+import BgmSettings
 import UIKit
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private static let logger = BgmLogger.module("App")
 
     var window: UIWindow?
+    private let updateAutoChecker = AppUpdateAutoChecker()
+    private var launchUpdateCheckTask: Task<Void, Never>?
 
     func scene(
         _ scene: UIScene,
@@ -20,5 +23,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         window.makeKeyAndVisible()
         Self.logger.v("Main window scene connected and made key")
+
+        if let rootViewController = window.rootViewController {
+            launchUpdateCheckTask = updateAutoChecker.checkOnLaunch(presenter: rootViewController)
+        }
     }
 }

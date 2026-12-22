@@ -50,16 +50,19 @@ public final class SettingsViewController: UITableViewController {
 
     private enum MiscRow: Int, CaseIterable {
         case urlRewrite
+        case autoCheckUpdate
 
         var title: String {
             switch self {
             case .urlRewrite: return "URL 重写"
+            case .autoCheckUpdate: return "自动检查更新"
             }
         }
 
         var symbolName: String {
             switch self {
             case .urlRewrite: return "arrow.triangle.swap"
+            case .autoCheckUpdate: return "arrow.down.circle"
             }
         }
     }
@@ -121,8 +124,8 @@ public final class SettingsViewController: UITableViewController {
 
         var detail: String {
             switch self {
-            case .export: return "收藏、搜索源与 URL 重写规则"
-            case .importData: return "压缩包、收藏、搜索源、URL 重写"
+            case .export: return "个人配置和搜索源模块"
+            case .importData: return "恢复导出的压缩包"
             }
         }
 
@@ -144,6 +147,7 @@ public final class SettingsViewController: UITableViewController {
     private let importExportActions: ImportExportActions?
     private let miscActions: MiscActions?
     private let updateClient: AppUpdateClient
+    private let updatePreferences: AppUpdatePreferences
 
     /// `true` while an update check request is in flight.
     private var isCheckingUpdate = false
@@ -153,8 +157,18 @@ public final class SettingsViewController: UITableViewController {
         Section.allCases.filter { section in
             switch section {
             case .importExport: return importExportActions != nil
-            case .misc: return miscActions != nil
+            case .misc: return !visibleMiscRows.isEmpty
             case .about, .logs: return true
+            }
+        }
+    }
+
+    /// Rows actually shown in the `杂项` group; `URL 重写` needs host-supplied actions.
+    private var visibleMiscRows: [MiscRow] {
+        MiscRow.allCases.filter { row in
+            switch row {
+            case .urlRewrite: return miscActions != nil
+            case .autoCheckUpdate: return true
             }
         }
     }
@@ -165,19 +179,20 @@ public final class SettingsViewController: UITableViewController {
         logStore: LogFileStore = .shared,
         importExportActions: ImportExportActions? = nil,
         miscActions: MiscActions? = nil,
-        updateClient: AppUpdateClient = AppUpdateClient()
+        updateClient: AppUpdateClient = AppUpdateClient(),
+        updatePreferences: AppUpdatePreferences = .shared
     ) {
         self.officialWebsiteURL = officialWebsiteURL
         self.logStore = logStore
         self.importExportActions = importExportActions
         self.miscActions = miscActions
         self.updateClient = updateClient
+        self.updatePreferences = updatePreferences
 
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let build = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
-            ?? (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? NSNumber)?.stringValue
+        let version = InstalledAppVersion.versionString(in: bundle)
+        let build = InstalledAppVersion.buildString(in: bundle)
         currentVersion = version
-        currentBuild = build.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        currentBuild = InstalledAppVersion.buildNumber(in: bundle)
         switch (version, build) {
         case let (version?, build?):
             versionDescription = "\(version)（\(build)）"
@@ -223,7 +238,7 @@ public final class SettingsViewController: UITableViewController {
         switch kind {
         case .about: return AboutRow.allCases.count
         case .importExport: return ImportExportRow.allCases.count
-        case .misc: return MiscRow.allCases.count
+        case .misc: return visibleMiscRows.count
         case .logs: return LogsRow.allCases.count
         }
     }
@@ -263,6 +278,8 @@ public final class SettingsViewController: UITableViewController {
             }
             return cell
         }()
+        // Cells are shared across sections, so drop any accessory left by a previous row.
+        cell.accessoryView = nil
         let section = sectionKind
 
         var content = cell.defaultContentConfiguration()
@@ -321,17 +338,37 @@ public final class SettingsViewController: UITableViewController {
             cell.accessibilityHint = row == .export ? "生成压缩包并分享或保存" : "从文件选择导入"
 
         case .misc:
-            guard let row = MiscRow(rawValue: indexPath.row) else { return cell }
+            guard visibleMiscRows.indices.contains(indexPath.row) else { return cell }
+            let row = visibleMiscRows[indexPath.row]
             content.text = row.title
             content.image = UIImage(systemName: row.symbolName)
             cell.contentConfiguration = content
-            cell.accessoryType = .disclosureIndicator
-            cell.selectionStyle = .default
-            cell.isAccessibilityElement = true
-            cell.accessibilityLabel = row.title
-            cell.accessibilityValue = nil
-            cell.accessibilityTraits = .button
-            cell.accessibilityHint = "管理 URL 重写规则"
+
+            switch row {
+            case .urlRewrite:
+                cell.accessoryType = .disclosureIndicator
+                cell.selectionStyle = .default
+                cell.isAccessibilityElement = true
+                cell.accessibilityLabel = row.title
+                cell.accessibilityValue = nil
+                cell.accessibilityTraits = .button
+                cell.accessibilityHint = "管理 URL 重写规则"
+            case .autoCheckUpdate:
+                cell.accessoryType = .none
+                cell.selectionStyle = .none
+                cell.isAccessibilityElement = false
+
+                let toggle = UISwitch()
+                toggle.isOn = updatePreferences.isAutoCheckEnabled
+                toggle.accessibilityLabel = row.title
+                toggle.accessibilityHint = "开启后每次启动检查一次更新"
+                toggle.addTarget(
+                    self,
+                    action: #selector(handleAutoCheckSwitchChanged(_:)),
+                    for: .valueChanged
+                )
+                cell.accessoryView = toggle
+            }
 
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return cell }
@@ -389,7 +426,14 @@ public final class SettingsViewController: UITableViewController {
         case .importExport:
             return indexPath
         case .misc:
-            return indexPath
+            guard visibleMiscRows.indices.contains(indexPath.row) else { return nil }
+            let row = visibleMiscRows[indexPath.row]
+            switch row {
+            case .urlRewrite:
+                return indexPath
+            case .autoCheckUpdate:
+                return nil
+            }
         case .logs:
             guard let row = LogsRow(rawValue: indexPath.row) else { return nil }
             switch row {
@@ -446,12 +490,15 @@ public final class SettingsViewController: UITableViewController {
             }
 
         case .misc:
-            guard let row = MiscRow(rawValue: indexPath.row),
-                  let actions = miscActions else { return }
+            guard visibleMiscRows.indices.contains(indexPath.row) else { return }
+            let row = visibleMiscRows[indexPath.row]
             switch row {
             case .urlRewrite:
+                guard let actions = miscActions else { return }
                 Self.logger.i("Opening URL rewrite manager from Settings")
                 actions.onOpenURLRewrite()
+            case .autoCheckUpdate:
+                break
             }
 
         case .logs:
@@ -512,7 +559,7 @@ public final class SettingsViewController: UITableViewController {
                     message: "当前版本 \(self.versionDescription)，服务器最新版本 \(manifest.version)。"
                 )
             case .success(.updateAvailable(let manifest)):
-                self.presentUpdateAvailable(manifest)
+                self.present(AppUpdateAlert.updateAvailable(manifest, presenter: self), animated: true)
             case .failure(let error):
                 Self.logger.e("App update check failed", error: error)
                 self.presentUpdateAlert(
@@ -524,42 +571,9 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
-    private func presentUpdateAvailable(_ manifest: AppUpdateManifest) {
-        let message = Self.updateMessage(for: manifest)
-        let alert = UIAlertController(title: "发现新版本 \(manifest.version)", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "稍后", style: .cancel))
-        alert.addAction(UIAlertAction(title: "立即更新", style: .default) { [weak self] _ in
-            guard let self else { return }
-            Self.logger.i("Opening update download URL: \(manifest.downloadURL.absoluteString)")
-            UIApplication.shared.open(manifest.downloadURL, options: [:]) { [weak self] success in
-                guard !success, let self,
-                      self.viewIfLoaded?.window != nil,
-                      self.presentedViewController == nil else { return }
-                self.presentUpdateAlert(title: "无法打开下载链接", message: "请稍后重试。")
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private static func updateMessage(for manifest: AppUpdateManifest) -> String {
-        var lines: [String] = []
-        if let notes = manifest.releaseNotes, !notes.isEmpty {
-            lines.append(notes)
-        }
-        if let build = manifest.build {
-            lines.append("新版本构建号：\(build)")
-        }
-        if lines.isEmpty {
-            lines.append("服务器上发布了新版本，是否前往下载？")
-        }
-        return lines.joined(separator: "\n\n")
-    }
-
     private func presentUpdateAlert(title: String, message: String) {
         guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default))
-        present(alert, animated: true)
+        present(AppUpdateAlert.simple(title: title, message: message), animated: true)
     }
 
     private func reloadUpdatesRow() {
@@ -567,6 +581,11 @@ public final class SettingsViewController: UITableViewController {
               let aboutIndex = visibleSections.firstIndex(of: .about),
               let rowIndex = AboutRow.allCases.firstIndex(of: .updates) else { return }
         tableView.reloadRows(at: [IndexPath(row: rowIndex, section: aboutIndex)], with: .none)
+    }
+
+    @objc private func handleAutoCheckSwitchChanged(_ sender: UISwitch) {
+        updatePreferences.setAutoCheckEnabled(sender.isOn)
+        Self.logger.i("Automatic update check \(sender.isOn ? "enabled" : "disabled") from Settings")
     }
 
     @objc private func handleLoggingSwitchChanged(_ sender: UISwitch) {

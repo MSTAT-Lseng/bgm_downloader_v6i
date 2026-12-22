@@ -171,3 +171,20 @@ public func compareAppUpdate(
     }
     return .upToDate(manifest: manifest)
 }
+
+/// Reads the installed marketing version and build number from a bundle.
+enum InstalledAppVersion {
+    static func versionString(in bundle: Bundle) -> String? {
+        bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+
+    static func buildString(in bundle: Bundle) -> String? {
+        (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? NSNumber)?.stringValue
+    }
+
+    static func buildNumber(in bundle: Bundle) -> Int? {
+        guard let raw = buildString(in: bundle) else { return nil }
+        return Int(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
