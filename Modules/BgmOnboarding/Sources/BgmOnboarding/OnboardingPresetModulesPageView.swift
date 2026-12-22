@@ -15,6 +15,7 @@ final class OnboardingPresetModulesPageView: UIView {
 
     private var catalog = PresetModuleCatalog()
     private var sections: [Section] = []
+    private var installedModules: [String: InstalledPresetModuleInfo] = [:]
     private var selectedPackages: Set<String> = []
 
     private let headerImageView: UIImageView = {
@@ -211,8 +212,12 @@ final class OnboardingPresetModulesPageView: UIView {
         retryButton.isHidden = true
     }
 
-    func setCatalog(_ catalog: PresetModuleCatalog) {
+    func setCatalog(
+        _ catalog: PresetModuleCatalog,
+        installedModules: [String: InstalledPresetModuleInfo] = [:]
+    ) {
         self.catalog = catalog
+        self.installedModules = installedModules
         var builtSections: [Section] = []
         if !catalog.stable.isEmpty {
             builtSections.append(Section(channel: .stable, items: catalog.stable))
@@ -222,8 +227,7 @@ final class OnboardingPresetModulesPageView: UIView {
         }
         self.sections = builtSections
 
-        let validPackages = Set(catalog.allModules.map(\.package))
-        selectedPackages = selectedPackages.intersection(validPackages)
+        pruneSelectionToSelectableModules()
 
         refreshButton.isEnabled = true
         loadingIndicator.stopAnimating()
@@ -251,6 +255,16 @@ final class OnboardingPresetModulesPageView: UIView {
         onSelectionChanged?(selectedModules())
     }
 
+    func updateInstalledModules(_ installedModules: [String: InstalledPresetModuleInfo]) {
+        self.installedModules = installedModules
+        pruneSelectionToSelectableModules()
+        if !tableView.isHidden {
+            tableView.reloadData()
+        }
+        updateSelectionControls()
+        onSelectionChanged?(selectedModules())
+    }
+
     func setError(_ message: String) {
         refreshButton.isEnabled = true
         toggleSelectAllButton.isEnabled = false
@@ -274,7 +288,20 @@ final class OnboardingPresetModulesPageView: UIView {
     }
 
     func selectedModules() -> [PresetModuleItem] {
-        catalog.allModules.filter { selectedPackages.contains($0.package) }
+        selectableModules.filter { selectedPackages.contains($0.package) }
+    }
+
+    private func installState(for item: PresetModuleItem) -> PresetModuleInstallState {
+        item.installState(installed: installedModules[item.package])
+    }
+
+    private var selectableModules: [PresetModuleItem] {
+        catalog.allModules.filter { installState(for: $0).isSelectable }
+    }
+
+    private func pruneSelectionToSelectableModules() {
+        let validPackages = Set(selectableModules.map(\.package))
+        selectedPackages = selectedPackages.intersection(validPackages)
     }
 
     // MARK: - Private
@@ -339,23 +366,37 @@ final class OnboardingPresetModulesPageView: UIView {
 
     private func updateSelectionControls() {
         let totalCount = catalog.allModules.count
+        let selectableCount = selectableModules.count
         let selectedCount = selectedPackages.count
-        selectionCountLabel.text = "已选 \(selectedCount) / \(totalCount) 个模块"
 
-        toggleSelectAllButton.isEnabled = totalCount > 0 && stateContainerView.isHidden
-        let isAllSelected = totalCount > 0 && selectedCount == totalCount
         var config = toggleSelectAllButton.configuration ?? .plain()
-        config.title = isAllSelected ? "取消全选" : "全选"
+        if totalCount == 0 {
+            selectionCountLabel.text = "已选 0 / 0 个模块"
+            toggleSelectAllButton.isEnabled = false
+            config.title = "全选"
+        } else if selectableCount == 0 {
+            selectionCountLabel.text = "全部推荐模块均为最新"
+            toggleSelectAllButton.isEnabled = false
+            config.title = "全选"
+        } else {
+            if selectableCount < totalCount {
+                selectionCountLabel.text = "已选 \(selectedCount) / \(selectableCount) 个可安装模块"
+            } else {
+                selectionCountLabel.text = "已选 \(selectedCount) / \(selectableCount) 个模块"
+            }
+            toggleSelectAllButton.isEnabled = stateContainerView.isHidden
+            config.title = (selectedCount == selectableCount) ? "取消全选" : "全选"
+        }
         toggleSelectAllButton.configuration = config
     }
 
     @objc private func handleToggleSelectAll() {
-        let allPackages = Set(catalog.allModules.map(\.package))
-        guard !allPackages.isEmpty else { return }
-        if selectedPackages.count == allPackages.count {
+        let selectablePackages = Set(selectableModules.map(\.package))
+        guard !selectablePackages.isEmpty else { return }
+        if selectedPackages.count == selectablePackages.count {
             selectedPackages.removeAll()
         } else {
-            selectedPackages = allPackages
+            selectedPackages = selectablePackages
         }
         tableView.reloadData()
         updateSelectionControls()
@@ -389,16 +430,24 @@ extension OnboardingPresetModulesPageView: UITableViewDataSource, UITableViewDel
         }
         let section = sections[indexPath.section]
         let item = section.items[indexPath.row]
+        let state = installState(for: item)
         cell.configure(
             with: item,
             channel: section.channel,
-            isSelected: selectedPackages.contains(item.package)
+            installState: state,
+            isSelected: state.isSelectable && selectedPackages.contains(item.package)
         )
         return cell
     }
 
+    func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        let item = sections[indexPath.section].items[indexPath.row]
+        return installState(for: item).isSelectable ? indexPath : nil
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let item = sections[indexPath.section].items[indexPath.row]
+        guard installState(for: item).isSelectable else { return }
         if selectedPackages.contains(item.package) {
             selectedPackages.remove(item.package)
         } else {

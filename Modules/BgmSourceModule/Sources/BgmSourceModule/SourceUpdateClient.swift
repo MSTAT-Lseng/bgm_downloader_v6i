@@ -85,6 +85,42 @@ public struct SourceUpdateClient: Sendable {
         return data
     }
 
+    /// Downloads a `.zip` source package from `url`, verifies its cryptographic signature (when signed)
+    /// and optional `expectedPackageName`, and installs or updates it in `store` (also enforcing
+    /// publisher signature pinning when upgrading an installed module).
+    @discardableResult
+    public func downloadAndInstall(
+        from url: URL,
+        expectedPackageName: String? = nil,
+        in store: SourceModuleStore
+    ) async throws -> SourceInstallOutcome {
+        let zipData = try await downloadZip(from: url)
+
+        let downloadedPackage: SourcePackage
+        do {
+            downloadedPackage = try SourcePackage.load(
+                fromZipData: zipData,
+                validateCompatibility: true,
+                verifyCryptographicSignature: true
+            )
+        } catch let parserError as SourceParserError {
+            BgmSourceModule.logger.e("Failed to validate downloaded source ZIP from \(url.absoluteString)", error: parserError)
+            throw SourceModuleError.parserError(parserError)
+        }
+
+        if let expectedPackageName, downloadedPackage.manifest.packageName != expectedPackageName {
+            BgmSourceModule.logger.e(
+                "Downloaded source packageName mismatch: expected '\(expectedPackageName)', got '\(downloadedPackage.manifest.packageName)'"
+            )
+            throw SourceModuleError.updatePackageNameMismatch(
+                expected: expectedPackageName,
+                actual: downloadedPackage.manifest.packageName
+            )
+        }
+
+        return try await store.installOrUpdate(zipData: zipData)
+    }
+
     // MARK: - Remote Update Check & Apply
 
     /// Fetches and evaluates the YAML update manifest at `record.updateURL`.

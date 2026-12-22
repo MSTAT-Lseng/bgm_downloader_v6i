@@ -10,6 +10,7 @@ public final class SourceManagementViewController: UIViewController {
     private let store: SourceModuleStore
     private let updateClient: SourceUpdateClient
     private let iconLoader: SourceIconLoader
+    private let onInstallRecommendedSources: (() -> Void)?
 
     private var sources: [InstalledSourceRecord] = []
     private var hasLoadedOnce = false
@@ -93,11 +94,13 @@ public final class SourceManagementViewController: UIViewController {
 
     public init(
         store: SourceModuleStore = SourceModuleStore(),
-        updateClient: SourceUpdateClient = SourceUpdateClient()
+        updateClient: SourceUpdateClient = SourceUpdateClient(),
+        onInstallRecommendedSources: (() -> Void)? = nil
     ) {
         self.store = store
         self.updateClient = updateClient
         self.iconLoader = .shared
+        self.onInstallRecommendedSources = onInstallRecommendedSources
         super.init(nibName: nil, bundle: nil)
         self.title = "搜索源"
         self.navigationItem.backButtonDisplayMode = .minimal
@@ -155,22 +158,33 @@ public final class SourceManagementViewController: UIViewController {
     // MARK: - Setup
 
     private func setupNavigationItems() {
+        var actions: [UIAction] = [
+            UIAction(
+                title: "从本地文件导入 (.zip)",
+                image: UIImage(systemName: "folder")
+            ) { [weak self] _ in
+                self?.presentDocumentPicker()
+            },
+            UIAction(
+                title: "从网络链接导入 (URL)",
+                image: UIImage(systemName: "link")
+            ) { [weak self] _ in
+                self?.presentRemoteURLPrompt()
+            },
+        ]
+        if onInstallRecommendedSources != nil {
+            actions.append(
+                UIAction(
+                    title: "安装推荐模块",
+                    image: UIImage(systemName: "square.and.arrow.down")
+                ) { [weak self] _ in
+                    self?.onInstallRecommendedSources?()
+                }
+            )
+        }
         let addMenu = UIMenu(
             title: "添加搜索源",
-            children: [
-                UIAction(
-                    title: "从本地文件导入 (.zip)",
-                    image: UIImage(systemName: "folder")
-                ) { [weak self] _ in
-                    self?.presentDocumentPicker()
-                },
-                UIAction(
-                    title: "从网络链接导入 (URL)",
-                    image: UIImage(systemName: "link")
-                ) { [weak self] _ in
-                    self?.presentRemoteURLPrompt()
-                },
-            ]
+            children: actions
         )
 
         navigationItem.rightBarButtonItem = UIBarButtonItem(
@@ -289,6 +303,11 @@ public final class SourceManagementViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "从网络链接导入 (URL)", style: .default) { [weak self] _ in
             self?.presentRemoteURLPrompt()
         })
+        if onInstallRecommendedSources != nil {
+            sheet.addAction(UIAlertAction(title: "安装推荐模块", style: .default) { [weak self] _ in
+                self?.onInstallRecommendedSources?()
+            })
+        }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = emptyAddButton

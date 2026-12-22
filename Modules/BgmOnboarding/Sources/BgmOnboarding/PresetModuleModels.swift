@@ -77,6 +77,15 @@ public struct PresetModuleItem: Codable, Equatable, Sendable, Identifiable {
         return url
     }
 
+    /// Derives whether this preset module can be newly installed, updated, or is already up to date.
+    public func installState(installed: InstalledPresetModuleInfo?) -> PresetModuleInstallState {
+        guard let installed else { return .notInstalled }
+        if installed.versionCode >= versionCode {
+            return .upToDate(installedVersionName: installed.versionName)
+        }
+        return .updateAvailable(installedVersionName: installed.versionName)
+    }
+
     private func resolvePlaceholders(in raw: String) -> String {
         raw
             .replacingOccurrences(of: "${versionName}", with: versionName)
@@ -112,6 +121,38 @@ public struct PresetModuleCatalog: Codable, Equatable, Sendable {
 
     public var isEmpty: Bool {
         stable.isEmpty && beta.isEmpty
+    }
+}
+
+/// Snapshot of an already-installed search source module used to determine install/update eligibility.
+public struct InstalledPresetModuleInfo: Equatable, Sendable {
+    public let package: String
+    public let versionName: String
+    public let versionCode: Int
+
+    public init(package: String, versionName: String, versionCode: Int) {
+        self.package = package
+        self.versionName = versionName
+        self.versionCode = versionCode
+    }
+}
+
+/// Async provider returning currently installed source modules keyed by package name.
+public typealias InstalledPresetModulesProvider = @Sendable () async -> [String: InstalledPresetModuleInfo]
+
+/// Derived installation status of a remote preset module relative to local installations.
+public enum PresetModuleInstallState: Equatable, Sendable {
+    case notInstalled
+    case updateAvailable(installedVersionName: String)
+    case upToDate(installedVersionName: String)
+
+    public var isSelectable: Bool {
+        switch self {
+        case .notInstalled, .updateAvailable:
+            return true
+        case .upToDate:
+            return false
+        }
     }
 }
 

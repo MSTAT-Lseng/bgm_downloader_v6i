@@ -57,21 +57,10 @@ final class MainTabBarController: UITabBarController {
               presentedViewController == nil else {
             return
         }
-        let store = sourceModuleStore
-        let updateClient = SourceUpdateClient()
         let onboardingVC = OnboardingViewController(
             preferences: onboardingPreferences,
-            installModule: { item in
-                guard let url = item.resolvedDownloadURL else {
-                    throw PresetModuleError.invalidDownloadURL(item.download)
-                }
-                let zipData = try await updateClient.downloadZip(from: url)
-                do {
-                    _ = try await store.installOrUpdate(zipData: zipData)
-                } catch SourceModuleError.alreadyInstalledSameOrNewer {
-                    // Already installed at same or newer version; treat as success.
-                }
-            },
+            installedModulesProvider: makeInstalledPresetModulesProvider(),
+            installModule: makePresetModuleInstaller(),
             onDidInstallModules: { [weak self] in
                 self?.sourcesViewController?.reloadSources()
             },
@@ -89,6 +78,59 @@ final class MainTabBarController: UITabBarController {
         }
         Self.logger.i("Presenting mandatory first-launch onboarding sheet")
         present(onboardingVC, animated: true)
+    }
+
+    private func makePresetModuleInstaller() -> OnboardingViewController.ModuleInstaller {
+        let store = sourceModuleStore
+        let updateClient = SourceUpdateClient()
+        return { item in
+            guard let url = item.resolvedDownloadURL else {
+                throw PresetModuleError.invalidDownloadURL(item.download)
+            }
+            _ = try await updateClient.downloadAndInstall(
+                from: url,
+                expectedPackageName: item.package,
+                in: store
+            )
+        }
+    }
+
+    private func makeInstalledPresetModulesProvider() -> InstalledPresetModulesProvider {
+        let store = sourceModuleStore
+        return {
+            let records = (try? await store.listSources()) ?? []
+            var map: [String: InstalledPresetModuleInfo] = [:]
+            map.reserveCapacity(records.count)
+            for record in records {
+                map[record.packageName] = InstalledPresetModuleInfo(
+                    package: record.packageName,
+                    versionName: record.versionName,
+                    versionCode: record.versionCode
+                )
+            }
+            return map
+        }
+    }
+
+    private func presentRecommendedSourcesSheet() {
+        guard let presenter = sourcesViewController,
+              presenter.presentedViewController == nil else {
+            return
+        }
+        let sheetController = PresetModulesViewController(
+            installedModulesProvider: makeInstalledPresetModulesProvider(),
+            installModule: makePresetModuleInstaller(),
+            onDidInstallModules: { [weak self] in
+                self?.sourcesViewController?.reloadSources()
+            }
+        )
+        sheetController.modalPresentationStyle = .pageSheet
+        if let sheet = sheetController.sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = true
+        }
+        Self.logger.i("Presenting standalone recommended source modules sheet")
+        presenter.present(sheetController, animated: true)
     }
 
     private func makeCalendarTab() -> UINavigationController {
@@ -144,7 +186,12 @@ final class MainTabBarController: UITabBarController {
     }
 
     private func makeSourcesTab() -> UINavigationController {
-        let sourcesViewController = SourceManagementViewController(store: sourceModuleStore)
+        let sourcesViewController = SourceManagementViewController(
+            store: sourceModuleStore,
+            onInstallRecommendedSources: { [weak self] in
+                self?.presentRecommendedSourcesSheet()
+            }
+        )
         self.sourcesViewController = sourcesViewController
         return makeTab(rootViewController: sourcesViewController, title: "源", icon: "globe")
     }

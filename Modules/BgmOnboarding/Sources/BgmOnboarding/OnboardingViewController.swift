@@ -12,6 +12,7 @@ public final class OnboardingViewController: UIViewController {
 
     private let preferences: OnboardingPreferences
     private let catalogClient: PresetModuleClient
+    private let installedModulesProvider: InstalledPresetModulesProvider
     private let installModule: ModuleInstaller
     private let onDidInstallModules: (@MainActor () -> Void)?
     private let onFinished: (@MainActor () -> Void)?
@@ -208,12 +209,14 @@ public final class OnboardingViewController: UIViewController {
     public init(
         preferences: OnboardingPreferences = .shared,
         catalogClient: PresetModuleClient = PresetModuleClient(),
+        installedModulesProvider: @escaping InstalledPresetModulesProvider = { [:] },
         installModule: @escaping ModuleInstaller,
         onDidInstallModules: (@MainActor () -> Void)? = nil,
         onFinished: (@MainActor () -> Void)? = nil
     ) {
         self.preferences = preferences
         self.catalogClient = catalogClient
+        self.installedModulesProvider = installedModulesProvider
         self.installModule = installModule
         self.onDidInstallModules = onDidInstallModules
         self.onFinished = onFinished
@@ -344,13 +347,16 @@ public final class OnboardingViewController: UIViewController {
         fetchCatalogTask?.cancel()
         modulesPage.setLoading()
         let client = catalogClient
+        let provider = installedModulesProvider
 
         fetchCatalogTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let catalog = try await client.fetchCatalog()
+                async let fetchedCatalog = client.fetchCatalog()
+                async let installed = provider()
+                let (catalog, installedMap) = (try await fetchedCatalog, await installed)
                 guard !Task.isCancelled else { return }
-                self.modulesPage.setCatalog(catalog)
+                self.modulesPage.setCatalog(catalog, installedModules: installedMap)
             } catch {
                 guard !Task.isCancelled else { return }
                 self.modulesPage.setError(error.localizedDescription)
@@ -358,10 +364,22 @@ public final class OnboardingViewController: UIViewController {
         }
     }
 
+    private func refreshInstalledModules() {
+        let provider = installedModulesProvider
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let installedMap = await provider()
+            self.modulesPage.updateInstalledModules(installedMap)
+        }
+    }
+
     private func presentInstallProgress(for modules: [PresetModuleItem]) {
         guard !modules.isEmpty, presentedViewController == nil else { return }
 
         let progressController = OnboardingInstallProgressViewController()
+        progressController.onRetrySelection = { [weak self] in
+            self?.refreshInstalledModules()
+        }
         progressController.onCompleteAndDismiss = { [weak self, weak progressController] in
             guard let self else { return }
             progressController?.dismiss(animated: true) { [weak self] in

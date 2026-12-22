@@ -17,12 +17,14 @@
 - `PresetModuleChannel` — `.stable` (`"稳定版"`) and `.beta` (`"测试版"`).
 - `PresetModuleItem` — one entry from `preset_list.json` (`name`, `package`, `versionName`, `versionCode`, `compatible`, `description`, `icon`, `download`). Provides `resolvedDownloadURL` and `resolvedIconURL`, substituting `${versionName}`, `${versionCode}`, and `${package}` placeholders (and upgrading icon `http` URLs to `https`).
 - `PresetModuleCatalog` — `{ stable: [PresetModuleItem], beta: [PresetModuleItem] }`.
+- `InstalledPresetModuleInfo` / `InstalledPresetModulesProvider` / `PresetModuleInstallState` — compares local installed `versionCode` against remote entries (`.notInstalled`, `.updateAvailable`, `.upToDate`). Up-to-date modules are disabled and excluded from individual selection and "全选"; older installed versions remain selectable for upgrade with a `"可更新"` badge.
 - `PresetModuleError` — typed network/decoding/URL resolution errors with Chinese `errorDescription`.
 - `PresetModuleClient` — fetches `preset_list.json` (default: `https://raw.githubusercontent.com/MSTAT-Lseng/bgm_downloader_modules/master/preset_list.json`) through `URLRewriteCenter.rewrite(_:)`.
 - `OnboardingViewController` — three-page paged sheet controller:
   1. Welcome (`welcome_smile.png`) — app overview cards (calendar, favorites, search sources).
   2. Network Proxy (`welcome_proxy.png`) — proxy notice cards.
-  3. Recommended Modules (`welcome_modules.png`) — selectable `stable` and `beta` list with a select-all toggle across both groups, refresh/retry, skip, and a modal installation progress popup (`OnboardingInstallProgressViewController`).
+  3. Recommended Modules (`welcome_modules.png`) — selectable `stable` and `beta` list with a select-all toggle across selectable items in both groups, refresh/retry, skip, and a modal installation progress popup (`OnboardingInstallProgressViewController`).
+- `PresetModulesViewController` — standalone dismissible `.pageSheet` presenting only page 3 (no horizontal scroll view or pages 1–2), launched from the Sources tab's `+` menu ("安装推荐模块"). Both `OnboardingViewController` and `PresetModulesViewController` share the App target's signature-verifying installer (`SourceUpdateClient.downloadAndInstall(from:expectedPackageName:in:)`).
 
 ## Resources
 

@@ -56,4 +56,30 @@ final class BgmOnboardingTests: XCTestCase {
         prefs.reset()
         XCTAssertFalse(prefs.hasCompletedOnboarding)
     }
+
+    func testInstallStateComparison() {
+        let item = PresetModuleItem(
+            name: "示例源",
+            package: "m20.example.com",
+            versionName: "2.0.0",
+            versionCode: 200,
+            description: "测试",
+            download: "https://example.com/v${versionName}/example.zip"
+        )
+
+        XCTAssertEqual(item.installState(installed: nil), .notInstalled)
+        XCTAssertTrue(item.installState(installed: nil).isSelectable)
+
+        let older = InstalledPresetModuleInfo(package: item.package, versionName: "1.0.0", versionCode: 100)
+        XCTAssertEqual(item.installState(installed: older), .updateAvailable(installedVersionName: "1.0.0"))
+        XCTAssertTrue(item.installState(installed: older).isSelectable)
+
+        let same = InstalledPresetModuleInfo(package: item.package, versionName: "2.0.0", versionCode: 200)
+        XCTAssertEqual(item.installState(installed: same), .upToDate(installedVersionName: "2.0.0"))
+        XCTAssertFalse(item.installState(installed: same).isSelectable)
+
+        let newer = InstalledPresetModuleInfo(package: item.package, versionName: "3.0.0", versionCode: 300)
+        XCTAssertEqual(item.installState(installed: newer), .upToDate(installedVersionName: "3.0.0"))
+        XCTAssertFalse(item.installState(installed: newer).isSelectable)
+    }
 }

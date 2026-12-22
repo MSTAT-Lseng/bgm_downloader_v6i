@@ -84,6 +84,28 @@ final class PresetModuleCell: UITableViewCell {
         return container
     }()
 
+    private let statusBadgeLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+
+    private lazy var statusBadgeView: UIView = {
+        let container = UIView()
+        container.layer.cornerRadius = 5
+        container.layer.cornerCurve = .continuous
+        container.addSubview(statusBadgeLabel)
+        NSLayoutConstraint.activate([
+            statusBadgeLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
+            statusBadgeLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 6),
+            statusBadgeLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -6),
+            statusBadgeLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -2),
+        ])
+        container.isHidden = true
+        return container
+    }()
+
     private let descriptionLabel: UILabel = {
         let label = UILabel()
         label.font = .preferredFont(forTextStyle: .caption1)
@@ -96,7 +118,7 @@ final class PresetModuleCell: UITableViewCell {
     private lazy var titleRowStack: UIStackView = {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let stack = UIStackView(arrangedSubviews: [nameLabel, versionLabel, betaBadgeView, spacer])
+        let stack = UIStackView(arrangedSubviews: [nameLabel, versionLabel, betaBadgeView, statusBadgeView, spacer])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 6
@@ -132,26 +154,63 @@ final class PresetModuleCell: UITableViewCell {
         iconImageView.isHidden = true
         placeholderImageView.isHidden = false
         betaBadgeView.isHidden = true
+        statusBadgeView.isHidden = true
+        iconContainerView.alpha = 1.0
+        textStack.alpha = 1.0
+        isUserInteractionEnabled = true
     }
 
     func configure(
         with item: PresetModuleItem,
         channel: PresetModuleChannel,
+        installState: PresetModuleInstallState,
         isSelected: Bool,
         iconLoader: PresetModuleIconLoader = .shared
     ) {
         representedPackage = item.package
         nameLabel.text = item.name
-        versionLabel.text = "v\(item.versionName)"
         betaBadgeView.isHidden = (channel != .beta)
 
         let trimmedDescription = item.description.trimmingCharacters(in: .whitespacesAndNewlines)
         descriptionLabel.text = trimmedDescription
         descriptionLabel.isHidden = trimmedDescription.isEmpty
 
-        updateSelectionState(isSelected)
-        accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        accessibilityLabel = "\(item.name)，版本 \(item.versionName)\(channel == .beta ? "，测试版" : "")"
+        let channelNote = channel == .beta ? "，测试版" : ""
+        switch installState {
+        case .notInstalled:
+            versionLabel.text = "v\(item.versionName)"
+            statusBadgeView.isHidden = true
+            iconContainerView.alpha = 1.0
+            textStack.alpha = 1.0
+            isUserInteractionEnabled = true
+            updateSelectionState(isSelected: isSelected, isUpToDate: false)
+            accessibilityTraits = isSelected ? [.button, .selected] : [.button]
+            accessibilityLabel = "\(item.name)，版本 \(item.versionName)\(channelNote)"
+        case .updateAvailable(let installedVersionName):
+            versionLabel.text = "v\(installedVersionName) → v\(item.versionName)"
+            statusBadgeLabel.text = "可更新"
+            statusBadgeLabel.textColor = .systemBlue
+            statusBadgeView.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.14)
+            statusBadgeView.isHidden = false
+            iconContainerView.alpha = 1.0
+            textStack.alpha = 1.0
+            isUserInteractionEnabled = true
+            updateSelectionState(isSelected: isSelected, isUpToDate: false)
+            accessibilityTraits = isSelected ? [.button, .selected] : [.button]
+            accessibilityLabel = "\(item.name)，当前版本 \(installedVersionName)，可更新至 \(item.versionName)\(channelNote)"
+        case .upToDate:
+            versionLabel.text = "v\(item.versionName)"
+            statusBadgeLabel.text = "已是最新"
+            statusBadgeLabel.textColor = .secondaryLabel
+            statusBadgeView.backgroundColor = .tertiarySystemFill
+            statusBadgeView.isHidden = false
+            iconContainerView.alpha = 0.52
+            textStack.alpha = 0.52
+            isUserInteractionEnabled = false
+            updateSelectionState(isSelected: false, isUpToDate: true)
+            accessibilityTraits = [.staticText, .notEnabled]
+            accessibilityLabel = "\(item.name)，版本 \(item.versionName)\(channelNote)，已安装最新版本"
+        }
 
         guard let iconURL = item.resolvedIconURL else {
             iconImageView.image = nil
@@ -184,11 +243,16 @@ final class PresetModuleCell: UITableViewCell {
         }
     }
 
-    private func updateSelectionState(_ isSelected: Bool) {
-        let symbolName = isSelected ? "checkmark.circle.fill" : "circle"
+    private func updateSelectionState(isSelected: Bool, isUpToDate: Bool) {
         let config = UIImage.SymbolConfiguration(pointSize: 21, weight: .regular)
-        selectionImageView.image = UIImage(systemName: symbolName, withConfiguration: config)
-        selectionImageView.tintColor = isSelected ? .systemBlue : .tertiaryLabel
+        if isUpToDate {
+            selectionImageView.image = UIImage(systemName: "checkmark.circle.fill", withConfiguration: config)
+            selectionImageView.tintColor = .systemGray3
+        } else {
+            let symbolName = isSelected ? "checkmark.circle.fill" : "circle"
+            selectionImageView.image = UIImage(systemName: symbolName, withConfiguration: config)
+            selectionImageView.tintColor = isSelected ? .systemBlue : .tertiaryLabel
+        }
     }
 
     private func setupViews() {
@@ -197,6 +261,8 @@ final class PresetModuleCell: UITableViewCell {
         versionLabel.setContentHuggingPriority(.required, for: .horizontal)
         betaBadgeView.setContentCompressionResistancePriority(.required, for: .horizontal)
         betaBadgeView.setContentHuggingPriority(.required, for: .horizontal)
+        statusBadgeView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statusBadgeView.setContentHuggingPriority(.required, for: .horizontal)
 
         iconContainerView.addSubview(placeholderImageView)
         iconContainerView.addSubview(iconImageView)

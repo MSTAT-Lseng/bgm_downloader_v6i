@@ -8,6 +8,8 @@ final class OnboardingInstallProgressViewController: UIViewController {
     var onCompleteAndDismiss: (() -> Void)?
     var onRetrySelection: (() -> Void)?
 
+    private let successActionTitle: String
+    private let failureContinueActionTitle: String
     private var installTask: Task<Void, Never>?
 
     private let cardView: UIView = {
@@ -119,7 +121,12 @@ final class OnboardingInstallProgressViewController: UIViewController {
         return stack
     }()
 
-    init() {
+    init(
+        successActionTitle: String = "开始使用",
+        failureContinueActionTitle: String = "完成进入"
+    ) {
+        self.successActionTitle = successActionTitle
+        self.failureContinueActionTitle = failureContinueActionTitle
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .crossDissolve
@@ -210,7 +217,7 @@ final class OnboardingInstallProgressViewController: UIViewController {
 
             retrySelectionButton.isHidden = true
             var config = finishButton.configuration ?? .filled()
-            config.title = "开始使用"
+            config.title = successActionTitle
             finishButton.configuration = config
         } else {
             statusIconView.image = UIImage(
@@ -230,7 +237,7 @@ final class OnboardingInstallProgressViewController: UIViewController {
 
             retrySelectionButton.isHidden = false
             var config = finishButton.configuration ?? .filled()
-            config.title = "完成进入"
+            config.title = failureContinueActionTitle
             finishButton.configuration = config
         }
 
