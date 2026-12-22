@@ -39,6 +39,7 @@ Modules/BgmSourceModule/   搜索源模块
 Modules/BgmSettings/       设置功能
 Modules/BgmImportExport/   收藏与搜索源导入导出
 Modules/BgmURLRewrite/     URL 重写
+Modules/BgmOnboarding/     首次启动引导
 docs/                      English module/architecture docs
 Scripts/                   Helper scripts (empty for now)
 ```

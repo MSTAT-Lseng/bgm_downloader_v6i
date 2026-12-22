@@ -41,6 +41,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmLogger | 4-level (`v/i/w/e`) logging, local persistence, and log viewer UI | [BgmLogger.md](BgmLogger.md) |
 | BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
 | BgmURLRewrite | URL rewrite rule store, engine, and management UI | [BgmURLRewrite.md](BgmURLRewrite.md) |
+| BgmOnboarding | First-launch onboarding sheet and preset module catalog | [BgmOnboarding.md](BgmOnboarding.md) |
 
 ## App composition
 
@@ -49,7 +50,9 @@ favorites, sources, and settings, backed respectively by
 `CalendarViewController`, `FavoritesViewController`,
 `SourceManagementViewController`, and `SettingsViewController`. Each feature
 module exposes its own entry point, which the App target wires into the
-corresponding tab.
+corresponding tab. On first launch (until `OnboardingPreferences.hasCompletedOnboarding`
+is `true`), `MainTabBarController` presents `OnboardingViewController` as a
+non-dismissible sheet and defers the launch-time update check until completion.
 
 ## Validation policy
 

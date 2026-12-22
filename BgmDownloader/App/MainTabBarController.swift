@@ -3,6 +3,7 @@ import BgmComments
 import BgmFavorite
 import BgmImportExport
 import BgmLogger
+import BgmOnboarding
 import BgmSearch
 import BgmSettings
 import BgmSourceModule
@@ -17,6 +18,8 @@ final class MainTabBarController: UITabBarController {
     private let favoriteStore = FavoriteStore()
     private let sourceModuleStore = SourceModuleStore()
     private let subjectDetailClient = SubjectDetailClient()
+    private let onboardingPreferences: OnboardingPreferences = .shared
+    var onOnboardingFinished: (() -> Void)?
     private weak var favoritesViewController: FavoritesViewController?
     private weak var sourcesViewController: SourceManagementViewController?
     private lazy var importExportCoordinator = ImportExportCoordinator(
@@ -40,6 +43,52 @@ final class MainTabBarController: UITabBarController {
             makeSettingsTab(),
         ]
         Self.logger.v("MainTabBarController initialized with 4 root tabs")
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        ensureOnboardingPresentedIfNeeded()
+    }
+
+    /// Presents the mandatory first-launch onboarding sheet when initialization is incomplete.
+    func ensureOnboardingPresentedIfNeeded() {
+        guard !onboardingPreferences.hasCompletedOnboarding,
+              viewIfLoaded?.window != nil,
+              presentedViewController == nil else {
+            return
+        }
+        let store = sourceModuleStore
+        let updateClient = SourceUpdateClient()
+        let onboardingVC = OnboardingViewController(
+            preferences: onboardingPreferences,
+            installModule: { item in
+                guard let url = item.resolvedDownloadURL else {
+                    throw PresetModuleError.invalidDownloadURL(item.download)
+                }
+                let zipData = try await updateClient.downloadZip(from: url)
+                do {
+                    _ = try await store.installOrUpdate(zipData: zipData)
+                } catch SourceModuleError.alreadyInstalledSameOrNewer {
+                    // Already installed at same or newer version; treat as success.
+                }
+            },
+            onDidInstallModules: { [weak self] in
+                self?.sourcesViewController?.reloadSources()
+            },
+            onFinished: { [weak self] in
+                let callback = self?.onOnboardingFinished
+                self?.onOnboardingFinished = nil
+                callback?()
+            }
+        )
+        onboardingVC.modalPresentationStyle = .pageSheet
+        onboardingVC.isModalInPresentation = true
+        if let sheet = onboardingVC.sheetPresentationController {
+            sheet.detents = [.large()]
+            sheet.prefersGrabberVisible = false
+        }
+        Self.logger.i("Presenting mandatory first-launch onboarding sheet")
+        present(onboardingVC, animated: true)
     }
 
     private func makeCalendarTab() -> UINavigationController {
