@@ -31,6 +31,13 @@ logging on or off.
     alert builders used by both the manual and the launch-time check.
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateAutoChecker.swift` — `AppUpdateAutoChecker`,
     the launch-time check.
+  - `Modules/BgmSettings/Sources/BgmSettings/OpenSourceLicensesViewController.swift` — the pushed
+    "开源许可证" page listing the app's own license and the third-party project licenses, plus
+    the pushed full-text page.
+  - `Modules/BgmSettings/Sources/BgmSettings/Resources/` — bundled license texts declared as
+    `.process("Resources")` in `Package.swift` and read through `Bundle.module`:
+    `GPLv3.txt` (this app), `LGPLv2.1.txt` (FSPlayer), `SwiftSoup-MIT.txt`, `ZIPFoundation-MIT.txt`,
+    and the licenses of the components FSPlayer links statically.
 - `Modules/BgmSettings/Tests/BgmSettingsTests/` — placeholder tests.
 - `ServerConfig/app-update.json.example` — sample remote manifest published on the update server.
 
@@ -111,6 +118,29 @@ rejects the whole manifest. Responses larger than 64 KB are rejected.
   stepper until logging is turned back on. Turning it on restores both rows.
 - The "导入导出" group holds "导出数据" and "导入数据" rows. Both delegate to the App
   target; see [BgmImportExport.md](BgmImportExport.md) for the archive format and rules.
+- The "开源" group follows the Logs group and holds "前往 GitHub 主页", which opens
+  `https://github.com/MSTAT-Lseng/bgm_downloader_v6i` in the system browser, and
+  "开源许可证", which pushes a read-only page. The page lists the app's own GPLv3 license
+  plus the licenses of the pinned third-party projects: FSPlayer (LGPL-2.1-or-later),
+  SwiftSoup (MIT), and ZIPFoundation (MIT). Each row pushes a read-only, scrollable page with
+  the full license text bundled under `Resources`. The bundled texts are verbatim copies of
+  the repository `LICENSE` and of the license files shipped by the pinned dependency versions
+  (`FSPlayer 1.1.5-beta-5`, `SwiftSoup 2.15.0`, `ZIPFoundation 0.9.19`); update them together
+  with those pins. A missing resource shows "未找到许可证全文。" instead of an empty page.
+- A third group, "FSPlayer 静态链接的组件", lists the libraries compiled into the
+  `FSPlayer 1.1.5-beta-5` binary, each with its own bundled license text: FFmpeg 8.1.2
+  (LGPL-2.1-or-later), OpenSSL 3.5.9 (Apache-2.0), libopus 1.6.1 (BSD-3-Clause), dav1d 1.5.4
+  (BSD-2-Clause), libsmb2 6.2 (LGPL-2.1-or-later), libbluray 1.5.0 (LGPL-2.1), libwebp 1.6.0
+  (BSD-3-Clause), libxml2 2.15.3 (MIT), libuavs3d 1.2.1 (BSD-3-Clause), libass 0.17.5 (ISC),
+  FreeType 2.14.3 (FTL), HarfBuzz 14.3.1 (MIT), and FriBidi 1.0.16 (LGPL-2.1-or-later).
+  The list and the versions come from the FFmpeg configure string embedded in the shipped
+  framework, the framework's symbol table, and the version pins in
+  `debugly/MRFFToolChainBuildShell` at the commit recorded by the `debugly/fsplayer` 1.1.5 tag.
+  FFmpeg was built with `--disable-gpl --disable-nonfree`, so it stays LGPL. The
+  `libspeex`, `libvorbis`, and `opencore-amr` decoders named in that configure string are
+  FFmpeg's built-in implementations; no such library is linked, so none is listed. The
+  texts are license files only; source offers and relinking rights still need a separate
+  compliance review before distribution, see [FSPlayerIntegration.md](FSPlayerIntegration.md).
 
 ## Validation
 

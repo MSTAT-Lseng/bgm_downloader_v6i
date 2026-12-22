@@ -12,7 +12,13 @@ let package = Package(
         .package(path: "../BgmLogger"),
     ],
     targets: [
-        .target(name: "BgmSettings", dependencies: ["BgmCore", "BgmLogger"]),
+        .target(
+            name: "BgmSettings",
+            dependencies: ["BgmCore", "BgmLogger"],
+            resources: [
+                .process("Resources"),
+            ]
+        ),
         .testTarget(name: "BgmSettingsTests", dependencies: ["BgmSettings"]),
     ]
 )

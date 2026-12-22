@@ -42,6 +42,7 @@ public final class SettingsViewController: UITableViewController {
         case importExport
         case misc
         case logs
+        case openSource
 
         var title: String {
             switch self {
@@ -49,6 +50,7 @@ public final class SettingsViewController: UITableViewController {
             case .importExport: return "导入导出"
             case .misc: return "杂项"
             case .logs: return "日志"
+            case .openSource: return "开源"
             }
         }
     }
@@ -145,7 +147,27 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
+    private enum OpenSourceRow: Int, CaseIterable {
+        case github
+        case licenses
+
+        var title: String {
+            switch self {
+            case .github: return "前往 GitHub 主页"
+            case .licenses: return "开源许可证"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .github: return "link.circle"
+            case .licenses: return "curlybraces"
+            }
+        }
+    }
+
     private static let logger = BgmLogger.module("BgmSettings")
+    private static let githubURL = URL(string: "https://github.com/MSTAT-Lseng/bgm_downloader_v6i")!
 
     private let officialWebsiteURL: URL
     private let versionDescription: String
@@ -168,7 +190,7 @@ public final class SettingsViewController: UITableViewController {
             switch section {
             case .importExport: return importExportActions != nil
             case .misc: return !visibleMiscRows.isEmpty
-            case .about, .logs: return true
+            case .about, .logs, .openSource: return true
             }
         }
     }
@@ -251,6 +273,7 @@ public final class SettingsViewController: UITableViewController {
         case .importExport: return ImportExportRow.allCases.count
         case .misc: return visibleMiscRows.count
         case .logs: return LogsRow.allCases.count
+        case .openSource: return OpenSourceRow.allCases.count
         }
     }
 
@@ -425,6 +448,19 @@ public final class SettingsViewController: UITableViewController {
             cell.accessibilityValue = nil
             cell.accessibilityTraits = isLoggingEnabled ? .button : [.button, .notEnabled]
             cell.accessibilityHint = isLoggingEnabled ? "打开应用日志查看器" : "请先开启日志"
+
+        case .openSource:
+            guard let row = OpenSourceRow(rawValue: indexPath.row) else { return cell }
+            content.text = row.title
+            content.image = UIImage(systemName: row.symbolName)
+            cell.contentConfiguration = content
+            cell.accessoryType = row == .licenses ? .disclosureIndicator : .none
+            cell.selectionStyle = .default
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = row.title
+            cell.accessibilityValue = nil
+            cell.accessibilityTraits = row == .github ? .link : .button
+            cell.accessibilityHint = row == .github ? "在浏览器中打开 GitHub 主页" : "查看开源许可证"
         }
 
         return cell
@@ -465,6 +501,8 @@ public final class SettingsViewController: UITableViewController {
             case .viewLogs:
                 return logStore.isLoggingEnabled ? indexPath : nil
             }
+        case .openSource:
+            return indexPath
         }
     }
 
@@ -538,6 +576,34 @@ public final class SettingsViewController: UITableViewController {
                 navigationController?.pushViewController(logViewer, animated: true)
             case .retention:
                 break
+            }
+
+        case .openSource:
+            guard let row = OpenSourceRow(rawValue: indexPath.row) else { return }
+            switch row {
+            case .github:
+                Self.logger.i("Opening GitHub homepage from Settings")
+                UIApplication.shared.open(Self.githubURL, options: [:]) { [weak self] success in
+                    if !success {
+                        Self.logger.e("Failed to open GitHub homepage")
+                    }
+                    guard !success, let self,
+                          self.viewIfLoaded?.window != nil,
+                          self.presentedViewController == nil else { return }
+                    let alert = UIAlertController(
+                        title: "无法打开网页",
+                        message: "请稍后重试。",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    self.present(alert, animated: true)
+                }
+            case .licenses:
+                Self.logger.i("Opening open source licenses from Settings")
+                navigationController?.pushViewController(
+                    OpenSourceLicensesViewController(),
+                    animated: true
+                )
             }
         }
     }

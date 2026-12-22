@@ -146,6 +146,11 @@ App Store distribution, code signing, and the ability to replace/relink a
 modified library need a specific compliance review before release. This
 integration note is not a legal determination or a substitute for that review.
 
+The in-app "开源许可证" page (Settings) bundles the license texts of FSPlayer and of
+the libraries it links statically, with the versions listed in
+[BgmSettings.md](BgmSettings.md). Those texts are license notices only; the
+corresponding-source and relinking requirements above still apply.
+
 ## Official Evidence
 
 - [Release and binary assets](https://github.com/debugly/fsplayer/releases/tag/1.1.5-beta-5)
