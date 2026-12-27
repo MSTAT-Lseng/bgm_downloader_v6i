@@ -337,6 +337,8 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             case .featureNotConfigured: return "UNSUPPORTED_FEATURE"
             case .cookieVerificationNotConfigured: return "COOKIE_UNCONFIGURED"
             case .storageFailure: return "STORAGE_ERROR"
+            case .headlessWebViewExecutionFailed: return "HEADLESS_ERROR"
+            case .headlessWebViewTimedOut: return "HEADLESS_TIMEOUT"
             default: return "PARSER_ERROR"
             }
         }

@@ -2,7 +2,7 @@
 
 > For the English version of this guide, see: [SOURCE_MODULE_DEVELOPER_GUIDE.md](SOURCE_MODULE_DEVELOPER_GUIDE.md)
 
-本文档面向 **番剧下载（BgmDownloader）** 搜索源模块开发者，详细说明如何基于 `BgmSourceParser`（当前解析器版本 `1.0.0`）设计、编写、签名、调试并打包一个 `.zip` 搜索源模块。
+本文档面向 **番剧下载（BgmDownloader）** 搜索源模块开发者，详细说明如何基于 `BgmSourceParser`（当前解析器版本 `1.0.1`）设计、编写、签名、调试并打包一个 `.zip` 搜索源模块。
 
 ---
 
@@ -35,6 +35,7 @@
    - [`require()` — ZIP 包内多文件模块化加载](#58-require--zip-包内多文件模块化加载)
    - [`bgm` — 解析器控制信号](#59-bgm--解析器控制信号)
    - [`console` — 调试日志输出](#510-console--调试日志输出)
+   - [无头浏览器（WebView）支持（v1.0.1）](#511-无头浏览器webview支持v101)
 6. [完整实战示例](#6-完整实战示例)
    - [示例 A：仅浏览器跳转的搜索源（无需编写 JS）](#61-示例-a仅浏览器跳转的搜索源无需编写-js)
    - [示例 B：完整三阶段原生解析源（多播放线路 + 二次加密 API 请求）](#62-示例-b完整三阶段原生解析源多播放线路--二次加密-api-请求)
@@ -121,7 +122,7 @@ my-source.zip
 | `packageName` | `String` | **必填** | 搜索源的包名（类似 Android 包名与 Apple Bundle ID）。必须采用反向域名格式并匹配正则 `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_-]*)+$`。用于绑定持久化存储与校验更新身份。 | `"com.example.animesource"` |
 | `versionName` | `String` | **必填** | 搜索源模块本身的版本号（供展示）。 | `"1.2.0"` |
 | `versionCode` | `Int` | **必填** | 搜索源模块本身的版本代码（正整数 `>= 1`）。每次发布更新必须严格递增（更新校验要求 `新版本 > 旧版本`）。 | `3` |
-| `compatibleParserVersion` | `String` | **必填** | 搜索源模块兼容的解析器版本范围（SemVer 范围表达式，当前解析器版本为 `1.0.0`）。 | `"^1.0.0"` |
+| `compatibleParserVersion` | `String` | **必填** | 搜索源模块兼容的解析器版本范围（SemVer 范围表达式，当前解析器版本为 `1.0.1`）。 | `"^1.0.1"` |
 | `description` | `String` | 可选 | 搜索源的介绍说明（默认空字符串 `""`）。 | `"支持高清多线路解析的番剧搜索源"` |
 | `developer` | `String` | **必填** | 搜索源的开发者名称。 | `"Alice"` |
 | `signature` | `String` 或 `Map` | 可选（强烈推荐） | 搜索源的签名信息（更新时校验发布者身份与包完整性）。支持 Ed25519 公钥签名（`"ed25519:<Base64公钥>"`）或固定签名令牌字符串，详见[第 7 节](#7-模块签名更新校验与打包命令)。 | `"ed25519:MCowBQ..."` |
@@ -480,7 +481,7 @@ env.packageName    // "com.example.animesource"
 env.sourceName     // "示例番剧源"
 env.versionName    // "1.2.0"
 env.versionCode    // 3
-env.parserVersion  // "1.0.0"
+env.parserVersion  // "1.0.1"
 env.userAgent      // 当前执行功能实际生效的 User-Agent
 env.manifest       // 完整的 manifest.yaml 解析对象（可通过 env.manifest.extra 读取自定义扩展字段）
 ```
@@ -668,6 +669,9 @@ const { extractPlayerJSON } = require("./utils/playerHelper"); // `.js` 后缀�
 ### 5.9 `bgm` — 解析器控制信号
 
 - `bgm.manifest`：等价于 `env.manifest`。
+- `bgm.stage`：当前原生解析阶段（`"search"`、`"episodes"`、`"video"`，在自定义扩展功能中为 `null`）。
+- `bgm.headless`：只读对象，提供 `stages`（`{ SEARCH, EPISODES, VIDEO }`）、`contracts`（各阶段标准回传契约）及 `contractFor(stage)`。
+- `bgm.requestHeadlessWebView(options)`：在三个原生解析入口（搜索/剧集/视频链接）中申请调用无头浏览器（详见[第 5.11 节](#511-无头浏览器webview支持v101)）。
 - `bgm.requireCookieVerification(reason?)`：立即中止当前脚本执行，并通知上层弹出 WebView 进行 Cookie 验证（需在 `manifest.yaml` 中配置 `features.search.cookieVerification`）。
 - `bgm.invalidateCookiesAndRequireVerification(reason?)`：立即清空当前已失效的持久化 Cookie 并请求弹出 WebView 重新验证。适用于使用中途遭遇网站 WAF 拦截或验证码过期的场景。
 - `bgm.failSearch(message)`：立即中止 `parseSearch` 执行，并将 `message` 直接作为搜索失败提示展示给用户（不暴露原始 JS 异常堆栈）。
@@ -691,6 +695,77 @@ console.error("播放器配置异常:", rawText);
 宿主无需额外配置。若提供 `SourceJSRuntimeConfiguration.onConsoleLog`，回调还会收到原始方法名（`log`、`debug`、`info`、`warn` 或 `error`）和不带宿主前缀的格式化消息。脚本加载或函数执行中的未捕获异常也会以错误级别记录，并在可用时附带脚本来源、行号和调用堆栈；这些运行时异常不会触发 console 回调。
 
 日志页展示打开时的快照。打印新日志后，请返回设置并重新打开“查看日志”，以加载最新记录。
+
+---
+
+### 5.11 无头浏览器（WebView）支持（v1.0.1）
+
+**三个原生解析入口**（`parseSearch`、`parseEpisodes`、`parseVideo`）均可调用 `bgm.requestHeadlessWebView(options)` 申请启动无头浏览器（离屏 `WKWebView`）。在自定义扩展功能中调用或传入与当前入口不匹配的 `stage` 会直接报错。
+
+#### 首次调用用户授权机制（按模块持久化）
+- 模块**首次**申请调用无头浏览器时，弹出系统提示框（展示模块名称：“`<sourceName>`”想使用“浏览器”）。
+- **允许**：按 `packageName` 持久化保存，后续不再重复询问。
+- **拒绝**：按 `packageName` 持久化保存，此后永久禁止使用无头浏览器，不再重复询问。
+- 在搜索源详情页执行“清空持久化数据与 Cookie”或卸载模块会重置授权记录；JS 内的 `storage.clear()` / `cookies.clear()` **无法**清除或篡改授权决定。
+
+#### 调用参数（`bgm.requestHeadlessWebView(options)`）
+
+| 字段 | 类型 | 是否必填 | 说明 |
+| --- | --- | --- | --- |
+| `stage` | `String` | **必填** | 触发时机，必须等于 `bgm.stage`（`"search"` / `"episodes"` / `"video"`）。 |
+| `script` | `String` | 与 `scriptPath` 二选一 | 交由无头浏览器执行的内联 JavaScript 脚本内容。 |
+| `scriptPath` | `String` | 与 `script` 二选一 | ZIP 包内的 `.js` 相对路径（优先相对入口脚本目录查找，再相对包根目录查找）。 |
+| `contract` | `Object` | 建议传入 | 解析器暴露的回传接口契约（可通过 `bgm.headless.contractFor(stage)` 获取，传入时会校验 `stage` 与 `resultType`）。 |
+| `url` | `String` | 可选 | 自定义加载目标 `http(s)` URL（默认继承当前阶段请求 URL）。 |
+| `method` / `headers` / `body` | 多种 | 可选 | 可选覆盖当前阶段默认请求的 HTTP 方法、请求头或请求体。 |
+| `html` | `String` | 可选 | 可选直接加载 HTML 字符串（以 `url` 为 baseURL）。 |
+| `userAgent` | `String` | 可选 | 覆盖无头浏览器 `User-Agent`。 |
+| `injectionTime` | `String` | 可选 | `"documentStart"` 或 `"documentEnd"`（默认）。 |
+| `forMainFrameOnly` | `Boolean` | 可选 | 默认 **`false`**，确保脚本同时注入主页面与嵌套 `<iframe>` 等子框架。 |
+| `timeout` | `Number` | 可选 | 超时秒数（默认 `30`，限制范围 `1...120`）。 |
+| `args` | `Any` | 可选 | 可 JSON 序列化的自定义参数，在 WebView 内通过 `window.__bgmParser.args` 读取。 |
+| `onDenied` | `Function` | 可选 | 未获得审批（拒绝或无可用界面弹窗）时同步触发的回调。 |
+
+#### 执行控制流程
+- **审批通过**：启动隔离的非持久化 `WKWebView`（自动注入模块 `SourcePersistentStore` 中的 Cookie，结束时自动回写），同时**立即停止原 JavaScript 执行**（即使原 JS 用 `try/catch` 包裹，后续语句与副作用桥接也会被拦截）。
+- **审批未通过**：不启动无头浏览器，立即调用 `options.onDenied(result)`（如有）并返回 `{ approved: false, status: "denied" | "unavailable", stage }`，由原 JavaScript 继续走原有回退逻辑。
+
+#### 解析器暴露给无头浏览器的回传接口（`window.__bgmParser`）
+在 `documentStart` 阶段自动注入主文档及**所有嵌套 `<iframe>`**（若 `window.bgmParser` 未定义也会同步挂载别名）：
+- `window.__bgmParser.version`（`"1.0.1"`）、`stage`、`isMainFrame`、`frameUrl`、`args`、`contract`
+- `window.__bgmParser.resolve(result)` — 通用结果回传（按当前阶段契约解码）。
+- `window.__bgmParser.resolveSearch(result)` — `SearchResult`：`[{ title, detailUrl }]`、`{ items: [...], message? }` 或 `{ message }`。
+- `window.__bgmParser.resolveEpisodes(result)` — `EpisodeCatalog`：`{ lines }`、`{ groups }`、`{ episodes }` 或 `[{ title, playPageUrl }]`。
+- `window.__bgmParser.resolveVideo(result)` — `VideoStream`：URL 字符串或 `{ url, headers? }`。
+- `window.__bgmParser.reject(errorOrMessage)` — 主动报错并中止本次无头浏览器执行。
+- `window.__bgmParser.failSearch(message)` — 搜索阶段上报用户可读的失败提示。
+- `window.__bgmParser.requireCookieVerification(reason?)` / `invalidateCookiesAndRequireVerification(reason?)`。
+- `window.__bgmParser.log(level, ...args)`（并自动转发 `console.*` 到应用日志）。
+- `window.__bgmParser.broadcastToFrames(data)` / `onFrameMessage(callback)` — 跨 `iframe` 的 `postMessage` 广播与监听辅助方法。
+
+```javascript
+function parseVideo(ctx) {
+  const res = bgm.requestHeadlessWebView({
+    stage: bgm.stage, // "video"
+    contract: bgm.headless.contractFor("video"),
+    args: { playPageUrl: ctx.playPageUrl },
+    script: `
+      if (!window.__bgmParser.isMainFrame) {
+        const video = document.querySelector('video[src], source[src]');
+        if (video) {
+          const src = video.getAttribute('src');
+          window.__bgmParser.resolveVideo({ url: src, headers: { Referer: window.__bgmParser.frameUrl } });
+        }
+      }
+    `
+  });
+
+  // 仅在用户拒绝授权（或无法弹窗授权）时才会执行到这里：
+  if (!res.approved) {
+    return fallbackStaticParse(ctx);
+  }
+}
+```
 
 ---
 

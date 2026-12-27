@@ -20,6 +20,8 @@ public enum SourceParserError: Error, LocalizedError, Equatable, Sendable {
     case invalidScriptOutput(function: String, message: String)
     case featureNotConfigured(String)
     case cookieVerificationNotConfigured
+    case headlessWebViewExecutionFailed(stage: SourceHeadlessWebViewStage, message: String)
+    case headlessWebViewTimedOut(stage: SourceHeadlessWebViewStage, seconds: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -59,6 +61,10 @@ public enum SourceParserError: Error, LocalizedError, Equatable, Sendable {
             return "搜索源未配置功能：\(feature)"
         case .cookieVerificationNotConfigured:
             return "搜索源未配置 Cookie 验证信息。"
+        case .headlessWebViewExecutionFailed(let stage, let message):
+            return "搜索源无头浏览器（\(stage.displayName)）执行失败：\(message)"
+        case .headlessWebViewTimedOut(let stage, let seconds):
+            return "搜索源无头浏览器（\(stage.displayName)）执行超时（\(seconds) 秒）。"
         }
     }
 }

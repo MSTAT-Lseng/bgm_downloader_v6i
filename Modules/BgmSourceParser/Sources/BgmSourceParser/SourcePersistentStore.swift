@@ -173,6 +173,7 @@ public final class SourcePersistentStore: @unchecked Sendable {
     private struct DiskPayload: Codable {
         var values: [String: SourceValue]
         var cookies: [SourceStoredCookie]
+        var headlessWebViewAuthorization: SourceHeadlessWebViewAuthorization?
     }
 
     public let packageName: String
@@ -320,11 +321,33 @@ public final class SourcePersistentStore: @unchecked Sendable {
         try persistLocked()
     }
 
+    // MARK: - Headless WebView Authorization API
+
+    /// Returns the persisted per-module authorization state for invoking the headless WebView.
+    public func headlessWebViewAuthorization() -> SourceHeadlessWebViewAuthorization {
+        lock.lock()
+        defer { lock.unlock() }
+        return payload.headlessWebViewAuthorization ?? .notDetermined
+    }
+
+    /// Persists the user's headless WebView authorization decision for this module.
+    public func setHeadlessWebViewAuthorization(_ authorization: SourceHeadlessWebViewAuthorization) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        payload.headlessWebViewAuthorization = (authorization == .notDetermined) ? nil : authorization
+        try persistLocked()
+    }
+
+    /// Resets the persisted headless WebView authorization decision back to `.notDetermined`.
+    public func resetHeadlessWebViewAuthorization() throws {
+        try setHeadlessWebViewAuthorization(.notDetermined)
+    }
+
     /// Clears both key-value entries and cookies and removes the backing file.
     public func eraseAllFromDisk() throws {
         lock.lock()
         defer { lock.unlock() }
-        payload = DiskPayload(values: [:], cookies: [])
+        payload = DiskPayload(values: [:], cookies: [], headlessWebViewAuthorization: nil)
         if FileManager.default.fileExists(atPath: fileURL.path) {
             do {
                 try FileManager.default.removeItem(at: fileURL)
@@ -338,7 +361,7 @@ public final class SourcePersistentStore: @unchecked Sendable {
 
     private static func loadPayload(at fileURL: URL) throws -> DiskPayload {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return DiskPayload(values: [:], cookies: [])
+            return DiskPayload(values: [:], cookies: [], headlessWebViewAuthorization: nil)
         }
         let data: Data
         do {

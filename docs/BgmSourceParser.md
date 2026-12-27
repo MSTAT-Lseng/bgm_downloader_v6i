@@ -28,8 +28,8 @@ For authoring `.zip` source modules, see:
 
 - `Modules/BgmSourceParser/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSourceParser/Sources/BgmSourceParser/`
-  - `BgmSourceParser.swift` — Parser version (`1.0.0`) and default `User-Agent`.
-  - `SourceParserError.swift` — Localized error enum (Chinese UI descriptions).
+  - `BgmSourceParser.swift` — Parser version (`1.0.1`) and default `User-Agent`.
+  - `SourceParserError.swift` — Localized error enum (Chinese UI descriptions), including headless WebView execution/timeout errors.
   - `SourceValue.swift` — `Codable`, `Sendable` dynamic value tree for YAML, storage, and JS bridging.
   - `SourceVersionRange.swift` — `SourceSemanticVersion` and SemVer range evaluator (`^`, `~`, `>=`, `<`, `-`, `x`, `||`).
   - `SourceYAMLParser.swift` — Pure-Swift YAML 1.2 subset parser.
@@ -38,10 +38,11 @@ For authoring `.zip` source modules, see:
   - `SourceWebViewScript.swift` — Multi-file WebView user script models (`SourceWebViewFallbackStage`, `SourceWebViewScriptInjectionTime`, `SourceWebViewUserScriptConfig`, `SourceWebViewUserScript`) with wildcard URL matching and isolated IIFE wrapping.
   - `SourceModels.swift` — `SourcePackage`, WebView fallback descriptors, and search/episode/video outcome models.
   - `SourceSignatureVerifier.swift` — Ed25519 cryptographic integrity & update identity verifier.
-  - `SourcePersistentStore.swift` — Per-`packageName` key-value & cookie store (`SourceStorageRegistry`).
+  - `SourcePersistentStore.swift` — Per-`packageName` key-value, cookie, and headless WebView authorization store (`SourceStorageRegistry`).
+  - `SourceHeadlessWebView.swift` — Headless `WKWebView` contracts (`SourceHeadlessWebViewContract`), serialized first-time UIKit authorization coordinator, and offscreen `WKSourceHeadlessWebViewExecutor` with nested `<iframe>` support and isolated cookie seeding/sync-back.
   - `SourceHTTPClient.swift` — `SourceHTTPTransport`, ephemeral `URLSession` client, and charset decoder (`UTF-8`, `GBK`/`GB18030`, `Big5`, `Shift_JIS`, `EUC-JP`).
   - `SourceHTMLBridgeProtocol.swift` / `SourceHTMLBridge.swift` — `SwiftSoup` DOM handle bridge.
-  - `SourceJSRuntime.swift` — `JavaScriptCore` sandbox (`html`, `http`, `storage`, `cookies`, `codec`, `url`, `require`, `bgm`, `console`).
+  - `SourceJSRuntime.swift` — `JavaScriptCore` sandbox (`html`, `http`, `storage`, `cookies`, `codec`, `url`, `require`, `bgm`, `console`), including `bgm.requestHeadlessWebView(...)`, `bgm.headless`, and `bgm.stage`.
   - `SourceParserSession.swift` — Main async session orchestrating `search`, `fetchEpisodes`, `resolveVideo`, and `executeExtension`.
   - `SourceCookieVerificationViewController.swift` — UIKit + WebKit interactive cookie verification controller.
 - `Modules/BgmSourceParser/Tests/BgmSourceParserTests/` — YAML, SemVer, manifest validation, full pipeline, shared storage, and Ed25519 update tests.
@@ -72,6 +73,7 @@ For authoring `.zip` source modules, see:
 
 - Progressive fallback validation: `features.search` (with `request`) is required for all modules; `features.episodes` and `features.video` (as well as `supportsNativeSearch`, `supportsNativeEpisodes`, and `supportsNativeVideo`) are optional and default to `false`, falling back to the in-app WebView when omitted or disabled.
 - Modules may declare one or more standalone `.js` files under `webView.scripts` (separate from the parser entry `script.js`) with `injectionTime` (`documentStart` / `documentEnd`), `forMainFrameOnly`, optional `stages` (`search`, `episodes`, `video`), and URL `match` / `exclude` wildcards for ad-blocking and page beautification in the in-app WebView. All packaged `.js` files are covered by Ed25519 package signature verification.
+- Headless WebView (v1.0.1): Native `search`, `episodes`, and `video` scripts may call `bgm.requestHeadlessWebView(...)` with the triggering stage, script content (inline `script` or archive `scriptPath`), and explicit callback contract (`bgm.headless.contractFor(stage)`). On first invocation per `packageName`, the parser prompts the user once (allow = persisted allow; deny = persisted permanent denial; clearing persistent data or uninstalling resets the decision; JS `storage.clear()` / `cookies.clear()` cannot modify it). When approved, original JS execution terminates immediately (with side-effecting bridges gated even inside `try/catch`) and an offscreen `WKWebView` (non-persistent data store seeded with module cookies, synced back on completion, `forMainFrameOnly: false` by default for nested `<iframe>`s) runs the script and receives results via `window.__bgmParser`. When not approved, the original JS is notified (`{ approved: false, status }` and optional `onDenied`) and continues its own fallback logic.
 - `URLSessionSourceHTTPTransport` uses an ephemeral `URLSessionConfiguration` with `httpShouldSetCookies = false` so global `HTTPCookieStorage.shared` never leaks state across modules.
 - Each JS execution enforces a sub-request budget (`maxHTTPRequestsPerExecution`, default `25`) and runs off the main thread.
 - Module scripts can call `console.log/debug/info/warn/error(...args)` from the entry script, feature functions, and CommonJS helpers. Messages are persisted through `BgmLogger` under `BgmSourceParser`, tagged with `[packageName][JS][functionName]`, and visible in Settings → 查看日志 without configuring `onConsoleLog`. The optional callback remains an additional observer of the original console level and formatted message.

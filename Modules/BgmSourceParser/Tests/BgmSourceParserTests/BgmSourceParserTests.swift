@@ -781,6 +781,350 @@ final class BgmSourceParserTests: XCTestCase {
 
     // MARK: - Ed25519 Cryptographic Signature & Update Pinning
 
+    // MARK: - Headless WebView (v1.0.1)
+
+    func testParserVersionIs101AndMatchesCaretRange() throws {
+        XCTAssertEqual(BgmSourceParser.version, "1.0.1")
+        XCTAssertEqual(BgmSourceParser.semanticVersion, SourceSemanticVersion(major: 1, minor: 0, patch: 1))
+        let range = try XCTUnwrap(SourceVersionRange(parsing: "^1.0.1"))
+        XCTAssertTrue(range.contains(BgmSourceParser.semanticVersion))
+        XCTAssertFalse(range.contains(SourceSemanticVersion(major: 1, minor: 0, patch: 0)))
+    }
+
+    func testHeadlessWebViewDeniedPersistsAndNotifiesOriginalJS() async throws {
+        let promptCounter = ThreadSafeCounter()
+        let executorCounter = ThreadSafeCounter()
+
+        let yaml = """
+        name: "无头拒绝测试源"
+        packageName: com.example.headless.denied
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.1"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+        """
+
+        let script = """
+        function parseSearch(ctx) {
+            let deniedNotified = false;
+            const decision = bgm.requestHeadlessWebView({
+                stage: bgm.stage,
+                script: 'window.__bgmParser.resolveSearch([]);',
+                contract: bgm.headless.contractFor('search'),
+                onDenied: function(info) {
+                    deniedNotified = (info && info.approved === false && info.status === 'denied');
+                }
+            });
+            // Original JS must continue and must not be able to wipe the persisted denial.
+            storage.clear();
+            cookies.clear();
+            if (!decision.approved && deniedNotified) {
+                return [{ title: '回退结果-' + ctx.keyword, detailUrl: 'https://example.com/d/1' }];
+            }
+            return [];
+        }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data(script.utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: MockHTTPTransport { spec in
+                SourceHTTPResponseData(statusCode: 200, finalURL: spec.url, headers: [:], rawBody: Data(), decodedBody: "")
+            },
+            runtimeConfiguration: SourceJSRuntimeConfiguration(
+                headlessWebViewAuthorizer: { _ in
+                    promptCounter.increment()
+                    return .deny
+                },
+                headlessWebViewExecutor: MockHeadlessWebViewExecutor { _, _ in
+                    executorCounter.increment()
+                    return .resolved(value: .array([]), finalURL: URL(string: "https://example.com")!)
+                }
+            )
+        )
+
+        let first = try await session.search(keyword: "芙莉莲")
+        guard case .results(let items1) = first else {
+            return XCTFail("Expected fallback search results after denial")
+        }
+        XCTAssertEqual(items1.first?.title, "回退结果-芙莉莲")
+        XCTAssertEqual(promptCounter.value, 1)
+        XCTAssertEqual(executorCounter.value, 0)
+        XCTAssertEqual(session.store.headlessWebViewAuthorization(), .denied)
+
+        // Second invocation must NOT re-prompt the user.
+        let second = try await session.search(keyword: "孤独摇滚")
+        guard case .results(let items2) = second else {
+            return XCTFail("Expected fallback search results on subsequent denied call")
+        }
+        XCTAssertEqual(items2.first?.title, "回退结果-孤独摇滚")
+        XCTAssertEqual(promptCounter.value, 1)
+        XCTAssertEqual(executorCounter.value, 0)
+    }
+
+    func testHeadlessWebViewAllowedStopsOriginalJSAcrossAllThreeStages() async throws {
+        let promptCounter = ThreadSafeCounter()
+        let recordedStages = ThreadSafeStringList()
+
+        let yaml = """
+        name: "无头允许测试源"
+        packageName: com.example.headless.allowed
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.1"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+          episodes:
+            supportsNativeEpisodes: true
+          video:
+            supportsNativeVideo: true
+        """
+
+        let script = """
+        function parseSearch(ctx) {
+            try {
+                bgm.requestHeadlessWebView({
+                    stage: 'search',
+                    script: 'window.__bgmParser.resolveSearch([{ title: "WebView 搜索项", detailUrl: "/detail/99" }]);',
+                    contract: bgm.headless.contracts.search
+                });
+            } catch (e) {
+                // Even inside try/catch, subsequent native side effects must be blocked.
+                storage.set('shouldNotExistAfterSearch', 'bad');
+            }
+            storage.set('shouldNotExistAfterSearch2', 'bad');
+            return [];
+        }
+
+        function parseEpisodes(ctx) {
+            bgm.requestHeadlessWebView({
+                stage: 'episodes',
+                scriptPath: './headless/episodes.js',
+                contract: bgm.headless.contractFor('episodes')
+            });
+            storage.set('shouldNotExistAfterEpisodes', 'bad');
+            return [];
+        }
+
+        function parseVideo(ctx) {
+            bgm.requestHeadlessWebView({
+                stage: 'video',
+                script: 'window.__bgmParser.resolveVideo({ url: "https://cdn.example.com/v.m3u8" });',
+                contract: bgm.headless.contracts.video,
+                args: { playPageUrl: ctx.playPageUrl }
+            });
+            storage.set('shouldNotExistAfterVideo', 'bad');
+            return 'https://bad.example.com/should-not-run.m3u8';
+        }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data(script.utf8),
+            "headless/episodes.js": Data("window.__bgmParser.resolveEpisodes([{ title: '第01话', playPageUrl: '/play/99-1' }]);".utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: MockHTTPTransport { spec in
+                SourceHTTPResponseData(statusCode: 200, finalURL: spec.url, headers: [:], rawBody: Data(), decodedBody: "")
+            },
+            runtimeConfiguration: SourceJSRuntimeConfiguration(
+                headlessWebViewAuthorizer: { _ in
+                    promptCounter.increment()
+                    return .allow
+                },
+                headlessWebViewExecutor: MockHeadlessWebViewExecutor { request, _ in
+                    recordedStages.append(request.stage.rawValue)
+                    switch request.stage {
+                    case .search:
+                        return .resolved(
+                            value: .array([.object(["title": .string("WebView 搜索项"), "detailUrl": .string("/detail/99")])]),
+                            finalURL: request.url
+                        )
+                    case .episodes:
+                        XCTAssertTrue(request.scriptSource.contains("resolveEpisodes"))
+                        XCTAssertEqual(request.scriptLabel, "headless/episodes.js")
+                        return .resolved(
+                            value: .array([.object(["title": .string("第01话"), "playPageUrl": .string("/play/99-1")])]),
+                            finalURL: request.url
+                        )
+                    case .video:
+                        XCTAssertEqual(request.arguments.objectValue?["playPageUrl"]?.stringValue, "https://example.com/play/99-1")
+                        return .resolved(
+                            value: .object(["url": .string("https://cdn.example.com/v.m3u8"), "headers": .object(["Referer": .string("https://example.com/")])]),
+                            finalURL: request.url
+                        )
+                    }
+                }
+            )
+        )
+
+        let searchOutcome = try await session.search(keyword: "测试")
+        guard case .results(let items) = searchOutcome, let first = items.first else {
+            return XCTFail("Expected headless search result")
+        }
+        XCTAssertEqual(first.detailURL.absoluteString, "https://example.com/detail/99")
+
+        let episodesOutcome = try await session.fetchEpisodes(detailURL: first.detailURL)
+        guard case .catalog(let catalog) = episodesOutcome, let firstEp = catalog.allEpisodes.first else {
+            return XCTFail("Expected headless episode catalog")
+        }
+        XCTAssertEqual(firstEp.playPageURL.absoluteString, "https://example.com/play/99-1")
+
+        let videoOutcome = try await session.resolveVideo(playPageURL: firstEp.playPageURL)
+        guard case .stream(let stream) = videoOutcome else {
+            return XCTFail("Expected headless video stream")
+        }
+        XCTAssertEqual(stream.url.absoluteString, "https://cdn.example.com/v.m3u8")
+        XCTAssertEqual(stream.headers["Referer"], "https://example.com/")
+
+        // Prompted exactly once across all 3 stages; original JS post-handoff writes never ran.
+        XCTAssertEqual(promptCounter.value, 1)
+        XCTAssertEqual(recordedStages.items, ["search", "episodes", "video"])
+        XCTAssertFalse(session.store.hasValue(forKey: "shouldNotExistAfterSearch"))
+        XCTAssertFalse(session.store.hasValue(forKey: "shouldNotExistAfterSearch2"))
+        XCTAssertFalse(session.store.hasValue(forKey: "shouldNotExistAfterEpisodes"))
+        XCTAssertFalse(session.store.hasValue(forKey: "shouldNotExistAfterVideo"))
+    }
+
+    func testHeadlessWebViewParameterValidationRejectsInvalidCalls() async throws {
+        let yaml = """
+        name: "无头校验测试源"
+        packageName: com.example.headless.validation
+        versionName: "1.0.0"
+        versionCode: 1
+        compatibleParserVersion: "^1.0.1"
+        developer: "Tester"
+        features:
+          search:
+            supportsNativeSearch: true
+            request:
+              url: "https://example.com/search"
+              keywordParam: q
+          custom:
+            function: runCustom
+        """
+
+        let script = """
+        function parseSearch(ctx) {
+            if (ctx.keyword === 'stage_mismatch') {
+                bgm.requestHeadlessWebView({ stage: 'video', script: 'window.__bgmParser.resolveVideo("https://a.com/v.m3u8");' });
+            }
+            if (ctx.keyword === 'missing_script') {
+                bgm.requestHeadlessWebView({ stage: 'search' });
+            }
+            if (ctx.keyword === 'bad_contract') {
+                bgm.requestHeadlessWebView({ stage: 'search', script: 'window.__bgmParser.resolveSearch([]);', contract: { stage: 'video' } });
+            }
+            return [];
+        }
+
+        function runCustom() {
+            bgm.requestHeadlessWebView({ stage: 'search', script: 'window.__bgmParser.resolveSearch([]);' });
+        }
+        """
+
+        let zipData = try Self.makeZip(entries: [
+            "manifest.yaml": Data(yaml.utf8),
+            "script.js": Data(script.utf8),
+        ])
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let session = try SourceParserSession(
+            zipData: zipData,
+            storageRegistry: registry,
+            httpTransport: MockHTTPTransport { spec in
+                SourceHTTPResponseData(statusCode: 200, finalURL: spec.url, headers: [:], rawBody: Data(), decodedBody: "")
+            }
+        )
+
+        for keyword in ["stage_mismatch", "missing_script", "bad_contract"] {
+            do {
+                _ = try await session.search(keyword: keyword)
+                XCTFail("Expected invalidRequestConfiguration for \(keyword)")
+            } catch SourceParserError.invalidRequestConfiguration {
+                // expected
+            }
+        }
+
+        do {
+            _ = try await session.executeExtension(featureName: "custom")
+            XCTFail("Expected invalidRequestConfiguration when invoked from custom extension")
+        } catch SourceParserError.invalidRequestConfiguration {
+            // expected
+        }
+    }
+
+    #if canImport(UIKit) && canImport(WebKit)
+    func testWKHeadlessWebViewExecutorSupportsNestedIframeCallback() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = SourceStorageRegistry(directoryURL: tempDir)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = try registry.store(forPackageName: "com.example.headless.iframe")
+
+        let nestedHTML = """
+        <!doctype html>
+        <html><body>
+        <iframe srcdoc="<!doctype html><html><body><div id='stream' data-url='https://cdn.example.com/nested/ep1.m3u8'></div></body></html>"></iframe>
+        </body></html>
+        """
+
+        let script = """
+        if (!window.__bgmParser.isMainFrame) {
+            var el = document.getElementById('stream');
+            if (el) {
+                window.__bgmParser.resolveVideo({ url: el.getAttribute('data-url') });
+            }
+        }
+        """
+
+        let request = SourceHeadlessWebViewRequest(
+            packageName: "com.example.headless.iframe",
+            sourceName: "Iframe Test",
+            stage: .video,
+            url: URL(string: "https://example.com/play/1")!,
+            htmlString: nestedHTML,
+            userAgent: BgmSourceParser.defaultUserAgent,
+            scriptSource: script,
+            forMainFrameOnly: false,
+            timeoutInterval: 10.0
+        )
+
+        let executor = WKSourceHeadlessWebViewExecutor()
+        let output = try await executor.execute(request, store: store)
+        guard case .resolved(let value, _) = output else {
+            return XCTFail("Expected .resolved output from nested iframe")
+        }
+        XCTAssertEqual(value.objectValue?["url"]?.stringValue, "https://cdn.example.com/nested/ep1.m3u8")
+    }
+    #endif
+
     func testEd25519DetachedSignatureAndUpdateVerification() throws {
         let publisherKey = Curve25519.Signing.PrivateKey()
         let attackerKey = Curve25519.Signing.PrivateKey()
@@ -1041,5 +1385,50 @@ private struct MockHTTPTransport: SourceHTTPTransport {
 
     func send(_ spec: SourceHTTPRequestSpec) throws -> SourceHTTPResponseData {
         try handler(spec)
+    }
+}
+
+private struct MockHeadlessWebViewExecutor: SourceHeadlessWebViewExecutor {
+    let handler: @Sendable (SourceHeadlessWebViewRequest, SourcePersistentStore) async throws -> SourceHeadlessWebViewOutput
+
+    func execute(
+        _ request: SourceHeadlessWebViewRequest,
+        store: SourcePersistentStore
+    ) async throws -> SourceHeadlessWebViewOutput {
+        try await handler(request, store)
+    }
+}
+
+private final class ThreadSafeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+}
+
+private final class ThreadSafeStringList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    var items: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+
+    func append(_ value: String) {
+        lock.lock()
+        values.append(value)
+        lock.unlock()
     }
 }

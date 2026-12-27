@@ -55,21 +55,25 @@ final class BgmSourceModuleTests: XCTestCase {
         let enabledOnly = try await store.listSources(onlyEnabled: true)
         XCTAssertEqual(enabledOnly.map(\.packageName), ["com.example.alpha"])
 
-        // Write persistent data & cookies for Alpha, verify usage summary & cleanup
+        // Write persistent data, cookies, and headless WebView authorization for Alpha, verify usage summary & cleanup
         let alphaPersistent = try storageRegistry.store(forPackageName: "com.example.alpha")
         try alphaPersistent.setValue(.string("token_xyz"), forKey: "auth")
         try alphaPersistent.upsertCookie(SourceStoredCookie(name: "sid", value: "123", domain: "example.com"))
+        try alphaPersistent.setHeadlessWebViewAuthorization(.denied)
 
         let usageBeforeClear = try await store.storageUsage(forPackageName: "com.example.alpha")
         XCTAssertEqual(usageBeforeClear.keyCount, 1)
         XCTAssertEqual(usageBeforeClear.cookieCount, 1)
+        XCTAssertTrue(usageBeforeClear.hasHeadlessWebViewAuthorization)
 
         try await store.clearPersistentData(forPackageName: "com.example.alpha")
         let usageAfterClear = try await store.storageUsage(forPackageName: "com.example.alpha")
         XCTAssertTrue(usageAfterClear.isEmpty)
+        XCTAssertEqual(alphaPersistent.headlessWebViewAuthorization(), .notDetermined)
 
-        // Re-populate data and uninstall Alpha -> both record and persistent storage must be removed
+        // Re-populate data and authorization, then uninstall Alpha -> record, storage, and auth must be removed
         try alphaPersistent.setValue(.int(42), forKey: "temp")
+        try alphaPersistent.setHeadlessWebViewAuthorization(.allowed)
         let removed = try await store.uninstall(packageName: "com.example.alpha")
         XCTAssertTrue(removed)
 
@@ -78,6 +82,7 @@ final class BgmSourceModuleTests: XCTestCase {
         XCTAssertEqual(remaining.first?.sortOrder, 0)
         let freshAlphaStore = try storageRegistry.store(forPackageName: "com.example.alpha")
         XCTAssertTrue(freshAlphaStore.keys().isEmpty)
+        XCTAssertEqual(freshAlphaStore.headlessWebViewAuthorization(), .notDetermined)
     }
 
     func testSignedRemoteYAMLUpdateCheckAndUpgradePreservesState() async throws {

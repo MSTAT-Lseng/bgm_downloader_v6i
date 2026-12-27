@@ -60,9 +60,9 @@ Manages installed `.zip` search source modules on device:
   - `installOrUpdate(fromLocalFileURL:) throws -> SourceInstallOutcome`
   - `setEnabled(_:forPackageName:) throws -> InstalledSourceRecord`
   - `moveSource(from:to:) throws -> [InstalledSourceRecord]`
-  - `storageUsage(forPackageName:) throws -> SourceStorageUsageSummary`
-  - `clearPersistentData(forPackageName:) throws`
-  - `uninstall(packageName:) throws -> Bool`
+  - `storageUsage(forPackageName:) throws -> SourceStorageUsageSummary` — includes key count, cookie count, and whether headless WebView authorization is recorded.
+  - `clearPersistentData(forPackageName:) throws` — clears saved key-value entries, cookies, and resets persisted headless WebView authorization.
+  - `uninstall(packageName:) throws -> Bool` — removes the `.zip` archive, cached icon, persistent storage, cookies, and headless WebView authorization.
 - `SourceUpdateClient`:
   - `downloadZip(fromURLString:) async throws -> Data` / `downloadZip(from:) async throws -> Data`
   - `downloadAndInstall(from:expectedPackageName:in:) async throws -> SourceInstallOutcome` — downloads a remote `.zip`, verifies its cryptographic signature (when signed) and optional `expectedPackageName`, and installs/updates it via `SourceModuleStore` (enforcing publisher signature pinning on upgrades).

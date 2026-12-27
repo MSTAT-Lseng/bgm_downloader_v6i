@@ -10,6 +10,17 @@ public struct SourceJSRuntimeConfiguration: Sendable {
     /// Default timeout (in seconds) for `http.*` calls initiated by JavaScript.
     public var defaultRequestTimeout: TimeInterval
 
+    /// Default timeout (in seconds) for headless WebView executions requested by JavaScript.
+    public var defaultHeadlessWebViewTimeout: TimeInterval
+
+    /// Optional custom handler for presenting the per-module first-time headless WebView authorization prompt.
+    /// Defaults to a native UIKit `UIAlertController` when `nil`.
+    public var headlessWebViewAuthorizer: SourceHeadlessWebViewAuthorizationHandler?
+
+    /// Optional custom headless WebView executor backend.
+    /// Defaults to `WKSourceHeadlessWebViewExecutor` when `nil`.
+    public var headlessWebViewExecutor: (any SourceHeadlessWebViewExecutor)?
+
     /// Optional observer for `console.log` / `debug` / `info` / `warn` / `error` messages.
     /// Messages are also persisted to the application's log store without configuring this callback.
     public var onConsoleLog: (@Sendable (_ level: String, _ message: String) -> Void)?
@@ -17,12 +28,24 @@ public struct SourceJSRuntimeConfiguration: Sendable {
     public init(
         maxHTTPRequestsPerExecution: Int = 25,
         defaultRequestTimeout: TimeInterval = 20.0,
+        defaultHeadlessWebViewTimeout: TimeInterval = 30.0,
+        headlessWebViewAuthorizer: SourceHeadlessWebViewAuthorizationHandler? = nil,
+        headlessWebViewExecutor: (any SourceHeadlessWebViewExecutor)? = nil,
         onConsoleLog: (@Sendable (_ level: String, _ message: String) -> Void)? = nil
     ) {
         self.maxHTTPRequestsPerExecution = maxHTTPRequestsPerExecution
         self.defaultRequestTimeout = defaultRequestTimeout
+        self.defaultHeadlessWebViewTimeout = defaultHeadlessWebViewTimeout
+        self.headlessWebViewAuthorizer = headlessWebViewAuthorizer
+        self.headlessWebViewExecutor = headlessWebViewExecutor
         self.onConsoleLog = onConsoleLog
     }
+}
+
+/// Active native parsing stage context passed into `SourceJSRuntime` invocations.
+struct SourceJSStageContext: Sendable {
+    let stage: SourceHeadlessWebViewStage
+    let defaultAction: SourceBrowserNavigationAction
 }
 
 /// Outcome of calling a JavaScript function inside `SourceJSRuntime`.
@@ -30,6 +53,7 @@ enum SourceJSExecutionResult: Sendable {
     case value(SourceValue)
     case cookieVerificationRequested(reason: String?)
     case searchFailed(message: String)
+    case headlessWebViewRequested(SourceHeadlessWebViewRequest)
 }
 
 /// Isolated `JavaScriptCore` execution engine for search source scripts.
@@ -44,6 +68,7 @@ enum SourceJSExecutionResult: Sendable {
 /// - `console`: Persistent diagnostic logging visible in Settings
 /// - `bgm.requireCookieVerification(reason?)`: Mid-execution cookie challenge trigger
 /// - `bgm.failSearch(message)`: Mid-execution custom search failure message trigger
+/// - `bgm.requestHeadlessWebView(options)`: User-authorized headless WebView handoff (stops original JS when approved)
 final class SourceJSRuntime: @unchecked Sendable {
     private let package: SourcePackage
     private let store: SourcePersistentStore
@@ -72,7 +97,8 @@ final class SourceJSRuntime: @unchecked Sendable {
     func invoke(
         functionName: String,
         argument: SourceValue,
-        effectiveUserAgent: String
+        effectiveUserAgent: String,
+        stageContext: SourceJSStageContext? = nil
     ) async throws -> SourceJSExecutionResult {
         try await withCheckedThrowingContinuation { continuation in
             workerQueue.async {
@@ -81,6 +107,7 @@ final class SourceJSRuntime: @unchecked Sendable {
                         functionName: functionName,
                         argument: argument,
                         effectiveUserAgent: effectiveUserAgent,
+                        stageContext: stageContext,
                         requireFunction: true
                     ) else {
                         throw SourceParserError.scriptExecutionFailed(
@@ -117,6 +144,7 @@ final class SourceJSRuntime: @unchecked Sendable {
                         functionName: functionName,
                         argument: argument,
                         effectiveUserAgent: effectiveUserAgent,
+                        stageContext: nil,
                         requireFunction: false
                     )
                     continuation.resume(returning: result)
@@ -138,12 +166,24 @@ final class SourceJSRuntime: @unchecked Sendable {
         var requestedCookieVerification = false
         var cookieVerificationReason: String?
         var searchFailureMessage: String?
+        var headlessWebViewRequest: SourceHeadlessWebViewRequest?
+
+        var isTerminatedByControlSignal: Bool {
+            requestedCookieVerification || searchFailureMessage != nil || headlessWebViewRequest != nil
+        }
+
+        var controlSignalToken: String {
+            if headlessWebViewRequest != nil { return "__BGM_HEADLESS_WEBVIEW_HANDOFF__" }
+            if requestedCookieVerification { return "__BGM_COOKIE_VERIFICATION_REQUIRED__" }
+            return "__BGM_SEARCH_FAILED__"
+        }
     }
 
     private func invokeSynchronously(
         functionName: String,
         argument: SourceValue,
         effectiveUserAgent: String,
+        stageContext: SourceJSStageContext?,
         requireFunction: Bool
     ) throws -> SourceJSExecutionResult? {
         guard let entrySource = package.entryScriptSource else {
@@ -194,7 +234,7 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         // 1. Install native bridge primitives
-        installConsoleBridge(in: context, functionName: functionName)
+        installConsoleBridge(in: context, state: state, functionName: functionName)
         installStorageBridge(in: context, state: state, throwJS: throwJS)
         installCookieBridge(in: context, state: state, throwJS: throwJS)
         installCodecAndURLBridge(in: context)
@@ -206,9 +246,15 @@ final class SourceJSRuntime: @unchecked Sendable {
             throwJS: throwJS
         )
         installModuleRequireBridge(in: context, throwJS: throwJS)
-        installBgmControlBridge(in: context, state: state, throwJS: throwJS)
+        installBgmControlBridge(
+            in: context,
+            state: state,
+            effectiveUserAgent: effectiveUserAgent,
+            stageContext: stageContext,
+            throwJS: throwJS
+        )
 
-        // 2. Inject `env` metadata
+        // 2. Inject `env` metadata and headless WebView stage/contract definitions
         let envValue: SourceValue = .object([
             "packageName": .string(package.manifest.packageName),
             "sourceName": .string(package.manifest.name),
@@ -220,6 +266,19 @@ final class SourceJSRuntime: @unchecked Sendable {
         ])
         let envJSON = try envValue.toJSONString()
         context.setObject(envJSON, forKeyedSubscript: "__bgm_env_json" as NSString)
+        context.setObject(
+            stageContext?.stage.rawValue ?? (NSNull() as Any),
+            forKeyedSubscript: "__bgm_current_stage" as NSString
+        )
+        let contractsValue: SourceValue = .object([
+            SourceHeadlessWebViewStage.search.rawValue: SourceHeadlessWebViewContract.standard(for: .search).toSourceValue(),
+            SourceHeadlessWebViewStage.episodes.rawValue: SourceHeadlessWebViewContract.standard(for: .episodes).toSourceValue(),
+            SourceHeadlessWebViewStage.video.rawValue: SourceHeadlessWebViewContract.standard(for: .video).toSourceValue(),
+        ])
+        context.setObject(
+            try contractsValue.toJSONString(),
+            forKeyedSubscript: "__bgm_headless_contracts_json" as NSString
+        )
 
         // 3. Evaluate standard JS runtime prelude
         context.evaluateScript(Self.bootstrapPreludeJS, withSourceURL: URL(string: "bgm://runtime/prelude.js"))
@@ -243,6 +302,9 @@ final class SourceJSRuntime: @unchecked Sendable {
             entrySource,
             withSourceURL: URL(string: "bgm://module/\(package.manifest.scriptPath)")
         )
+        if let headlessRequest = state.headlessWebViewRequest {
+            return .headlessWebViewRequested(headlessRequest)
+        }
         if state.requestedCookieVerification {
             return .cookieVerificationRequested(reason: state.cookieVerificationReason)
         }
@@ -306,6 +368,12 @@ final class SourceJSRuntime: @unchecked Sendable {
             withSourceURL: URL(string: "bgm://runtime/invoke.js")
         )
 
+        if let headlessRequest = state.headlessWebViewRequest {
+            BgmSourceParser.logger.i(
+                "[\(package.manifest.packageName)] JS '\(functionName)' handed off execution to headless WebView (stage=\(headlessRequest.stage.rawValue))"
+            )
+            return .headlessWebViewRequested(headlessRequest)
+        }
         if state.requestedCookieVerification {
             BgmSourceParser.logger.w(
                 "[\(package.manifest.packageName)] JS '\(functionName)' requested cookie verification: \(state.cookieVerificationReason ?? "no reason")"
@@ -344,10 +412,11 @@ final class SourceJSRuntime: @unchecked Sendable {
 
     // MARK: - Native Bridges
 
-    private func installConsoleBridge(in context: JSContext, functionName: String) {
+    private func installConsoleBridge(in context: JSContext, state: InvocationState, functionName: String) {
         let logHandler = configuration.onConsoleLog
         let packageName = package.manifest.packageName
         let logBlock: @convention(block) (String, String) -> Void = { level, message in
+            guard !state.isTerminatedByControlSignal else { return }
             let normalized = level.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let formatted = "[\(packageName)][JS][\(functionName)] \(message)"
             switch normalized {
@@ -368,10 +437,22 @@ final class SourceJSRuntime: @unchecked Sendable {
     private func installBgmControlBridge(
         in context: JSContext,
         state: InvocationState,
+        effectiveUserAgent: String,
+        stageContext: SourceJSStageContext?,
         throwJS: @escaping (JSContext, String) -> Void
     ) {
         let storeRef = store
+        let packageRef = package
+        let defaultHeadlessTimeout = configuration.defaultHeadlessWebViewTimeout
+        let customAuthorizer = configuration.headlessWebViewAuthorizer
+
         let requireCookieBlock: @convention(block) (String) -> Void = { reason in
+            if state.isTerminatedByControlSignal {
+                if let current = JSContext.current() {
+                    throwJS(current, state.controlSignalToken)
+                }
+                return
+            }
             state.requestedCookieVerification = true
             let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             state.cookieVerificationReason = trimmed.isEmpty ? nil : trimmed
@@ -383,12 +464,19 @@ final class SourceJSRuntime: @unchecked Sendable {
 
         // Allow scripts to clear cookies & request verification in one step if needed.
         let invalidateCookiesBlock: @convention(block) () -> Void = {
+            guard !state.isTerminatedByControlSignal else { return }
             try? storeRef.clearCookies()
         }
         context.setObject(invalidateCookiesBlock, forKeyedSubscript: "__native_clear_cookies_silent" as NSString)
 
         // Allow scripts to report a user-facing search failure message without exposing raw JS stack traces.
         let failSearchBlock: @convention(block) (String) -> Void = { message in
+            if state.isTerminatedByControlSignal {
+                if let current = JSContext.current() {
+                    throwJS(current, state.controlSignalToken)
+                }
+                return
+            }
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
             state.searchFailureMessage = trimmed.isEmpty ? "搜索失败，请重试。" : trimmed
             if let current = JSContext.current() {
@@ -396,6 +484,290 @@ final class SourceJSRuntime: @unchecked Sendable {
             }
         }
         context.setObject(failSearchBlock, forKeyedSubscript: "__native_fail_search" as NSString)
+
+        // Headless WebView invocation bridge with explicit validation, first-time user authorization,
+        // stop-on-approve handoff, and continue-on-deny notification back to the calling JS.
+        let requestHeadlessBlock: @convention(block) (String) -> String = { optionsJSON in
+            if state.isTerminatedByControlSignal {
+                if let current = JSContext.current() {
+                    throwJS(current, state.controlSignalToken)
+                }
+                return #"{"approved":false,"status":"terminated"}"#
+            }
+
+            func failWith(_ error: SourceParserError) -> String {
+                state.fatalError = error
+                if let current = JSContext.current() {
+                    throwJS(current, error.localizedDescription)
+                }
+                return #"{"approved":false,"status":"error"}"#
+            }
+
+            guard let stageContext else {
+                return failWith(
+                    .invalidRequestConfiguration(
+                        "Headless WebView is only available in native 'search', 'episodes', and 'video' stages."
+                    )
+                )
+            }
+
+            let parsed: SourceValue
+            do {
+                parsed = try SourceValue.fromJSONString(optionsJSON)
+            } catch {
+                return failWith(
+                    .invalidRequestConfiguration("bgm.requestHeadlessWebView options must be valid JSON: \(error.localizedDescription)")
+                )
+            }
+            guard let obj = parsed.objectValue else {
+                return failWith(
+                    .invalidRequestConfiguration("bgm.requestHeadlessWebView expects an options object.")
+                )
+            }
+
+            // 1. Validate triggering stage (required)
+            guard let rawStage = obj["stage"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let requestedStage = SourceHeadlessWebViewStage(rawValue: rawStage) else {
+                return failWith(
+                    .invalidRequestConfiguration("bgm.requestHeadlessWebView requires 'stage' ('search', 'episodes', or 'video').")
+                )
+            }
+            guard requestedStage == stageContext.stage else {
+                return failWith(
+                    .invalidRequestConfiguration(
+                        "Headless WebView stage mismatch: requested '\(requestedStage.rawValue)' inside '\(stageContext.stage.rawValue)' stage."
+                    )
+                )
+            }
+
+            // 2. Validate script content (inline `script` OR archive `scriptPath`, required)
+            let inlineScript = obj["script"]?.stringValue
+            let hasInlineScript = (inlineScript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            let rawScriptPath = obj["scriptPath"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasScriptPath = (rawScriptPath?.isEmpty == false)
+            if hasInlineScript == hasScriptPath {
+                return failWith(
+                    .invalidRequestConfiguration(
+                        "bgm.requestHeadlessWebView requires exactly one of 'script' (inline JS) or 'scriptPath' (packaged .js file path)."
+                    )
+                )
+            }
+
+            let scriptSource: String
+            let scriptLabel: String
+            if let inlineScript, hasInlineScript {
+                scriptSource = inlineScript
+                scriptLabel = "inline-\(requestedStage.rawValue).js"
+            } else if let rawScriptPath {
+                let entryDir = Self.parentDirectory(of: packageRef.manifest.scriptPath)
+                let candidates = rawScriptPath.lowercased().hasSuffix(".js")
+                    ? [rawScriptPath]
+                    : [rawScriptPath, rawScriptPath + ".js"]
+                var loaded: (path: String, source: String)?
+                let searchBaseDirs = entryDir.isEmpty ? [""] : [entryDir, ""]
+                outer: for baseDir in searchBaseDirs {
+                    for candidate in candidates {
+                        guard let normalized = try? SourceZipArchive.resolveRelativePath(candidate, baseDirectory: baseDir) else {
+                            continue
+                        }
+                        if let text = try? packageRef.archive.utf8String(forRelativePath: normalized) {
+                            loaded = (normalized, text)
+                            break outer
+                        }
+                    }
+                }
+                guard let loaded else {
+                    return failWith(.missingScriptFile(rawScriptPath))
+                }
+                scriptSource = loaded.source
+                scriptLabel = loaded.path
+            } else {
+                return failWith(
+                    .invalidRequestConfiguration("bgm.requestHeadlessWebView requires valid script content.")
+                )
+            }
+
+            // 3. Validate explicit parser-to-WebView callback contract if supplied
+            let expectedContract = SourceHeadlessWebViewContract.standard(for: requestedStage)
+            if let contractVal = obj["contract"], !contractVal.isNull {
+                guard let contractObj = contractVal.objectValue else {
+                    return failWith(
+                        .invalidRequestConfiguration("bgm.requestHeadlessWebView 'contract' must be an object.")
+                    )
+                }
+                if let cStage = contractObj["stage"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !cStage.isEmpty, cStage != requestedStage.rawValue {
+                    return failWith(
+                        .invalidRequestConfiguration(
+                            "Headless WebView contract stage mismatch: contract declares '\(cStage)', expected '\(requestedStage.rawValue)'."
+                        )
+                    )
+                }
+                if let cType = contractObj["resultType"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !cType.isEmpty, cType != expectedContract.resultType {
+                    return failWith(
+                        .invalidRequestConfiguration(
+                            "Headless WebView contract resultType mismatch: contract declares '\(cType)', expected '\(expectedContract.resultType)'."
+                        )
+                    )
+                }
+            }
+
+            // 4. Resolve target URL/request (defaults to current stage request)
+            let defaultAction = stageContext.defaultAction
+            let targetURL: URL
+            let method: SourceHTTPMethod
+            let bodyData: Data?
+            var mergedHeaders = defaultAction.headers
+
+            if let rawURL = obj["url"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawURL.isEmpty {
+                guard let resolved = SourceURLResolver.resolve(rawURL, baseURL: defaultAction.url),
+                      let scheme = resolved.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" else {
+                    return failWith(
+                        .invalidRequestConfiguration("Invalid http(s) URL in bgm.requestHeadlessWebView: '\(rawURL)'.")
+                    )
+                }
+                targetURL = resolved
+                if let rawMethod = obj["method"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawMethod.isEmpty {
+                    guard let parsedMethod = SourceHTTPMethod(rawValue: rawMethod.uppercased()) else {
+                        return failWith(
+                            .invalidRequestConfiguration("Unsupported HTTP method '\(rawMethod)' in bgm.requestHeadlessWebView.")
+                        )
+                    }
+                    method = parsedMethod
+                } else {
+                    method = .get
+                }
+                bodyData = obj["body"]?.stringValue.map { Data($0.utf8) }
+            } else {
+                targetURL = defaultAction.url
+                if let rawMethod = obj["method"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawMethod.isEmpty {
+                    guard let parsedMethod = SourceHTTPMethod(rawValue: rawMethod.uppercased()) else {
+                        return failWith(
+                            .invalidRequestConfiguration("Unsupported HTTP method '\(rawMethod)' in bgm.requestHeadlessWebView.")
+                        )
+                    }
+                    method = parsedMethod
+                } else {
+                    method = defaultAction.method
+                }
+                if let rawBody = obj["body"]?.stringValue {
+                    bodyData = Data(rawBody.utf8)
+                } else {
+                    bodyData = defaultAction.body
+                }
+            }
+
+            if let headerObj = obj["headers"]?.objectValue {
+                for (k, v) in headerObj {
+                    if let text = v.coercedStringValue {
+                        mergedHeaders[k] = text
+                    }
+                }
+            }
+
+            let resolvedUA: String
+            if let overrideUA = obj["userAgent"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !overrideUA.isEmpty {
+                resolvedUA = overrideUA
+                mergedHeaders["User-Agent"] = overrideUA
+            } else if let existingUA = mergedHeaders.first(where: { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame })?.value {
+                resolvedUA = existingUA
+            } else {
+                resolvedUA = effectiveUserAgent
+                mergedHeaders["User-Agent"] = effectiveUserAgent
+            }
+
+            let htmlString = obj["html"]?.stringValue
+            let injectionTime: SourceWebViewScriptInjectionTime
+            if let rawTime = obj["injectionTime"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawTime.isEmpty {
+                guard let parsedTime = SourceWebViewScriptInjectionTime(rawValue: rawTime) else {
+                    return failWith(
+                        .invalidRequestConfiguration("Invalid 'injectionTime' in bgm.requestHeadlessWebView: expected 'documentStart' or 'documentEnd'.")
+                    )
+                }
+                injectionTime = parsedTime
+            } else {
+                injectionTime = .documentEnd
+            }
+            let forMainFrameOnly = obj["forMainFrameOnly"]?.boolValue ?? false
+            let rawTimeout = obj["timeout"]?.doubleValue ?? defaultHeadlessTimeout
+            let clampedTimeout = min(max(rawTimeout, 1.0), 120.0)
+            let arguments = obj["args"] ?? .null
+
+            // 5. Check persisted per-module authorization; prompt user once if not yet determined.
+            let approved: Bool
+            let authStatus: String
+            switch storeRef.headlessWebViewAuthorization() {
+            case .allowed:
+                approved = true
+                authStatus = "allowed"
+            case .denied:
+                approved = false
+                authStatus = "denied"
+            case .notDetermined:
+                let prompt = SourceHeadlessWebViewAuthorizationPrompt(
+                    packageName: packageRef.manifest.packageName,
+                    sourceName: packageRef.manifest.name,
+                    stage: requestedStage,
+                    targetURL: targetURL
+                )
+                let semaphore = DispatchSemaphore(value: 0)
+                var outcome: (approved: Bool, status: String) = (false, "unavailable")
+                Task {
+                    outcome = await SourceHeadlessWebViewAuthorizationCoordinator.shared.requestAuthorization(
+                        prompt: prompt,
+                        store: storeRef,
+                        customHandler: customAuthorizer
+                    )
+                    semaphore.signal()
+                }
+                semaphore.wait()
+                approved = outcome.approved
+                authStatus = outcome.status
+            }
+
+            guard approved else {
+                BgmSourceParser.logger.i(
+                    "[\(packageRef.manifest.packageName)] Headless WebView request not approved (stage=\(requestedStage.rawValue), status=\(authStatus)); notifying original JS to continue."
+                )
+                return (try? SourceValue.object([
+                    "approved": .bool(false),
+                    "status": .string(authStatus),
+                    "stage": .string(requestedStage.rawValue),
+                ]).toJSONString()) ?? #"{"approved":false,"status":"denied"}"#
+            }
+
+            // 6. Approved: record handoff request and immediately terminate original JS execution.
+            state.headlessWebViewRequest = SourceHeadlessWebViewRequest(
+                packageName: packageRef.manifest.packageName,
+                sourceName: packageRef.manifest.name,
+                stage: requestedStage,
+                url: targetURL,
+                method: method,
+                headers: mergedHeaders,
+                body: bodyData,
+                htmlString: htmlString,
+                userAgent: resolvedUA,
+                scriptSource: scriptSource,
+                scriptLabel: scriptLabel,
+                injectionTime: injectionTime,
+                forMainFrameOnly: forMainFrameOnly,
+                timeoutInterval: clampedTimeout,
+                arguments: arguments,
+                contract: expectedContract
+            )
+            if let current = JSContext.current() {
+                throwJS(current, "__BGM_HEADLESS_WEBVIEW_HANDOFF__")
+            }
+            return #"{"approved":true,"status":"allowed"}"#
+        }
+        context.setObject(requestHeadlessBlock, forKeyedSubscript: "__native_request_headless_webview" as NSString)
     }
 
     private func installStorageBridge(
@@ -411,6 +783,10 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         let setBlock: @convention(block) (String, String) -> Void = { key, jsonValue in
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             do {
                 let parsed = try SourceValue.fromJSONString(jsonValue)
                 try storeRef.setValue(parsed, forKey: key)
@@ -425,6 +801,10 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         let removeBlock: @convention(block) (String) -> Void = { key in
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             do {
                 try storeRef.removeValue(forKey: key)
             } catch {
@@ -448,6 +828,10 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         let clearBlock: @convention(block) () -> Void = {
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             do {
                 try storeRef.clearValues()
             } catch {
@@ -484,6 +868,10 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         let setBlock: @convention(block) (String, String, String, String, Bool) -> Void = { name, value, domain, path, secure in
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             do {
                 let cookie = SourceStoredCookie(
                     name: name,
@@ -503,10 +891,18 @@ final class SourceJSRuntime: @unchecked Sendable {
         }
 
         let removeBlock: @convention(block) (String, String) -> Void = { name, domain in
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             try? storeRef.removeCookie(named: name, domain: domain.isEmpty ? nil : domain)
         }
 
         let clearBlock: @convention(block) () -> Void = {
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return
+            }
             try? storeRef.clearCookies()
         }
 
@@ -692,6 +1088,10 @@ final class SourceJSRuntime: @unchecked Sendable {
         let defaultTimeout = configuration.defaultRequestTimeout
 
         let requestBlock: @convention(block) (String) -> String = { optionsJSON in
+            if state.isTerminatedByControlSignal {
+                if let ctx = JSContext.current() { throwJS(ctx, state.controlSignalToken) }
+                return "{}"
+            }
             if state.httpRequestCount >= maxRequests {
                 let err = SourceParserError.httpRequestLimitExceeded(maxRequests)
                 state.fatalError = err
@@ -1153,9 +1553,37 @@ final class SourceJSRuntime: @unchecked Sendable {
             };
         };
 
-        // Control signals
+        // Control signals & headless WebView contracts
+        const headlessContracts = JSON.parse(__bgm_headless_contracts_json || '{}');
+        Object.keys(headlessContracts).forEach(function(k) {
+            Object.freeze(headlessContracts[k]);
+        });
+        Object.freeze(headlessContracts);
+
+        const headlessAPI = Object.freeze({
+            stages: Object.freeze({
+                SEARCH: 'search',
+                EPISODES: 'episodes',
+                VIDEO: 'video'
+            }),
+            contracts: headlessContracts,
+            contractFor: function(stage) {
+                const key = String(stage ?? '');
+                if (!Object.prototype.hasOwnProperty.call(headlessContracts, key)) {
+                    throw new Error("Unknown headless WebView stage: '" + key + "'. Expected 'search', 'episodes', or 'video'.");
+                }
+                return headlessContracts[key];
+            }
+        });
+
+        const currentStage = (__bgm_current_stage === null || __bgm_current_stage === undefined)
+            ? null
+            : String(__bgm_current_stage);
+
         globalObj.bgm = Object.freeze({
             manifest: globalObj.env.manifest,
+            stage: currentStage,
+            headless: headlessAPI,
             requireCookieVerification: function(reason) {
                 __native_require_cookie_verification(String(reason ?? ''));
             },
@@ -1165,6 +1593,33 @@ final class SourceJSRuntime: @unchecked Sendable {
             },
             failSearch: function(message) {
                 __native_fail_search(String(message ?? ''));
+            },
+            requestHeadlessWebView: function(options) {
+                if (!options || typeof options !== 'object') {
+                    throw new Error('bgm.requestHeadlessWebView expects an options object.');
+                }
+                const payload = {
+                    stage: options.stage !== undefined && options.stage !== null ? String(options.stage) : null,
+                    script: (typeof options.script === 'string') ? options.script : null,
+                    scriptPath: (typeof options.scriptPath === 'string') ? options.scriptPath : null,
+                    contract: (options.contract && typeof options.contract === 'object') ? options.contract : null,
+                    url: (typeof options.url === 'string') ? options.url : null,
+                    method: (typeof options.method === 'string') ? options.method : null,
+                    headers: (options.headers && typeof options.headers === 'object') ? options.headers : null,
+                    body: (options.body !== undefined && options.body !== null) ? String(options.body) : null,
+                    html: (typeof options.html === 'string') ? options.html : null,
+                    userAgent: (typeof options.userAgent === 'string') ? options.userAgent : null,
+                    injectionTime: (typeof options.injectionTime === 'string') ? options.injectionTime : null,
+                    forMainFrameOnly: (options.forMainFrameOnly !== undefined) ? Boolean(options.forMainFrameOnly) : false,
+                    timeout: (typeof options.timeout === 'number') ? options.timeout : null,
+                    args: (options.args !== undefined) ? options.args : null
+                };
+                const rawResult = __native_request_headless_webview(JSON.stringify(payload));
+                const result = Object.freeze(JSON.parse(rawResult || '{"approved":false,"status":"denied"}'));
+                if (!result.approved && typeof options.onDenied === 'function') {
+                    options.onDenied(result);
+                }
+                return result;
             }
         });
     })();

@@ -211,6 +211,8 @@ public final class SourceParserSession: @unchecked Sendable {
                     if let text = Self.nonEmptyTrimmed(challengeText) {
                         return text
                     }
+                case .headlessWebViewRequested:
+                    break
                 }
             }
         }
@@ -260,7 +262,8 @@ public final class SourceParserSession: @unchecked Sendable {
         let execution = try await jsRuntime.invoke(
             functionName: searchConfig.function,
             argument: ctx,
-            effectiveUserAgent: ua
+            effectiveUserAgent: ua,
+            stageContext: SourceJSStageContext(stage: .search, defaultAction: action)
         )
 
         switch execution {
@@ -273,6 +276,44 @@ public final class SourceParserSession: @unchecked Sendable {
         case .searchFailed(let message):
             BgmSourceParser.logger.w("[\(packageName)] Search reported module failure: \(message)")
             return .failure(reason: .error, message: message)
+
+        case .headlessWebViewRequested(let request):
+            let output = try await executeHeadlessWebView(request)
+            switch output {
+            case .cookieVerificationRequested(let reason):
+                if searchConfig.cookieVerification != nil {
+                    return .requiresCookieVerification(try makeCookieChallenge(reason: reason))
+                }
+                throw SourceParserError.cookieVerificationNotConfigured
+
+            case .searchFailed(let message):
+                BgmSourceParser.logger.w("[\(packageName)] Search headless WebView reported failure: \(message)")
+                return .failure(reason: .error, message: message)
+
+            case .resolved(let rawResult, let finalURL):
+                let fnLabel = "\(searchConfig.function)[headlessWebView]"
+                let decoded = try Self.decodeSearchResult(
+                    from: rawResult,
+                    baseURL: finalURL,
+                    functionName: fnLabel
+                )
+                if let items = decoded.items {
+                    if items.isEmpty, let customMessage = decoded.message {
+                        BgmSourceParser.logger.i("[\(packageName)] Headless WebView search returned 0 results with custom message")
+                        return .failure(reason: .empty, message: customMessage)
+                    }
+                    BgmSourceParser.logger.i("[\(packageName)] Headless WebView search completed: \(items.count) results")
+                    return .results(items)
+                }
+                if let customMessage = decoded.message {
+                    BgmSourceParser.logger.w("[\(packageName)] Headless WebView search returned failure message: \(customMessage)")
+                    return .failure(reason: .error, message: customMessage)
+                }
+                throw SourceParserError.invalidScriptOutput(
+                    function: fnLabel,
+                    message: "Expected an array of search items, { items: [...], message? }, or { message }."
+                )
+            }
 
         case .value(let rawResult):
             let decoded = try Self.decodeSearchResult(
@@ -343,7 +384,8 @@ public final class SourceParserSession: @unchecked Sendable {
         let execution = try await jsRuntime.invoke(
             functionName: episodesConfig.function,
             argument: ctx,
-            effectiveUserAgent: ua
+            effectiveUserAgent: ua,
+            stageContext: SourceJSStageContext(stage: .episodes, defaultAction: fallbackAction)
         )
 
         switch execution {
@@ -355,6 +397,31 @@ public final class SourceParserSession: @unchecked Sendable {
                 function: episodesConfig.function,
                 message: message
             )
+
+        case .headlessWebViewRequested(let request):
+            let output = try await executeHeadlessWebView(request)
+            switch output {
+            case .cookieVerificationRequested(let reason):
+                return .requiresCookieVerification(try makeCookieChallenge(reason: reason))
+
+            case .searchFailed(let message):
+                throw SourceParserError.headlessWebViewExecutionFailed(
+                    stage: .episodes,
+                    message: message
+                )
+
+            case .resolved(let rawResult, let finalURL):
+                let catalog = try Self.decodeEpisodeCatalog(
+                    from: rawResult,
+                    baseURL: finalURL,
+                    functionName: "\(episodesConfig.function)[headlessWebView]"
+                )
+                let episodeCount = catalog.lines.reduce(0) { total, line in
+                    total + line.groups.reduce(0) { $0 + $1.episodes.count }
+                }
+                BgmSourceParser.logger.i("[\(packageName)] Headless WebView fetched episodes: \(catalog.lines.count) lines, \(episodeCount) episodes")
+                return .catalog(catalog)
+            }
 
         case .value(let rawResult):
             let catalog = try Self.decodeEpisodeCatalog(
@@ -414,7 +481,8 @@ public final class SourceParserSession: @unchecked Sendable {
         let execution = try await jsRuntime.invoke(
             functionName: videoConfig.function,
             argument: ctx,
-            effectiveUserAgent: ua
+            effectiveUserAgent: ua,
+            stageContext: SourceJSStageContext(stage: .video, defaultAction: fallbackAction)
         )
 
         switch execution {
@@ -426,6 +494,28 @@ public final class SourceParserSession: @unchecked Sendable {
                 function: videoConfig.function,
                 message: message
             )
+
+        case .headlessWebViewRequested(let request):
+            let output = try await executeHeadlessWebView(request)
+            switch output {
+            case .cookieVerificationRequested(let reason):
+                return .requiresCookieVerification(try makeCookieChallenge(reason: reason))
+
+            case .searchFailed(let message):
+                throw SourceParserError.headlessWebViewExecutionFailed(
+                    stage: .video,
+                    message: message
+                )
+
+            case .resolved(let rawResult, let finalURL):
+                let stream = try Self.decodeVideoStream(
+                    from: rawResult,
+                    baseURL: finalURL,
+                    functionName: "\(videoConfig.function)[headlessWebView]"
+                )
+                BgmSourceParser.logger.i("[\(packageName)] Headless WebView resolved video stream: \(stream.url.absoluteString)")
+                return .stream(stream)
+            }
 
         case .value(let rawResult):
             let stream = try Self.decodeVideoStream(
@@ -465,12 +555,25 @@ public final class SourceParserSession: @unchecked Sendable {
                 function: ext.function,
                 message: message
             )
+        case .headlessWebViewRequested:
+            throw SourceParserError.scriptExecutionFailed(
+                function: ext.function,
+                message: "Headless WebView is only available in native 'search', 'episodes', and 'video' stages."
+            )
         case .value(let value):
             return value
         }
     }
 
-    // MARK: - Private HTTP & Context Builders
+    // MARK: - Private HTTP, Headless WebView & Context Builders
+
+    private func executeHeadlessWebView(
+        _ request: SourceHeadlessWebViewRequest
+    ) async throws -> SourceHeadlessWebViewOutput {
+        let executor: any SourceHeadlessWebViewExecutor =
+            runtimeConfiguration.headlessWebViewExecutor ?? WKSourceHeadlessWebViewExecutor()
+        return try await executor.execute(request, store: store)
+    }
 
     private func effectiveUserAgent(featureOverride: String?) -> String {
         featureOverride ?? package.manifest.userAgent ?? BgmSourceParser.defaultUserAgent
@@ -837,6 +940,8 @@ public final class SourceParserSession: @unchecked Sendable {
         case .featureNotConfigured: return "UNSUPPORTED_FEATURE"
         case .cookieVerificationNotConfigured: return "COOKIE_UNCONFIGURED"
         case .storageFailure: return "STORAGE_ERROR"
+        case .headlessWebViewExecutionFailed: return "HEADLESS_ERROR"
+        case .headlessWebViewTimedOut: return "HEADLESS_TIMEOUT"
         default: return "PARSER_ERROR"
         }
     }

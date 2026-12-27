@@ -182,18 +182,24 @@ public enum SourceInstallOutcome: Equatable, Sendable {
 public struct SourceStorageUsageSummary: Equatable, Sendable {
     public let keyCount: Int
     public let cookieCount: Int
+    public let hasHeadlessWebViewAuthorization: Bool
 
-    public init(keyCount: Int, cookieCount: Int) {
+    public init(
+        keyCount: Int,
+        cookieCount: Int,
+        hasHeadlessWebViewAuthorization: Bool = false
+    ) {
         self.keyCount = keyCount
         self.cookieCount = cookieCount
+        self.hasHeadlessWebViewAuthorization = hasHeadlessWebViewAuthorization
     }
 
     public var isEmpty: Bool {
-        keyCount == 0 && cookieCount == 0
+        keyCount == 0 && cookieCount == 0 && !hasHeadlessWebViewAuthorization
     }
 
     public var displayText: String {
-        if isEmpty {
+        if keyCount == 0 && cookieCount == 0 {
             return "无已存数据"
         }
         return "\(keyCount) 项键值 · \(cookieCount) 条 Cookie"

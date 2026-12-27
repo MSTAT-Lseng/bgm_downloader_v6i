@@ -316,7 +316,7 @@ public actor SourceModuleStore {
         return records
     }
 
-    /// Returns the number of persistent key-value items and non-expired cookies stored for `packageName`.
+    /// Returns the number of persistent key-value items, non-expired cookies, and whether headless WebView authorization is recorded for `packageName`.
     public func storageUsage(forPackageName packageName: String) throws -> SourceStorageUsageSummary {
         guard try source(forPackageName: packageName) != nil else {
             throw SourceModuleError.sourceNotFound(packageName)
@@ -325,14 +325,15 @@ public actor SourceModuleStore {
             let persistentStore = try storageRegistry.store(forPackageName: packageName)
             return SourceStorageUsageSummary(
                 keyCount: persistentStore.keys().count,
-                cookieCount: persistentStore.cookies().count
+                cookieCount: persistentStore.cookies().count,
+                hasHeadlessWebViewAuthorization: persistentStore.headlessWebViewAuthorization() != .notDetermined
             )
         } catch let parserError as SourceParserError {
             throw SourceModuleError.parserError(parserError)
         }
     }
 
-    /// Clears all saved key-value entries and cookies for `packageName` while keeping the module installed.
+    /// Clears all saved key-value entries, cookies, and headless WebView authorization for `packageName` while keeping the module installed.
     public func clearPersistentData(forPackageName packageName: String) throws {
         guard try source(forPackageName: packageName) != nil else {
             throw SourceModuleError.sourceNotFound(packageName)
@@ -341,7 +342,8 @@ public actor SourceModuleStore {
             let persistentStore = try storageRegistry.store(forPackageName: packageName)
             try persistentStore.clearValues()
             try persistentStore.clearCookies()
-            BgmSourceModule.logger.i("Cleared persistent storage and cookies for source '\(packageName)'")
+            try persistentStore.resetHeadlessWebViewAuthorization()
+            BgmSourceModule.logger.i("Cleared persistent storage, cookies, and headless WebView authorization for source '\(packageName)'")
         } catch let parserError as SourceParserError {
             throw SourceModuleError.parserError(parserError)
         }
