@@ -40,6 +40,7 @@ public final class SettingsViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
         case about
         case importExport
+        case updates
         case misc
         case logs
         case openSource
@@ -48,6 +49,7 @@ public final class SettingsViewController: UITableViewController {
             switch self {
             case .about: return "关于应用"
             case .importExport: return "导入导出"
+            case .updates: return "更新"
             case .misc: return "杂项"
             case .logs: return "日志"
             case .openSource: return "开源"
@@ -55,17 +57,35 @@ public final class SettingsViewController: UITableViewController {
         }
     }
 
-    private enum MiscRow: Int, CaseIterable {
-        case urlRewrite
+    private enum UpdateRow: Int, CaseIterable {
+        case checkForUpdate
         case autoCheckUpdate
         case checkModuleUpdates
+
+        var title: String {
+            switch self {
+            case .checkForUpdate: return "检查更新"
+            case .autoCheckUpdate: return "自动检查更新"
+            case .checkModuleUpdates: return "检查模块更新"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .checkForUpdate: return "arrow.triangle.2.circlepath"
+            case .autoCheckUpdate: return "arrow.down.circle"
+            case .checkModuleUpdates: return "shippingbox"
+            }
+        }
+    }
+
+    private enum MiscRow: Int, CaseIterable {
+        case urlRewrite
         case clearWebViewCache
 
         var title: String {
             switch self {
             case .urlRewrite: return "URL 重写"
-            case .autoCheckUpdate: return "自动检查更新"
-            case .checkModuleUpdates: return "检查模块更新"
             case .clearWebViewCache: return "清理 WebView 缓存"
             }
         }
@@ -73,8 +93,6 @@ public final class SettingsViewController: UITableViewController {
         var symbolName: String {
             switch self {
             case .urlRewrite: return "arrow.triangle.swap"
-            case .autoCheckUpdate: return "arrow.down.circle"
-            case .checkModuleUpdates: return "shippingbox"
             case .clearWebViewCache: return "trash"
             }
         }
@@ -82,13 +100,11 @@ public final class SettingsViewController: UITableViewController {
 
     private enum AboutRow: Int, CaseIterable {
         case version
-        case updates
         case website
 
         var title: String {
             switch self {
             case .version: return "应用版本"
-            case .updates: return "检查更新"
             case .website: return "官方网站"
             }
         }
@@ -96,7 +112,6 @@ public final class SettingsViewController: UITableViewController {
         var symbolName: String {
             switch self {
             case .version: return "info.circle"
-            case .updates: return "arrow.triangle.2.circlepath"
             case .website: return "globe"
             }
         }
@@ -193,7 +208,7 @@ public final class SettingsViewController: UITableViewController {
             switch section {
             case .importExport: return importExportActions != nil
             case .misc: return !visibleMiscRows.isEmpty
-            case .about, .logs, .openSource: return true
+            case .about, .updates, .logs, .openSource: return true
             }
         }
     }
@@ -203,7 +218,6 @@ public final class SettingsViewController: UITableViewController {
         MiscRow.allCases.filter { row in
             switch row {
             case .urlRewrite: return miscActions?.onOpenURLRewrite != nil
-            case .autoCheckUpdate, .checkModuleUpdates: return true
             case .clearWebViewCache: return miscActions?.onClearWebViewCache != nil
             }
         }
@@ -274,6 +288,7 @@ public final class SettingsViewController: UITableViewController {
         switch kind {
         case .about: return AboutRow.allCases.count
         case .importExport: return ImportExportRow.allCases.count
+        case .updates: return UpdateRow.allCases.count
         case .misc: return visibleMiscRows.count
         case .logs: return LogsRow.allCases.count
         case .openSource: return OpenSourceRow.allCases.count
@@ -333,18 +348,10 @@ public final class SettingsViewController: UITableViewController {
             content.text = row.title
             content.image = UIImage(systemName: row.symbolName)
 
-            switch row {
-            case .version:
-                content.secondaryText = versionDescription
-            case .updates:
-                content.secondaryText = isCheckingUpdate ? "正在检查…" : nil
-            case .website:
-                break
-            }
-
+            content.secondaryText = row == .version ? versionDescription : nil
             cell.contentConfiguration = content
             cell.accessoryType = row == .website ? .disclosureIndicator : .none
-            cell.selectionStyle = (row == .website || row == .updates) ? .default : .none
+            cell.selectionStyle = row == .website ? .default : .none
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = row.title
             cell.accessibilityValue = content.secondaryText
@@ -352,9 +359,6 @@ public final class SettingsViewController: UITableViewController {
             case .website:
                 cell.accessibilityTraits = .link
                 cell.accessibilityHint = "在浏览器中打开官方网站"
-            case .updates:
-                cell.accessibilityTraits = isCheckingUpdate ? [.button, .notEnabled] : .button
-                cell.accessibilityHint = "连接服务器查询是否有新版本"
             case .version:
                 cell.accessibilityTraits = .staticText
                 cell.accessibilityHint = nil
@@ -374,6 +378,40 @@ public final class SettingsViewController: UITableViewController {
             cell.accessibilityTraits = .button
             cell.accessibilityHint = row == .export ? "生成压缩包并分享或保存" : "从文件选择导入"
 
+        case .updates:
+            guard let row = UpdateRow(rawValue: indexPath.row) else { return cell }
+            content.text = row.title
+            content.image = UIImage(systemName: row.symbolName)
+            content.secondaryText = row == .checkForUpdate && isCheckingUpdate ? "正在检查…" : nil
+            cell.contentConfiguration = content
+            cell.accessoryType = .none
+
+            switch row {
+            case .checkForUpdate:
+                cell.selectionStyle = .default
+                cell.isAccessibilityElement = true
+                cell.accessibilityLabel = row.title
+                cell.accessibilityValue = content.secondaryText
+                cell.accessibilityTraits = isCheckingUpdate ? [.button, .notEnabled] : .button
+                cell.accessibilityHint = "连接服务器查询是否有新版本"
+            case .autoCheckUpdate, .checkModuleUpdates:
+                cell.selectionStyle = .none
+                cell.isAccessibilityElement = false
+
+                let toggle = UISwitch()
+                toggle.accessibilityLabel = row.title
+                if row == .checkModuleUpdates {
+                    toggle.isOn = updatePreferences.isModuleCheckEnabled
+                    toggle.accessibilityHint = "开启后每次启动检查最多五个搜索源的更新和新增推荐模块"
+                    toggle.addTarget(self, action: #selector(handleModuleCheckSwitchChanged(_:)), for: .valueChanged)
+                } else {
+                    toggle.isOn = updatePreferences.isAutoCheckEnabled
+                    toggle.accessibilityHint = "开启后每次启动检查一次应用更新"
+                    toggle.addTarget(self, action: #selector(handleAutoCheckSwitchChanged(_:)), for: .valueChanged)
+                }
+                cell.accessoryView = toggle
+            }
+
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return cell }
             let row = visibleMiscRows[indexPath.row]
@@ -390,23 +428,6 @@ public final class SettingsViewController: UITableViewController {
                 cell.accessibilityValue = nil
                 cell.accessibilityTraits = .button
                 cell.accessibilityHint = "管理 URL 重写规则"
-            case .autoCheckUpdate, .checkModuleUpdates:
-                cell.accessoryType = .none
-                cell.selectionStyle = .none
-                cell.isAccessibilityElement = false
-
-                let toggle = UISwitch()
-                toggle.accessibilityLabel = row.title
-                if row == .checkModuleUpdates {
-                    toggle.isOn = updatePreferences.isModuleCheckEnabled
-                    toggle.accessibilityHint = "开启后每次启动检查最多五个搜索源的更新和新增推荐模块"
-                    toggle.addTarget(self, action: #selector(handleModuleCheckSwitchChanged(_:)), for: .valueChanged)
-                } else {
-                    toggle.isOn = updatePreferences.isAutoCheckEnabled
-                    toggle.accessibilityHint = "开启后每次启动检查一次应用更新"
-                    toggle.addTarget(self, action: #selector(handleAutoCheckSwitchChanged(_:)), for: .valueChanged)
-                }
-                cell.accessoryView = toggle
             case .clearWebViewCache:
                 content.secondaryText = isClearingWebViewCache ? "正在清理…" : nil
                 cell.contentConfiguration = content
@@ -476,25 +497,17 @@ public final class SettingsViewController: UITableViewController {
         let section = visibleSections[indexPath.section]
         switch section {
         case .about:
-            guard let row = AboutRow(rawValue: indexPath.row) else { return nil }
-            switch row {
-            case .version:
-                return nil
-            case .updates:
-                return isCheckingUpdate ? nil : indexPath
-            case .website:
-                return indexPath
-            }
+            return AboutRow(rawValue: indexPath.row) == .website ? indexPath : nil
         case .importExport:
             return indexPath
+        case .updates:
+            return UpdateRow(rawValue: indexPath.row) == .checkForUpdate && !isCheckingUpdate ? indexPath : nil
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return nil }
             let row = visibleMiscRows[indexPath.row]
             switch row {
             case .urlRewrite:
                 return indexPath
-            case .autoCheckUpdate, .checkModuleUpdates:
-                return nil
             case .clearWebViewCache:
                 return isClearingWebViewCache ? nil : indexPath
             }
@@ -522,8 +535,6 @@ public final class SettingsViewController: UITableViewController {
             switch row {
             case .version:
                 return
-            case .updates:
-                checkForUpdate()
             case .website:
                 Self.logger.i("Opening official website: \(officialWebsiteURL.absoluteString)")
                 UIApplication.shared.open(officialWebsiteURL, options: [:]) { [weak self] success in
@@ -555,6 +566,10 @@ public final class SettingsViewController: UITableViewController {
                 actions.onImport()
             }
 
+        case .updates:
+            guard UpdateRow(rawValue: indexPath.row) == .checkForUpdate else { return }
+            checkForUpdate()
+
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return }
             let row = visibleMiscRows[indexPath.row]
@@ -563,8 +578,6 @@ public final class SettingsViewController: UITableViewController {
                 guard let onOpenURLRewrite = miscActions?.onOpenURLRewrite else { return }
                 Self.logger.i("Opening URL rewrite manager from Settings")
                 onOpenURLRewrite()
-            case .autoCheckUpdate, .checkModuleUpdates:
-                break
             case .clearWebViewCache:
                 confirmClearWebViewCache(from: indexPath)
             }
@@ -674,9 +687,9 @@ public final class SettingsViewController: UITableViewController {
 
     private func reloadUpdatesRow() {
         guard viewIfLoaded != nil,
-              let aboutIndex = visibleSections.firstIndex(of: .about),
-              let rowIndex = AboutRow.allCases.firstIndex(of: .updates) else { return }
-        tableView.reloadRows(at: [IndexPath(row: rowIndex, section: aboutIndex)], with: .none)
+              let section = visibleSections.firstIndex(of: .updates) else { return }
+        let indexPath = IndexPath(row: UpdateRow.checkForUpdate.rawValue, section: section)
+        tableView.reloadRows(at: [indexPath], with: .none)
     }
 
     // MARK: - WebView cache cleanup

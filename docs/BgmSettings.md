@@ -4,15 +4,15 @@
 
 Basic information page implemented and connected to the settings tab. Manual
 app-update checking is implemented against the published manifest endpoint, and
-launch-time app and source module checks are available through the `杂项` group.
+launch-time app and source module checks are available through the `更新` group.
 
 ## Responsibility
 
-Displays the installed app version and build number, a manual "检查更新" row,
-an official website link, an import/export group, a `杂项` group holding the
-"URL 重写" entry, "自动检查更新" switch, "检查模块更新" switch, and "清理 WebView 缓存" action, and a Logs group to view/export application logs and
-configure their maximum age in hours. A switch at the top of the Logs group turns
-logging on or off.
+Displays the installed app version and build number and an official website link.
+The `更新` group follows the optional `导入导出` group and lists "检查更新",
+"自动检查更新", and "检查模块更新" in that order. The `杂项` group contains the
+optional "URL 重写" and "清理 WebView 缓存" actions. The Logs group lets users
+enable logging, view and export logs, and configure their maximum age in hours.
 
 ## Structure
 
@@ -83,14 +83,14 @@ logging on or off.
   "立即更新" opens `downloadURL` in the system browser. Failures show "检查更新失败"
   with the error description. An update is reported when the remote `version` is newer,
   or when the versions are equal and the remote `build` is greater than the installed one.
-- The `杂项` group holds the "自动检查更新" switch (default on), the "检查模块更新" switch (default on),
-  and optional "URL 重写" and "清理 WebView 缓存" rows. Tapping "清理 WebView 缓存" presents a confirmation action sheet and
-  invokes `onClearWebViewCache` (wired to `SourceWebViewDataStore.shared.clearAllData()`). While
-  the auto-check switch is on, the app checks once on every launch: `SceneDelegate` calls
+- Both "自动检查更新" and "检查模块更新" default to on. When "自动检查更新" is on,
+  the app checks once on every launch. `SceneDelegate` calls
   `AppUpdateAutoChecker.checkOnLaunch(presenter:)` with the root view controller. Only a newer
   build is surfaced, using the same "发现新版本" alert as the manual check; an up-to-date
-  result, a failure, and a missing presenter all stay silent. Nothing runs at launch while
-  the switch is off.
+  result, a failure, and a missing presenter all stay silent. Turning the switch off
+  skips the app update check at launch.
+- Tapping "清理 WebView 缓存" presents a confirmation action sheet and invokes
+  `onClearWebViewCache` (wired to `SourceWebViewDataStore.shared.clearAllData()`).
 - The endpoint is `https://mstat.top/bgm_downloader/update_v6/ios.json`
   (`AppUpdateClient.defaultManifestURL`), served from
   `/var/www/html/bgm_downloader/update_v6/ios.json` on the `mstat.top` host.
