@@ -15,7 +15,7 @@ public struct SourceUpdateClient: Sendable {
     public init(
         session: URLSession = .shared,
         maxZipBytes: Int = 64 * 1024 * 1024,
-        userAgent: String = "BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)"
+        userAgent: String = "BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)"
     ) {
         self.maxZipBytes = maxZipBytes
         self.userAgent = userAgent
@@ -30,7 +30,7 @@ public struct SourceUpdateClient: Sendable {
 
     public init(
         maxZipBytes: Int = 64 * 1024 * 1024,
-        userAgent: String = "BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)",
+        userAgent: String = "BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)",
         fetcher: @escaping DataFetcher
     ) {
         self.maxZipBytes = maxZipBytes

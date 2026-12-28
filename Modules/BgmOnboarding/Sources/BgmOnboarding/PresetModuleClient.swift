@@ -19,7 +19,7 @@ public struct PresetModuleClient: Sendable {
     public init(
         catalogURL: URL = defaultCatalogURL,
         session: URLSession = .shared,
-        userAgent: String = "BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)"
+        userAgent: String = "BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)"
     ) {
         self.catalogURL = catalogURL
         self.userAgent = userAgent
@@ -34,7 +34,7 @@ public struct PresetModuleClient: Sendable {
 
     public init(
         catalogURL: URL = defaultCatalogURL,
-        userAgent: String = "BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)",
+        userAgent: String = "BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)",
         fetcher: @escaping DataFetcher
     ) {
         self.catalogURL = catalogURL

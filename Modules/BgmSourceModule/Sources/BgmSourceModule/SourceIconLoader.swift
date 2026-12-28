@@ -45,7 +45,7 @@ final class SourceIconLoader: @unchecked Sendable {
 
         if let remoteURL = Self.upgradedHTTPSURL(from: record.remoteIconURL) {
             var request = URLRequest(url: URLRewriteCenter.rewrite(remoteURL), cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
-            request.setValue("BgmDownloader/6.0.1 (m20.bgm.downloader.v5; iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)", forHTTPHeaderField: "User-Agent")
             if let (data, response) = try? await session.data(for: request),
                let http = response as? HTTPURLResponse,
                (200..<300).contains(http.statusCode),
