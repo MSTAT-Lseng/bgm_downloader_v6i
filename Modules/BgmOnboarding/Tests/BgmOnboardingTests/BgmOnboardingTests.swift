@@ -82,4 +82,26 @@ final class BgmOnboardingTests: XCTestCase {
         XCTAssertEqual(item.installState(installed: newer), .upToDate(installedVersionName: "3.0.0"))
         XCTAssertFalse(item.installState(installed: newer).isSelectable)
     }
+
+    func testRecommendedCatalogBaselineAndDeclinePersistence() {
+        let suite = "BgmOnboardingRecommendations.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = OnboardingPreferences(defaults: defaults)
+        let first = PresetModuleCatalog(stable: [
+            PresetModuleItem(name: "旧源", package: "old", versionName: "1", versionCode: 1, description: "", download: "https://example.com/old.zip")
+        ])
+        XCTAssertTrue(preferences.newRecommendations(in: first, installedPackages: []).isEmpty)
+
+        let second = PresetModuleCatalog(stable: [
+            first.stable[0],
+            PresetModuleItem(name: "新源", package: "new", versionName: "1", versionCode: 1, description: "", download: "https://example.com/new.zip")
+        ])
+        XCTAssertEqual(preferences.newRecommendations(in: second, installedPackages: []).map(\.package), ["new"])
+        preferences.declineRecommendations([second.stable[1]])
+        let third = PresetModuleCatalog(stable: second.stable + [
+            PresetModuleItem(name: "又一源", package: "newer", versionName: "1", versionCode: 1, description: "", download: "https://example.com/newer.zip")
+        ])
+        XCTAssertEqual(preferences.filteredNewRecommendations(in: third, installedPackages: []).map(\.package), ["newer"])
+    }
 }

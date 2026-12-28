@@ -80,6 +80,10 @@ final class MainTabBarController: UITabBarController {
         present(onboardingVC, animated: true)
     }
 
+    func reloadInstalledSources() {
+        sourcesViewController?.reloadSources()
+    }
+
     private func makePresetModuleInstaller() -> OnboardingViewController.ModuleInstaller {
         let store = sourceModuleStore
         let updateClient = SourceUpdateClient()

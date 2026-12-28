@@ -4,13 +4,13 @@
 
 Basic information page implemented and connected to the settings tab. Manual
 app-update checking is implemented against the published manifest endpoint, and
-an opt-in launch-time check is available through the `杂项` group.
+launch-time app and source module checks are available through the `杂项` group.
 
 ## Responsibility
 
 Displays the installed app version and build number, a manual "检查更新" row,
 an official website link, an import/export group, a `杂项` group holding the
-"URL 重写" entry, "自动检查更新" switch, and "清理 WebView 缓存" action, and a Logs group to view/export application logs and
+"URL 重写" entry, "自动检查更新" switch, "检查模块更新" switch, and "清理 WebView 缓存" action, and a Logs group to view/export application logs and
 configure their maximum age in hours. A switch at the top of the Logs group turns
 logging on or off.
 
@@ -26,7 +26,8 @@ logging on or off.
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateClient.swift` — `AppUpdateClient`
     (manifest fetch) and `AppUpdateError`.
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdatePreferences.swift` — `AppUpdatePreferences`,
-    the `UserDefaults`-backed "自动检查更新" flag (`BgmSettings.autoCheckUpdate`, default `true`).
+    the `UserDefaults`-backed "自动检查更新" and "检查模块更新" flags (`BgmSettings.autoCheckUpdate` and
+    `BgmSettings.checkModuleUpdates`, both default `true`).
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateAlert.swift` — `AppUpdateAlert`, the shared
     alert builders used by both the manual and the launch-time check.
   - `Modules/BgmSettings/Sources/BgmSettings/AppUpdateAutoChecker.swift` — `AppUpdateAutoChecker`,
@@ -82,8 +83,8 @@ logging on or off.
   "立即更新" opens `downloadURL` in the system browser. Failures show "检查更新失败"
   with the error description. An update is reported when the remote `version` is newer,
   or when the versions are equal and the remote `build` is greater than the installed one.
-- The `杂项` group holds the "自动检查更新" switch (default on) and optional "URL 重写" and
-  "清理 WebView 缓存" rows. Tapping "清理 WebView 缓存" presents a confirmation action sheet and
+- The `杂项` group holds the "自动检查更新" switch (default on), the "检查模块更新" switch (default on),
+  and optional "URL 重写" and "清理 WebView 缓存" rows. Tapping "清理 WebView 缓存" presents a confirmation action sheet and
   invokes `onClearWebViewCache` (wired to `SourceWebViewDataStore.shared.clearAllData()`). While
   the auto-check switch is on, the app checks once on every launch: `SceneDelegate` calls
   `AppUpdateAutoChecker.checkOnLaunch(presenter:)` with the root view controller. Only a newer

@@ -1,13 +1,14 @@
 // BgmSettings
-// Persisted preference for the launch-time automatic update check.
+// Persisted preferences for launch-time update checks.
 
 import Foundation
 
-/// Stores whether the app checks for updates once on launch.
+/// Stores independent preferences for app and source module updates.
 public final class AppUpdatePreferences: @unchecked Sendable {
     public static let shared = AppUpdatePreferences(defaults: .standard)
 
     private static let autoCheckEnabledKey = "BgmSettings.autoCheckUpdate"
+    private static let moduleCheckEnabledKey = "BgmSettings.checkModuleUpdates"
 
     private let defaults: UserDefaults
 
@@ -23,5 +24,14 @@ public final class AppUpdatePreferences: @unchecked Sendable {
 
     public func setAutoCheckEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: Self.autoCheckEnabledKey)
+    }
+
+    /// Controls both installed source updates and new recommendations.
+    public var isModuleCheckEnabled: Bool {
+        defaults.object(forKey: Self.moduleCheckEnabledKey) as? Bool ?? true
+    }
+
+    public func setModuleCheckEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.moduleCheckEnabledKey)
     }
 }

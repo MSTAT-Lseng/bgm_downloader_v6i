@@ -171,6 +171,7 @@ public final class PresetModulesViewController: UIViewController {
                 async let installed = provider()
                 let (catalog, installedMap) = (try await fetchedCatalog, await installed)
                 guard !Task.isCancelled else { return }
+                OnboardingPreferences.shared.establishBaselineIfNeeded(catalog)
                 self.modulesPage.setCatalog(catalog, installedModules: installedMap)
             } catch {
                 guard !Task.isCancelled else { return }

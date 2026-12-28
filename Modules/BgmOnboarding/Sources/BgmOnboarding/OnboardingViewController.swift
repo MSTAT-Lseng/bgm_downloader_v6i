@@ -356,6 +356,7 @@ public final class OnboardingViewController: UIViewController {
                 async let installed = provider()
                 let (catalog, installedMap) = (try await fetchedCatalog, await installed)
                 guard !Task.isCancelled else { return }
+                self.preferences.rememberRecommendations(catalog.allModules)
                 self.modulesPage.setCatalog(catalog, installedModules: installedMap)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -403,6 +404,7 @@ public final class OnboardingViewController: UIViewController {
     private func completeOnboardingAndDismiss() {
         guard !isFinishing else { return }
         isFinishing = true
+        fetchCatalogTask?.cancel()
         preferences.markCompleted()
         isModalInPresentation = false
         BgmOnboarding.logger.i("Onboarding flow completed")

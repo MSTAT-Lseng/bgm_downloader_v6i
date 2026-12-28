@@ -68,6 +68,10 @@ Manages installed `.zip` search source modules on device:
   - `downloadAndInstall(from:expectedPackageName:in:) async throws -> SourceInstallOutcome` — downloads a remote `.zip`, verifies its cryptographic signature (when signed) and optional `expectedPackageName`, and installs/updates it via `SourceModuleStore` (enforcing publisher signature pinning on upgrades).
   - `checkForUpdate(for:currentParserVersion:) async throws -> SourceUpdateCheckResult`
   - `performUpdate(for:using:in:) async throws -> SourceInstallOutcome`
+  - `SourceLaunchUpdate` retains a checked installed record and remote manifest.
+  - `checkForLaunchUpdates(among:)` samples up to five installed sources that declare `updateUrl`;
+    failures are logged and omitted. `performLaunchUpdates(_:in:)` silently applies confirmed updates
+    and returns successful records.
 - `SourceManagementViewController(store:updateClient:onInstallRecommendedSources:)` — Root UI for the `源` tab; exposes `reloadSources()` and `importSource(fromLocalFileURL:)`. When `onInstallRecommendedSources` is provided, the add menu and empty-state action sheet include "安装推荐模块".
 - `SourceDetailViewController(record:store:updateClient:onDidUpdateRecord:onDidUninstall:)` — Detail and maintenance UI for one installed source.
 - `SourceWatchViewController(keyword:store:)` — Watch flow entry, presented by the App target inside a navigation controller using `.pageSheet` with medium/large detents, a grabber, and a close button. The App target injects the shared source store and subject display title through `onWatchTapped`; no dependency on `BgmSubjectDetail` is introduced. `onSelectResult` supplies the existing `SourceParserSession` and selected `SourceSearchItem`, and `onOpenWebView` supplies the in-app WebView controller when a source falls back to WebView during search; the App dismisses the source sheet and pushes the destination on the detail screen's navigation stack. Without host callbacks, the controller presents playback or the in-app WebView in a full-screen navigation controller instead of inside the draggable sheet.

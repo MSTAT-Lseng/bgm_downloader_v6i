@@ -58,12 +58,14 @@ public final class SettingsViewController: UITableViewController {
     private enum MiscRow: Int, CaseIterable {
         case urlRewrite
         case autoCheckUpdate
+        case checkModuleUpdates
         case clearWebViewCache
 
         var title: String {
             switch self {
             case .urlRewrite: return "URL 重写"
             case .autoCheckUpdate: return "自动检查更新"
+            case .checkModuleUpdates: return "检查模块更新"
             case .clearWebViewCache: return "清理 WebView 缓存"
             }
         }
@@ -72,6 +74,7 @@ public final class SettingsViewController: UITableViewController {
             switch self {
             case .urlRewrite: return "arrow.triangle.swap"
             case .autoCheckUpdate: return "arrow.down.circle"
+            case .checkModuleUpdates: return "shippingbox"
             case .clearWebViewCache: return "trash"
             }
         }
@@ -200,7 +203,7 @@ public final class SettingsViewController: UITableViewController {
         MiscRow.allCases.filter { row in
             switch row {
             case .urlRewrite: return miscActions?.onOpenURLRewrite != nil
-            case .autoCheckUpdate: return true
+            case .autoCheckUpdate, .checkModuleUpdates: return true
             case .clearWebViewCache: return miscActions?.onClearWebViewCache != nil
             }
         }
@@ -387,20 +390,22 @@ public final class SettingsViewController: UITableViewController {
                 cell.accessibilityValue = nil
                 cell.accessibilityTraits = .button
                 cell.accessibilityHint = "管理 URL 重写规则"
-            case .autoCheckUpdate:
+            case .autoCheckUpdate, .checkModuleUpdates:
                 cell.accessoryType = .none
                 cell.selectionStyle = .none
                 cell.isAccessibilityElement = false
 
                 let toggle = UISwitch()
-                toggle.isOn = updatePreferences.isAutoCheckEnabled
                 toggle.accessibilityLabel = row.title
-                toggle.accessibilityHint = "开启后每次启动检查一次更新"
-                toggle.addTarget(
-                    self,
-                    action: #selector(handleAutoCheckSwitchChanged(_:)),
-                    for: .valueChanged
-                )
+                if row == .checkModuleUpdates {
+                    toggle.isOn = updatePreferences.isModuleCheckEnabled
+                    toggle.accessibilityHint = "开启后每次启动检查最多五个搜索源的更新和新增推荐模块"
+                    toggle.addTarget(self, action: #selector(handleModuleCheckSwitchChanged(_:)), for: .valueChanged)
+                } else {
+                    toggle.isOn = updatePreferences.isAutoCheckEnabled
+                    toggle.accessibilityHint = "开启后每次启动检查一次应用更新"
+                    toggle.addTarget(self, action: #selector(handleAutoCheckSwitchChanged(_:)), for: .valueChanged)
+                }
                 cell.accessoryView = toggle
             case .clearWebViewCache:
                 content.secondaryText = isClearingWebViewCache ? "正在清理…" : nil
@@ -488,7 +493,7 @@ public final class SettingsViewController: UITableViewController {
             switch row {
             case .urlRewrite:
                 return indexPath
-            case .autoCheckUpdate:
+            case .autoCheckUpdate, .checkModuleUpdates:
                 return nil
             case .clearWebViewCache:
                 return isClearingWebViewCache ? nil : indexPath
@@ -558,7 +563,7 @@ public final class SettingsViewController: UITableViewController {
                 guard let onOpenURLRewrite = miscActions?.onOpenURLRewrite else { return }
                 Self.logger.i("Opening URL rewrite manager from Settings")
                 onOpenURLRewrite()
-            case .autoCheckUpdate:
+            case .autoCheckUpdate, .checkModuleUpdates:
                 break
             case .clearWebViewCache:
                 confirmClearWebViewCache(from: indexPath)
@@ -738,6 +743,11 @@ public final class SettingsViewController: UITableViewController {
     @objc private func handleAutoCheckSwitchChanged(_ sender: UISwitch) {
         updatePreferences.setAutoCheckEnabled(sender.isOn)
         Self.logger.i("Automatic update check \(sender.isOn ? "enabled" : "disabled") from Settings")
+    }
+
+    @objc private func handleModuleCheckSwitchChanged(_ sender: UISwitch) {
+        updatePreferences.setModuleCheckEnabled(sender.isOn)
+        Self.logger.i("Module update check \(sender.isOn ? "enabled" : "disabled") from Settings")
     }
 
     @objc private func handleLoggingSwitchChanged(_ sender: UISwitch) {
