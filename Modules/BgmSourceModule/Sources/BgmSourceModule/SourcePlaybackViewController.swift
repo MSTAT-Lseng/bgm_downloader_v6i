@@ -3,9 +3,8 @@ import BgmCore
 import BgmSourceParser
 import UIKit
 
-/// A standalone playback screen with a persistent native player and grouped episode grids.
-public final class SourcePlaybackViewController: UIViewController, UICollectionViewDataSource,
-    UICollectionViewDelegateFlowLayout {
+/// A persistent native player above a scrolling line menu and episode list.
+public final class SourcePlaybackViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private enum Operation {
         case catalog
         case episode(IndexPath)
@@ -16,21 +15,28 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         let episodes: [SourceEpisode]
     }
 
+    private enum ListSection: Int, CaseIterable {
+        case line
+        case episodes
+    }
+
     private static let selectEpisodeImage: UIImage? = loadBundledImage(named: "player_select_episode")
     private static let loadFailedImage: UIImage? = loadBundledImage(named: "player_load_failed")
 
     private let session: SourceParserSession
     private let item: SourceSearchItem
     private let playerView = SourceNativePlayerView()
+    private let lineCell = PlaybackLineCell(style: .default, reuseIdentifier: nil)
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var sections: [EpisodeSection] = []
+    // Browsing a different group must not change the catalog paths used by playback and retries.
+    private var displayedSection = 0
     private var selectedEpisode: IndexPath?
     private var pendingEpisode: IndexPath?
     private var retryOperation: Operation = .catalog
     private var task: Task<Void, Never>?
     private var operationID = UUID()
     private var hasLeft = false
-    private var episodeSizeCache: [String: CGSize] = [:]
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
 
     /// Builds the appropriate destination view controller for a selected search result:
     /// - Returns `SourcePlaybackViewController` when the source supports native episode parsing;
@@ -83,9 +89,11 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         playerView.onFailure = { [weak self] message, errorCode in
             guard let self, !self.hasLeft else { return }
             self.playerView.stop()
-            if let selected = self.selectedEpisode { self.retryOperation = .episode(selected) }
-            self.selectedEpisode = nil
-            self.collectionView.reloadData()
+            if let selected = self.selectedEpisode {
+                self.retryOperation = .episode(selected)
+                self.selectedEpisode = nil
+                self.refreshEpisodeRows(selected)
+            }
             let code = (errorCode?.isEmpty == false ? errorCode : nil) ?? "UNKNOWN"
             self.showFailure(code: code)
             BgmSourceModule.logger.e("Native playback failed [\(code)]: \(message)")
@@ -115,31 +123,21 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     public override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         guard isViewLoaded else { return }
-        collectionView.contentInset.bottom = view.safeAreaInsets.bottom
-    }
-
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            episodeSizeCache.removeAll()
-            collectionView.collectionViewLayout.invalidateLayout()
-        }
+        tableView.contentInset.bottom = view.safeAreaInsets.bottom
     }
 
     private func configureViews() {
-        collectionView.backgroundColor = .systemGroupedBackground
-        collectionView.contentInsetAdjustmentBehavior = .never
-        // Add scrollable space after the final episode while keeping the grid edge-to-edge.
-        collectionView.contentInset.bottom = view.safeAreaInsets.bottom
-        collectionView.dataSource = self
-        collectionView.delegate = self
-        collectionView.register(EpisodeCell.self, forCellWithReuseIdentifier: EpisodeCell.reuseIdentifier)
-        collectionView.register(
-            EpisodeHeader.self,
-            forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
-            withReuseIdentifier: EpisodeHeader.reuseIdentifier
-        )
-        for subview in [playerView, collectionView] {
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.contentInset.bottom = view.safeAreaInsets.bottom
+        tableView.sectionHeaderTopPadding = 0
+        tableView.sectionHeaderHeight = UITableView.automaticDimension
+        tableView.estimatedSectionHeaderHeight = 34
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 52
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "PlaybackEpisode")
+        for subview in [playerView, tableView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -152,108 +150,109 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
             aspect,
-            collectionView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
 
-    private func makeLayout() -> UICollectionViewLayout {
-        // Episodes flow horizontally and wrap onto a new line whenever the next one no longer fits.
-        let layout = LeftAlignedFlowLayout()
-        layout.sectionInset = UIEdgeInsets(top: 0, left: Self.sectionInset, bottom: 0, right: Self.sectionInset)
-        layout.minimumInteritemSpacing = Self.episodeSpacing
-        layout.minimumLineSpacing = Self.episodeSpacing
-        layout.headerReferenceSize = CGSize(width: 0, height: Self.minimumHeaderHeight)
-        return layout
-    }
+    // MARK: - Line and episode selection
 
-    public func collectionView(
-        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
-        sizeForItemAt indexPath: IndexPath
-    ) -> CGSize {
-        guard sections.indices.contains(indexPath.section),
-              sections[indexPath.section].episodes.indices.contains(indexPath.item) else {
-            return CGSize(width: EpisodeCell.minimumWidth, height: EpisodeCell.height)
+    private func displaySection(_ index: Int) {
+        guard sections.indices.contains(index) else { return }
+        displayedSection = index
+        let actions = sections.enumerated().map { section, group in
+            UIAction(title: group.title, state: section == index ? .on : .off) { [weak self] _ in
+                guard let self, self.displayedSection != section else { return }
+                self.displaySection(section)
+            }
         }
-        let title = sections[indexPath.section].episodes[indexPath.item].title
-        let available = max(
-            EpisodeCell.minimumWidth,
-            collectionView.bounds.width - Self.sectionInset * 2
-        )
-        let key = "\(Int(available.rounded()))|\(traitCollection.preferredContentSizeCategory.rawValue)|\(title)"
-        if let cached = episodeSizeCache[key] { return cached }
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
-        let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
-        // A single episode never takes more than one line; overlong titles are truncated.
-        let width = min(max(ceil(textWidth) + EpisodeCell.horizontalPadding * 2, EpisodeCell.minimumWidth), available)
-        let size = CGSize(
-            width: width,
-            height: max(EpisodeCell.height, ceil(font.lineHeight) + EpisodeCell.verticalPadding * 2)
-        )
-        episodeSizeCache[key] = size
-        return size
+        lineCell.lineButton.configure(title: sections[index].title, actions: actions)
+        tableView.reloadData()
+        tableView.setContentOffset(.zero, animated: false)
     }
 
-    public func collectionView(
-        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
-        referenceSizeForHeaderInSection section: Int
-    ) -> CGSize {
-        CGSize(width: collectionView.bounds.width, height: Self.minimumHeaderHeight)
+    public func numberOfSections(in tableView: UITableView) -> Int {
+        sections.isEmpty ? 0 : ListSection.allCases.count
     }
 
-    private static let sectionInset: CGFloat = 14
-    private static let episodeSpacing: CGFloat = 6
-    private static let minimumHeaderHeight: CGFloat = 52
-
-    public func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
-
-    public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        sections[section].episodes.count
+    public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        section == ListSection.line.rawValue ? 16 : UITableView.automaticDimension
     }
 
-    public func collectionView(
-        _ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath
-    ) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: EpisodeCell.reuseIdentifier, for: indexPath)
-        if let cell = cell as? EpisodeCell {
-            cell.configure(
-                title: sections[indexPath.section].episodes[indexPath.item].title,
-                playing: selectedEpisode == indexPath,
-                pending: pendingEpisode == indexPath
+    public func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        section == ListSection.line.rawValue ? .leastNormalMagnitude : UITableView.automaticDimension
+    }
+
+    public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard section == ListSection.episodes.rawValue else { return nil }
+        return PlaybackEpisodeHeader(reuseIdentifier: nil)
+    }
+
+    public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == ListSection.line.rawValue ? 1 : sections[displayedSection].episodes.count
+    }
+
+    private func catalogPath(for row: Int) -> IndexPath {
+        IndexPath(row: row, section: displayedSection)
+    }
+
+    public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == ListSection.line.rawValue { return lineCell }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "PlaybackEpisode", for: indexPath)
+        let path = catalogPath(for: indexPath.row)
+        let title = sections[path.section].episodes[path.row].title
+        let playing = selectedEpisode == path
+        let pending = pendingEpisode == path
+
+        var content = cell.defaultContentConfiguration()
+        content.text = title
+        content.textProperties.numberOfLines = 0
+        content.textProperties.font = .preferredFont(forTextStyle: playing ? .headline : .body)
+        content.textProperties.color = playing || pending ? .tintColor : .label
+        content.directionalLayoutMargins.top = 14
+        content.directionalLayoutMargins.bottom = 14
+        cell.contentConfiguration = content
+
+        if pending {
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.color = .tintColor
+            spinner.startAnimating()
+            cell.accessoryView = spinner
+        } else {
+            let symbol = UIImage(
+                systemName: playing ? "waveform" : "play.circle",
+                withConfiguration: UIImage.SymbolConfiguration(textStyle: .title3)
             )
+            let accessory = UIImageView(image: symbol)
+            accessory.tintColor = playing ? .tintColor : .secondaryLabel
+            cell.accessoryView = accessory
         }
+        cell.isAccessibilityElement = true
+        cell.accessibilityLabel = title
+        cell.accessibilityValue = pending ? "正在解析" : (playing ? "当前播放" : nil)
+        cell.accessibilityTraits = playing || pending ? [.button, .selected] : .button
+        cell.accessibilityHint = "在上方播放器播放此集"
         return cell
     }
 
-    public func collectionView(
-        _ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath
-    ) -> UICollectionReusableView {
-        let header = collectionView.dequeueReusableSupplementaryView(
-            ofKind: kind, withReuseIdentifier: EpisodeHeader.reuseIdentifier, for: indexPath
-        )
-        if let header = header as? EpisodeHeader {
-            header.configure(title: sections[indexPath.section].title) { [weak self] in
-                self?.playLine(in: indexPath.section)
-            }
+    public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == ListSection.episodes.rawValue else { return }
+        run(.episode(catalogPath(for: indexPath.row)))
+    }
+
+    private func refreshEpisodeRows(_ paths: IndexPath?...) {
+        // Update only the displayed group's episode rows, including prefetched rows.
+        let rows = Set(paths.compactMap { path -> IndexPath? in
+            guard let path, path.section == displayedSection else { return nil }
+            return IndexPath(row: path.row, section: ListSection.episodes.rawValue)
+        })
+        guard !rows.isEmpty else { return }
+        UIView.performWithoutAnimation {
+            tableView.reconfigureRows(at: Array(rows))
         }
-        return header
-    }
-
-    public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: false)
-        run(.episode(indexPath))
-    }
-
-    private func playLine(in section: Int) {
-        guard sections.indices.contains(section), !sections[section].episodes.isEmpty else { return }
-        let episodes = sections[section].episodes
-        let current = selectedEpisode ?? pendingEpisode
-        let currentEpisode = current.map { sections[$0.section].episodes[$0.item] }
-        // Prefer the same episode title when changing routes, otherwise start the route's first episode.
-        let index = currentEpisode.flatMap { playing in episodes.firstIndex { $0.title == playing.title } } ?? 0
-        run(.episode(IndexPath(item: index, section: section)))
     }
 
     @objc private func close() {
@@ -282,10 +281,10 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     private func failedEpisode() -> SourceEpisode? {
         guard case .episode(let indexPath) = retryOperation,
               sections.indices.contains(indexPath.section),
-              sections[indexPath.section].episodes.indices.contains(indexPath.item) else {
+              sections[indexPath.section].episodes.indices.contains(indexPath.row) else {
             return nil
         }
-        return sections[indexPath.section].episodes[indexPath.item]
+        return sections[indexPath.section].episodes[indexPath.row]
     }
 
     private func showStatus(
@@ -368,18 +367,19 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
         case .catalog:
             showStatus("正在加载线路与选集…", loading: true)
         case .episode(let indexPath):
+            let previous = pendingEpisode ?? selectedEpisode
             playerView.stop()
             selectedEpisode = nil
             pendingEpisode = indexPath
-            collectionView.reloadData()
-            showStatus("正在解析：\(sections[indexPath.section].episodes[indexPath.item].title)…", loading: true)
+            refreshEpisodeRows(previous, indexPath)
+            showStatus("正在解析：\(sections[indexPath.section].episodes[indexPath.row].title)…", loading: true)
         }
         task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                if self.operationID == id {
+                if self.operationID == id, let pending = self.pendingEpisode {
                     self.pendingEpisode = nil
-                    self.collectionView.reloadData()
+                    self.refreshEpisodeRows(pending)
                 }
             }
             do {
@@ -398,10 +398,11 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                                 return EpisodeSection(title: heading.joined(separator: " · "), episodes: group.episodes)
                             }
                         }
-                        self.collectionView.reloadData()
                         if self.sections.isEmpty {
+                            self.tableView.reloadData()
                             self.showStatus("该搜索源未返回剧集，请返回选择其他结果或搜索源。")
                         } else {
+                            self.displaySection(0)
                             self.showStatus("播放器将在用户选集后进行加载", image: Self.selectEpisodeImage)
                         }
                     case .openInBrowser(let action):
@@ -410,7 +411,7 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
                         self.verify(challenge, retrying: operation, allowed: allowsVerification)
                     }
                 case .episode(let indexPath):
-                    let episode = self.sections[indexPath.section].episodes[indexPath.item]
+                    let episode = self.sections[indexPath.section].episodes[indexPath.row]
                     let outcome = try await self.session.resolveVideo(playPageURL: episode.playPageURL)
                     try Task.checkCancellation()
                     guard self.operationID == id, !self.hasLeft else { return }
@@ -490,139 +491,126 @@ public final class SourcePlaybackViewController: UIViewController, UICollectionV
     }
 }
 
-private final class EpisodeCell: UICollectionViewCell {
-    static let reuseIdentifier = "PlaybackEpisode"
-    static let minimumWidth: CGFloat = 56
-    static let height: CGFloat = 44
-    static let horizontalPadding: CGFloat = 14
-    static let verticalPadding: CGFloat = 6
+private final class PlaybackLineCell: UITableViewCell {
+    let lineButton = PlaybackLineButton()
 
-    private let label = UILabel()
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        isAccessibilityElement = false
+        lineButton.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(lineButton)
+        NSLayoutConstraint.activate([
+            lineButton.topAnchor.constraint(equalTo: contentView.topAnchor),
+            lineButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            lineButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            lineButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private final class PlaybackEpisodeHeader: UITableViewHeaderFooterView {
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        backgroundConfiguration = .clear()
+        isAccessibilityElement = false
+        let title = UILabel()
+        title.text = "选择集数"
+        title.font = .preferredFont(forTextStyle: .footnote)
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = .secondaryLabel
+        title.accessibilityTraits.insert(.header)
+
+        title.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(title)
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            title.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            title.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            title.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private final class PlaybackLineButton: UIButton {
+    private let prompt = UILabel()
+    private let value = UILabel()
+    private let labels = UIStackView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        label.font = .preferredFont(forTextStyle: .subheadline)
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 1
-        label.lineBreakMode = .byTruncatingTail
-        label.textAlignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        contentView.addSubview(label)
-        contentView.layer.cornerRadius = 10
-        contentView.layer.borderWidth = 1
+        showsMenuAsPrimaryAction = true
+
+        prompt.text = "选择线路"
+        prompt.font = .preferredFont(forTextStyle: .headline)
+        prompt.adjustsFontForContentSizeCategory = true
+        prompt.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        prompt.setContentCompressionResistancePriority(.required, for: .horizontal)
+        value.font = .preferredFont(forTextStyle: .body)
+        value.adjustsFontForContentSizeCategory = true
+        value.textColor = .tintColor
+        value.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        value.numberOfLines = 2
+        value.lineBreakMode = .byTruncatingMiddle
+        labels.addArrangedSubview(prompt)
+        labels.addArrangedSubview(value)
+        labels.isUserInteractionEnabled = false
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(labels)
+
+        let chevrons = UIImageView(image: UIImage(
+            systemName: "chevron.up.chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        ))
+        chevrons.setContentHuggingPriority(.required, for: .horizontal)
+        chevrons.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chevrons.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chevrons)
         NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Self.verticalPadding),
-            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Self.verticalPadding),
-            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalPadding),
-            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalPadding),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            labels.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            labels.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            labels.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            chevrons.leadingAnchor.constraint(equalTo: labels.trailingAnchor, constant: 8),
+            chevrons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            chevrons.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        isAccessibilityElement = true
+        updateLayout()
+        accessibilityLabel = prompt.text
+        accessibilityHint = "显示可选线路和分组"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(title: String, playing: Bool, pending: Bool) {
-        label.text = title
-        contentView.backgroundColor = playing || pending ? .tertiarySystemGroupedBackground : .secondarySystemGroupedBackground
-        contentView.layer.borderColor = (playing || pending ? tintColor : .separator).cgColor
-        accessibilityLabel = title
-        accessibilityValue = pending ? "正在解析" : (playing ? "当前播放" : nil)
-        accessibilityTraits = playing || pending ? [.button, .selected] : .button
-        accessibilityHint = "在上方播放器播放此集"
+    func configure(title: String, actions: [UIAction]) {
+        value.text = title
+        accessibilityValue = title
+        menu = UIMenu(children: actions)
+    }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? .tertiarySystemFill : .clear }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        contentView.layer.borderColor = (accessibilityTraits.contains(.selected) ? tintColor : .separator).cgColor
-    }
-
-    override var isHighlighted: Bool {
-        didSet { contentView.alpha = isHighlighted ? 0.6 : 1 }
-    }
-}
-
-private final class EpisodeHeader: UICollectionReusableView {
-    static let reuseIdentifier = "PlaybackLine"
-    static let verticalPadding: CGFloat = 4
-    // Headers span the full collection width, so they carry their own horizontal inset.
-    static let horizontalInset: CGFloat = 14
-
-    private let button = UIButton(type: .system)
-    private var onTap: (() -> Void)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.titleLabel?.numberOfLines = 1
-        button.titleLabel?.lineBreakMode = .byTruncatingTail
-        button.contentHorizontalAlignment = .leading
-        button.setTitleColor(.label, for: .normal)
-        button.setImage(UIImage(systemName: "play.circle"), for: .normal)
-        button.addTarget(self, action: #selector(tap), for: .touchUpInside)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(button)
-        NSLayoutConstraint.activate([
-            button.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalInset),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalInset),
-            button.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalPadding),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalPadding),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func configure(title: String, onTap: @escaping () -> Void) {
-        UIView.performWithoutAnimation {
-            button.setTitle("  \(title)", for: .normal)
-            button.layoutIfNeeded()
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateLayout()
         }
-        button.accessibilityLabel = title
-        button.accessibilityHint = "切换到此线路并开始播放"
-        self.onTap = onTap
     }
 
-    @objc private func tap() { onTap?() }
-}
-
-/// Keeps every wrapped line flush to the leading edge.
-private final class LeftAlignedFlowLayout: UICollectionViewFlowLayout {
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        // Query the full width so partially visible lines are still laid out from their first item.
-        let fullWidth = CGRect(
-            x: 0, y: rect.minY, width: collectionViewContentSize.width, height: rect.height
-        )
-        guard let attributes = super.layoutAttributesForElements(in: fullWidth) else { return nil }
-        return align(attributes).filter { $0.frame.intersects(rect) }
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard let attribute = super.layoutAttributesForItem(at: indexPath) else { return nil }
-        let row = CGRect(x: 0, y: attribute.frame.minY, width: collectionViewContentSize.width, height: 1)
-        guard let attributes = super.layoutAttributesForElements(in: row) else { return attribute }
-        return align(attributes).first { $0.indexPath == indexPath } ?? attribute
-    }
-
-    private func align(_ attributes: [UICollectionViewLayoutAttributes]) -> [UICollectionViewLayoutAttributes] {
-        var lineStart: CGFloat = sectionInset.left
-        var previous: UICollectionViewLayoutAttributes?
-        for attribute in attributes {
-            guard attribute.representedElementCategory == .cell else { continue }
-            // A new wrapped line begins whenever the flow layout moves to a new row.
-            if let previous, abs(attribute.frame.minY - previous.frame.minY) > 0.5
-                || attribute.frame.minX <= previous.frame.minX {
-                lineStart = sectionInset.left
-            }
-            attribute.frame.origin.x = lineStart
-            lineStart = attribute.frame.maxX + minimumInteritemSpacing
-            previous = attribute
-        }
-        return attributes
+    private func updateLayout() {
+        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        labels.axis = stacked ? .vertical : .horizontal
+        labels.spacing = stacked ? 4 : 12
+        value.textAlignment = stacked ? .natural : .right
     }
 }
 #endif

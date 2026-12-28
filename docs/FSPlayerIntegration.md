@@ -55,7 +55,7 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   feedback belongs to an overlay inside the host (supporting an optional
   illustration above the status text and passing structured error codes on
   playback failure), so it follows fullscreen reparenting without resizing the
-  episode collection.
+  episode list.
   The title bar background reaches the host edges; its text respects safe areas and
   uses a smaller Dynamic Type style (`Footnote`) in portrait than in landscape (`Subheadline`).
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns
