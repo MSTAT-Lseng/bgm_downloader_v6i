@@ -177,7 +177,8 @@ static void BGMInstallPlayerLogging(void) {
 
 @class BGMSourceFullscreenController;
 
-static const NSTimeInterval BGMDoubleTapSeekInterval = 10;
+static const float BGMDefaultLongPressPlaybackRate = 2.0f;
+static const NSTimeInterval BGMDefaultDoubleTapSeekInterval = 10.0;
 
 typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
     BGMPlayerPanModeNone = 0,
@@ -245,7 +246,9 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic, strong) UILabel *gestureFeedbackLabel;
 @property (nonatomic, strong) UIProgressView *gestureFeedbackProgress;
 @property (nonatomic, strong) UIView *backwardFeedback;
+@property (nonatomic, strong) UILabel *backwardFeedbackLabel;
 @property (nonatomic, strong) UIView *forwardFeedback;
+@property (nonatomic, strong) UILabel *forwardFeedbackLabel;
 @property (nonatomic, strong) NSTimer *gestureFeedbackTimer;
 @property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -532,6 +535,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.backgroundColor = UIColor.blackColor;
         self.playerVisible = YES;
         self.selectedPlaybackRate = 1;
+        _longPressPlaybackRate = BGMDefaultLongPressPlaybackRate;
+        _doubleTapSeekInterval = BGMDefaultDoubleTapSeekInterval;
         self.appActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         self.appInBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
         self.playerObservers = [NSMutableArray array];
@@ -682,7 +687,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.speedFeedbackBox.userInteractionEnabled = NO;
     self.speedFeedbackBox.translatesAutoresizingMaskIntoConstraints = NO;
     self.speedFeedbackLabel = [[UILabel alloc] init];
-    self.speedFeedbackLabel.text = @"正在二倍速快进";
+    [self updateLongPressSpeedFeedbackText];
     self.speedFeedbackLabel.textColor = UIColor.whiteColor;
     self.speedFeedbackLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.speedFeedbackLabel.adjustsFontForContentSizeCategory = YES;
@@ -794,9 +799,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     icon.semanticContentAttribute = UISemanticContentAttributePlayback;
     icon.tintColor = UIColor.whiteColor;
     UILabel *label = [[UILabel alloc] init];
-    label.text = [NSString stringWithFormat:@"%.0fs", BGMDoubleTapSeekInterval];
+    label.text = [NSString stringWithFormat:@"%.0fs", self.doubleTapSeekInterval];
     label.textColor = UIColor.whiteColor;
     label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    if (forward) self.forwardFeedbackLabel = label;
+    else self.backwardFeedbackLabel = label;
     UIStackView *feedback = [[UIStackView alloc] initWithArrangedSubviews:@[icon, label]];
     feedback.axis = UILayoutConstraintAxisVertical;
     feedback.alignment = UIStackViewAlignmentCenter;
@@ -919,10 +926,35 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     self.speedButton.menu = [UIMenu menuWithTitle:@"播放倍速" children:actions];
 }
 
+- (void)setLongPressPlaybackRate:(float)longPressPlaybackRate {
+    _longPressPlaybackRate = (isfinite(longPressPlaybackRate) && longPressPlaybackRate > 0)
+        ? longPressPlaybackRate
+        : BGMDefaultLongPressPlaybackRate;
+    [self updateLongPressSpeedFeedbackText];
+    if (self.temporaryDoubleSpeed) [self applyPlaybackRate];
+}
+
+- (void)setDoubleTapSeekInterval:(NSTimeInterval)doubleTapSeekInterval {
+    _doubleTapSeekInterval = (isfinite(doubleTapSeekInterval) && doubleTapSeekInterval > 0)
+        ? doubleTapSeekInterval
+        : BGMDefaultDoubleTapSeekInterval;
+    [self updateDoubleTapFeedbackText];
+}
+
+- (void)updateLongPressSpeedFeedbackText {
+    self.speedFeedbackLabel.text = [NSString stringWithFormat:@"正在 %g 倍速快进", self.longPressPlaybackRate];
+}
+
+- (void)updateDoubleTapFeedbackText {
+    NSString *text = [NSString stringWithFormat:@"%.0fs", self.doubleTapSeekInterval];
+    self.backwardFeedbackLabel.text = text;
+    self.forwardFeedbackLabel.text = text;
+}
+
 - (void)applyPlaybackRate {
     FSPlayer *player = self.player;
     if (!player) return;
-    float rate = self.temporaryDoubleSpeed ? 2 : self.selectedPlaybackRate;
+    float rate = self.temporaryDoubleSpeed ? self.longPressPlaybackRate : self.selectedPlaybackRate;
     [self logPlaybackEvent:[NSString stringWithFormat:@"playbackRate begin rate=%.2f", rate]];
     NSTimeInterval startedAt = BGMPlayerClock();
     player.playbackRate = rate;
@@ -1045,7 +1077,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 - (void)handleSeekDoubleTap:(UITapGestureRecognizer *)tap {
     if (tap.state != UIGestureRecognizerStateRecognized) return;
     BOOL forward = [tap locationInView:self].x >= CGRectGetMidX(self.bounds);
-    NSTimeInterval delta = forward ? BGMDoubleTapSeekInterval : -BGMDoubleTapSeekInterval;
+    NSTimeInterval delta = forward ? self.doubleTapSeekInterval : -self.doubleTapSeekInterval;
     if (![self seekToTime:self.player.currentPlaybackTime + delta]) return;
     [self refreshProgress];
     [self hideGestureFeedback];

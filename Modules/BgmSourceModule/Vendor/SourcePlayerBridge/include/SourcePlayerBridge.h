@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^failureHandler)(NSString *message, NSString * _Nullable errorCode);
 @property (nonatomic, copy, nullable) void (^retryHandler)(void);
 @property (nonatomic, copy, nullable) void (^openInBrowserHandler)(void);
+@property (nonatomic) float longPressPlaybackRate;
+@property (nonatomic) NSTimeInterval doubleTapSeekInterval;
 
 - (void)playURL:(NSURL *)URL
         headers:(NSDictionary<NSString *, NSString *> *)headers

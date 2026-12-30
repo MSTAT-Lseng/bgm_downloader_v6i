@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BgmCore
 import Foundation
 import SourcePlayerBridge
 import UIKit
@@ -10,8 +11,11 @@ final class SourceNativePlayerView: UIView {
     var onOpenInBrowser: (() -> Void)?
 
     private let host = BGMSourcePlayerHost(frame: .zero)
+    private let playbackPreferences: PlaybackPreferences
+    private var preferencesObserver: NSObjectProtocol?
 
-    override init(frame: CGRect) {
+    init(frame: CGRect = .zero, playbackPreferences: PlaybackPreferences = .shared) {
+        self.playbackPreferences = playbackPreferences
         super.init(frame: frame)
         backgroundColor = .black
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -31,11 +35,30 @@ final class SourceNativePlayerView: UIView {
         host.openInBrowserHandler = { [weak self] in
             self?.onOpenInBrowser?()
         }
+        applyPlaybackPreferences()
+        preferencesObserver = NotificationCenter.default.addObserver(
+            forName: PlaybackPreferences.didChangeNotification,
+            object: playbackPreferences,
+            queue: .main
+        ) { [weak self] _ in
+            self?.applyPlaybackPreferences()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        if let preferencesObserver {
+            NotificationCenter.default.removeObserver(preferencesObserver)
+        }
+    }
+
+    private func applyPlaybackPreferences() {
+        host.longPressPlaybackRate = playbackPreferences.longPressPlaybackRate.rawValue
+        host.doubleTapSeekInterval = playbackPreferences.doubleTapSeekDuration.timeInterval
     }
 
     func play(url: URL, headers: [String: String], cookies: [HTTPCookie], title: String) {

@@ -10,9 +10,12 @@ launch-time app and source module checks are available through the `更新` grou
 
 Displays the installed app version and build number and an official website link.
 The `更新` group follows the optional `导入导出` group and lists "检查更新",
-"自动检查更新", and "检查模块更新" in that order. The `杂项` group contains the
-optional "URL 重写" and "清理 WebView 缓存" actions. The Logs group lets users
-enable logging, view and export logs, and configure their maximum age in hours.
+"自动检查更新", and "检查模块更新" in that order. The `播放` group follows `更新`
+and provides pop-up menus for "长按播放倍速" (1.5 / 2 / 3 倍) and "双击快进时长"
+(10 / 20 / 30 / 45 / 90 秒), persisted via `BgmCore.PlaybackPreferences`.
+The `杂项` group contains the optional "URL 重写" and "清理 WebView 缓存" actions.
+The Logs group lets users enable logging, view and export logs, and configure their
+maximum age in hours.
 
 ## Structure
 
@@ -54,9 +57,10 @@ enable logging, view and export logs, and configure their maximum age in hours.
   is supplied by the App target; the bundle defaults to `.main` and supplies
   `CFBundleShortVersionString` and `CFBundleVersion`; `logStore` defaults to
   `LogFileStore.shared` and backs the pushed `LogViewerViewController`.
-- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:miscActions:updateClient:updatePreferences:)` —
+- `SettingsViewController(officialWebsiteURL:bundle:logStore:importExportActions:miscActions:updateClient:updatePreferences:playbackPreferences:)` —
   `updateClient` defaults to `AppUpdateClient()`, which points at
-  `AppUpdateClient.defaultManifestURL`; `updatePreferences` defaults to `AppUpdatePreferences.shared`.
+  `AppUpdateClient.defaultManifestURL`; `updatePreferences` defaults to `AppUpdatePreferences.shared`;
+  `playbackPreferences` defaults to `PlaybackPreferences.shared`.
 - `SettingsViewController.MiscActions` — optional `onOpenURLRewrite` and `onClearWebViewCache`
   closures supplied by the App target. Each row (`URL 重写`, `清理 WebView 缓存`) is omitted when
   its corresponding closure is `nil`; the `杂项` group itself disappears only when it has no visible

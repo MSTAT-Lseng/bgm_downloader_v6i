@@ -2,6 +2,7 @@
 // Basic app information, update check, official website entry, and log settings.
 
 #if canImport(UIKit)
+import BgmCore
 import BgmLogger
 import UIKit
 
@@ -41,6 +42,7 @@ public final class SettingsViewController: UITableViewController {
         case about
         case importExport
         case updates
+        case playback
         case misc
         case logs
         case openSource
@@ -50,9 +52,36 @@ public final class SettingsViewController: UITableViewController {
             case .about: return "关于应用"
             case .importExport: return "导入导出"
             case .updates: return "更新"
+            case .playback: return "播放"
             case .misc: return "杂项"
             case .logs: return "日志"
             case .openSource: return "开源"
+            }
+        }
+    }
+
+    private enum PlaybackRow: Int, CaseIterable {
+        case longPressPlaybackRate
+        case doubleTapSeekDuration
+
+        var title: String {
+            switch self {
+            case .longPressPlaybackRate: return "长按播放倍速"
+            case .doubleTapSeekDuration: return "双击快进时长"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .longPressPlaybackRate: return "speedometer"
+            case .doubleTapSeekDuration: return "goforward"
+            }
+        }
+
+        var accessibilityHint: String {
+            switch self {
+            case .longPressPlaybackRate: return "选择长按视频时的临时播放倍速"
+            case .doubleTapSeekDuration: return "选择双击视频左右两侧时的快进或快退时长"
             }
         }
     }
@@ -196,6 +225,7 @@ public final class SettingsViewController: UITableViewController {
     private let miscActions: MiscActions?
     private let updateClient: AppUpdateClient
     private let updatePreferences: AppUpdatePreferences
+    private let playbackPreferences: PlaybackPreferences
 
     /// `true` while an update check request is in flight.
     private var isCheckingUpdate = false
@@ -208,7 +238,7 @@ public final class SettingsViewController: UITableViewController {
             switch section {
             case .importExport: return importExportActions != nil
             case .misc: return !visibleMiscRows.isEmpty
-            case .about, .updates, .logs, .openSource: return true
+            case .about, .updates, .playback, .logs, .openSource: return true
             }
         }
     }
@@ -230,7 +260,8 @@ public final class SettingsViewController: UITableViewController {
         importExportActions: ImportExportActions? = nil,
         miscActions: MiscActions? = nil,
         updateClient: AppUpdateClient = AppUpdateClient(),
-        updatePreferences: AppUpdatePreferences = .shared
+        updatePreferences: AppUpdatePreferences = .shared,
+        playbackPreferences: PlaybackPreferences = .shared
     ) {
         self.officialWebsiteURL = officialWebsiteURL
         self.logStore = logStore
@@ -238,6 +269,7 @@ public final class SettingsViewController: UITableViewController {
         self.miscActions = miscActions
         self.updateClient = updateClient
         self.updatePreferences = updatePreferences
+        self.playbackPreferences = playbackPreferences
 
         let version = InstalledAppVersion.versionString(in: bundle)
         let build = InstalledAppVersion.buildString(in: bundle)
@@ -289,6 +321,7 @@ public final class SettingsViewController: UITableViewController {
         case .about: return AboutRow.allCases.count
         case .importExport: return ImportExportRow.allCases.count
         case .updates: return UpdateRow.allCases.count
+        case .playback: return PlaybackRow.allCases.count
         case .misc: return visibleMiscRows.count
         case .logs: return LogsRow.allCases.count
         case .openSource: return OpenSourceRow.allCases.count
@@ -308,6 +341,65 @@ public final class SettingsViewController: UITableViewController {
             return UITableViewCell()
         }
         let sectionKind = visibleSections[indexPath.section]
+
+        if sectionKind == .playback,
+           let row = PlaybackRow(rawValue: indexPath.row) {
+            let cell = tableView.dequeueReusableCell(withIdentifier: PlaybackOptionCell.reuseIdentifier)
+                as? PlaybackOptionCell ?? PlaybackOptionCell()
+            switch row {
+            case .longPressPlaybackRate:
+                let current = playbackPreferences.longPressPlaybackRate
+                let menuElement = UIDeferredMenuElement.uncached { [weak self] completion in
+                    guard let self else {
+                        completion([])
+                        return
+                    }
+                    let selected = self.playbackPreferences.longPressPlaybackRate
+                    let actions = LongPressPlaybackRate.allCases.map { option in
+                        UIAction(title: option.displayTitle, state: option == selected ? .on : .off) { [weak self] _ in
+                            guard let self else { return }
+                            self.playbackPreferences.setLongPressPlaybackRate(option)
+                            Self.logger.i("Long-press playback rate set to \(option.displayTitle) from Settings")
+                            self.updatePlaybackRowValue(row, value: option.displayTitle)
+                        }
+                    }
+                    completion(actions)
+                }
+                cell.configure(
+                    title: row.title,
+                    symbolName: row.symbolName,
+                    value: current.displayTitle,
+                    accessibilityHint: row.accessibilityHint,
+                    menu: UIMenu(title: row.title, children: [menuElement])
+                )
+            case .doubleTapSeekDuration:
+                let current = playbackPreferences.doubleTapSeekDuration
+                let menuElement = UIDeferredMenuElement.uncached { [weak self] completion in
+                    guard let self else {
+                        completion([])
+                        return
+                    }
+                    let selected = self.playbackPreferences.doubleTapSeekDuration
+                    let actions = DoubleTapSeekDuration.allCases.map { option in
+                        UIAction(title: option.displayTitle, state: option == selected ? .on : .off) { [weak self] _ in
+                            guard let self else { return }
+                            self.playbackPreferences.setDoubleTapSeekDuration(option)
+                            Self.logger.i("Double-tap seek duration set to \(option.displayTitle) from Settings")
+                            self.updatePlaybackRowValue(row, value: option.displayTitle)
+                        }
+                    }
+                    completion(actions)
+                }
+                cell.configure(
+                    title: row.title,
+                    symbolName: row.symbolName,
+                    value: current.displayTitle,
+                    accessibilityHint: row.accessibilityHint,
+                    menu: UIMenu(title: row.title, children: [menuElement])
+                )
+            }
+            return cell
+        }
 
         if sectionKind == .logs,
            LogsRow(rawValue: indexPath.row) == .retention {
@@ -412,6 +504,9 @@ public final class SettingsViewController: UITableViewController {
                 cell.accessoryView = toggle
             }
 
+        case .playback:
+            break
+
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return cell }
             let row = visibleMiscRows[indexPath.row]
@@ -502,6 +597,8 @@ public final class SettingsViewController: UITableViewController {
             return indexPath
         case .updates:
             return UpdateRow(rawValue: indexPath.row) == .checkForUpdate && !isCheckingUpdate ? indexPath : nil
+        case .playback:
+            return nil
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return nil }
             let row = visibleMiscRows[indexPath.row]
@@ -569,6 +666,9 @@ public final class SettingsViewController: UITableViewController {
         case .updates:
             guard UpdateRow(rawValue: indexPath.row) == .checkForUpdate else { return }
             checkForUpdate()
+
+        case .playback:
+            break
 
         case .misc:
             guard visibleMiscRows.indices.contains(indexPath.row) else { return }
@@ -690,6 +790,13 @@ public final class SettingsViewController: UITableViewController {
               let section = visibleSections.firstIndex(of: .updates) else { return }
         let indexPath = IndexPath(row: UpdateRow.checkForUpdate.rawValue, section: section)
         tableView.reloadRows(at: [indexPath], with: .none)
+    }
+
+    private func updatePlaybackRowValue(_ row: PlaybackRow, value: String) {
+        guard viewIfLoaded != nil,
+              let section = visibleSections.firstIndex(of: .playback) else { return }
+        let indexPath = IndexPath(row: row.rawValue, section: section)
+        (tableView.cellForRow(at: indexPath) as? PlaybackOptionCell)?.updateValue(value)
     }
 
     // MARK: - WebView cache cleanup
@@ -1030,6 +1137,183 @@ private final class RetentionStepperButton: UIButton {
             symbolImageView.tintColor = isEnabled ? .systemBlue : .tertiaryLabel
         }
         CATransaction.commit()
+    }
+}
+
+private final class PlaybackOptionCell: UITableViewCell {
+    static let reuseIdentifier = "PlaybackOptionCell"
+
+    private let menuButton = PlaybackOptionMenuButton()
+
+    init() {
+        super.init(style: .subtitle, reuseIdentifier: Self.reuseIdentifier)
+        selectionStyle = .none
+        isAccessibilityElement = false
+
+        menuButton.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(menuButton)
+        NSLayoutConstraint.activate([
+            menuButton.topAnchor.constraint(equalTo: contentView.topAnchor),
+            menuButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            menuButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            menuButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(
+        title: String,
+        symbolName: String,
+        value: String,
+        accessibilityHint: String,
+        menu: UIMenu
+    ) {
+        menuButton.configure(
+            baseConfiguration: defaultContentConfiguration(),
+            title: title,
+            symbolName: symbolName,
+            value: value,
+            accessibilityHint: accessibilityHint,
+            menu: menu
+        )
+    }
+
+    func updateValue(_ value: String) {
+        menuButton.updateValue(value)
+    }
+}
+
+private final class PlaybackOptionMenuButton: UIButton {
+    private let titleContentView: UIListContentView
+    private let valueLabel = UILabel()
+    private let rowStack = UIStackView()
+    private var rowStackBottomConstraint: NSLayoutConstraint?
+    private var baseContentConfiguration = UIListContentConfiguration.subtitleCell()
+    private var baseBottomMargin: CGFloat = 0
+
+    init() {
+        var initialContent = UIListContentConfiguration.subtitleCell()
+        initialContent.directionalLayoutMargins = .zero
+        titleContentView = UIListContentView(configuration: initialContent)
+        super.init(frame: .zero)
+        showsMenuAsPrimaryAction = true
+        preservesSuperviewLayoutMargins = true
+        directionalLayoutMargins = .zero
+
+        titleContentView.isUserInteractionEnabled = false
+
+        valueLabel.font = .preferredFont(forTextStyle: .body)
+        valueLabel.adjustsFontForContentSizeCategory = true
+        valueLabel.textColor = .secondaryLabel
+        valueLabel.numberOfLines = 0
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let chevron = UIImageView(image: UIImage(
+            systemName: "chevron.up.chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        ))
+        chevron.tintColor = .tertiaryLabel
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let valueStack = UIStackView(arrangedSubviews: [valueLabel, chevron])
+        valueStack.axis = .horizontal
+        valueStack.alignment = .center
+        valueStack.spacing = 6
+        valueStack.isUserInteractionEnabled = false
+
+        rowStack.addArrangedSubview(titleContentView)
+        rowStack.addArrangedSubview(valueStack)
+        rowStack.spacing = 12
+        rowStack.isUserInteractionEnabled = false
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rowStack)
+
+        let margins = layoutMarginsGuide
+        let bottomConstraint = rowStack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        rowStackBottomConstraint = bottomConstraint
+        NSLayoutConstraint.activate([
+            rowStack.topAnchor.constraint(equalTo: topAnchor),
+            rowStack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            rowStack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            bottomConstraint,
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        updateLayout()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? .tertiarySystemFill : .clear
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateLayout()
+        }
+    }
+
+    func configure(
+        baseConfiguration: UIListContentConfiguration,
+        title: String,
+        symbolName: String,
+        value: String,
+        accessibilityHint: String,
+        menu: UIMenu
+    ) {
+        var content = baseConfiguration
+        content.text = title
+        content.textProperties.font = .preferredFont(forTextStyle: .body)
+        content.textProperties.numberOfLines = 0
+        content.image = UIImage(systemName: symbolName)
+        content.imageProperties.tintColor = .systemBlue
+        content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 0)
+        content.directionalLayoutMargins.leading = 0
+        content.directionalLayoutMargins.trailing = 0
+        baseContentConfiguration = content
+        baseBottomMargin = content.directionalLayoutMargins.bottom
+
+        valueLabel.text = value
+        self.menu = menu
+        accessibilityLabel = title
+        accessibilityValue = value
+        self.accessibilityHint = accessibilityHint
+        updateLayout()
+    }
+
+    func updateValue(_ value: String) {
+        valueLabel.text = value
+        accessibilityValue = value
+    }
+
+    private func updateLayout() {
+        let usesLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        rowStack.axis = usesLargeText ? .vertical : .horizontal
+        rowStack.alignment = usesLargeText ? .fill : .center
+        valueLabel.textAlignment = usesLargeText ? .natural : .right
+
+        var content = baseContentConfiguration
+        if usesLargeText {
+            content.directionalLayoutMargins.bottom = 0
+            rowStackBottomConstraint?.constant = -baseBottomMargin
+        } else {
+            rowStackBottomConstraint?.constant = 0
+        }
+        titleContentView.configuration = content
     }
 }
 #endif
