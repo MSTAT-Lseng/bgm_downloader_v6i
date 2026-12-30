@@ -52,7 +52,7 @@ public final class SettingsViewController: UITableViewController {
             case .about: return "关于应用"
             case .importExport: return "导入导出"
             case .updates: return "更新"
-            case .playback: return "播放"
+            case .playback: return "播放与下载"
             case .misc: return "杂项"
             case .logs: return "日志"
             case .openSource: return "开源"
@@ -63,11 +63,13 @@ public final class SettingsViewController: UITableViewController {
     private enum PlaybackRow: Int, CaseIterable {
         case longPressPlaybackRate
         case doubleTapSeekDuration
+        case maxConcurrentDownloads
 
         var title: String {
             switch self {
             case .longPressPlaybackRate: return "长按播放倍速"
             case .doubleTapSeekDuration: return "双击快进时长"
+            case .maxConcurrentDownloads: return "同时下载视频数"
             }
         }
 
@@ -75,6 +77,7 @@ public final class SettingsViewController: UITableViewController {
             switch self {
             case .longPressPlaybackRate: return "speedometer"
             case .doubleTapSeekDuration: return "goforward"
+            case .maxConcurrentDownloads: return "arrow.down.circle"
             }
         }
 
@@ -82,6 +85,7 @@ public final class SettingsViewController: UITableViewController {
             switch self {
             case .longPressPlaybackRate: return "选择长按视频时的临时播放倍速"
             case .doubleTapSeekDuration: return "选择双击视频左右两侧时的快进或快退时长"
+            case .maxConcurrentDownloads: return "选择同时下载的视频数量上限"
             }
         }
     }
@@ -399,6 +403,31 @@ public final class SettingsViewController: UITableViewController {
                             guard let self else { return }
                             self.playbackPreferences.setDoubleTapSeekDuration(option)
                             Self.logger.i("Double-tap seek duration set to \(option.displayTitle) from Settings")
+                            self.updatePlaybackRowValue(row, value: option.displayTitle)
+                        }
+                    }
+                    completion(actions)
+                }
+                cell.configure(
+                    title: row.title,
+                    symbolName: row.symbolName,
+                    value: current.displayTitle,
+                    accessibilityHint: row.accessibilityHint,
+                    menu: UIMenu(title: row.title, children: [menuElement])
+                )
+            case .maxConcurrentDownloads:
+                let current = playbackPreferences.maxConcurrentDownloads
+                let menuElement = UIDeferredMenuElement.uncached { [weak self] completion in
+                    guard let self else {
+                        completion([])
+                        return
+                    }
+                    let selected = self.playbackPreferences.maxConcurrentDownloads
+                    let actions = ConcurrentDownloadLimit.allCases.map { option in
+                        UIAction(title: option.displayTitle, state: option == selected ? .on : .off) { [weak self] _ in
+                            guard let self else { return }
+                            self.playbackPreferences.setMaxConcurrentDownloads(option)
+                            Self.logger.i("Max concurrent downloads set to \(option.displayTitle) from Settings")
                             self.updatePlaybackRowValue(row, value: option.displayTitle)
                         }
                     }
@@ -816,6 +845,7 @@ public final class SettingsViewController: UITableViewController {
     private func syncPlaybackRowsFromPreferences() {
         updatePlaybackRowValue(.longPressPlaybackRate, value: playbackPreferences.longPressPlaybackRate.displayTitle)
         updatePlaybackRowValue(.doubleTapSeekDuration, value: playbackPreferences.doubleTapSeekDuration.displayTitle)
+        updatePlaybackRowValue(.maxConcurrentDownloads, value: playbackPreferences.maxConcurrentDownloads.displayTitle)
     }
 
     // MARK: - WebView cache cleanup

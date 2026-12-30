@@ -112,7 +112,8 @@ public actor ImportExportService {
 
         let exportedPlayback = ExportedPlaybackPreferences(
             longPressPlaybackRate: playbackPreferences.longPressPlaybackRate.rawValue,
-            doubleTapSeekSeconds: playbackPreferences.doubleTapSeekDuration.rawValue
+            doubleTapSeekSeconds: playbackPreferences.doubleTapSeekDuration.rawValue,
+            maxConcurrentDownloads: playbackPreferences.maxConcurrentDownloads.rawValue
         )
         let playbackEncoder = JSONEncoder()
         playbackEncoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -120,7 +121,7 @@ public actor ImportExportService {
         do {
             playbackPayload = try playbackEncoder.encode(exportedPlayback)
         } catch {
-            throw ImportExportError.exportFailed("播放设置编码失败：\(error.localizedDescription)")
+            throw ImportExportError.exportFailed("播放与下载设置编码失败：\(error.localizedDescription)")
         }
         let playbackPreferencesPath = ImportExportFormat.defaultPlaybackPreferencesPath
         entries.append(ImportExportZipEntry(path: playbackPreferencesPath, data: playbackPayload))
@@ -161,7 +162,7 @@ public actor ImportExportService {
         }
 
         BgmImportExport.logger.i(
-            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), urlRewrite=\(urlRewriteRules.count), playbackRate=\(exportedPlayback.longPressPlaybackRate), doubleTapSeekSeconds=\(exportedPlayback.doubleTapSeekSeconds), bytes=\(archiveData.count))"
+            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), urlRewrite=\(urlRewriteRules.count), playbackRate=\(exportedPlayback.longPressPlaybackRate), doubleTapSeekSeconds=\(exportedPlayback.doubleTapSeekSeconds), maxConcurrentDownloads=\(exportedPlayback.maxConcurrentDownloads ?? -1), bytes=\(archiveData.count))"
         )
         return destinationURL
     }
@@ -486,22 +487,38 @@ public actor ImportExportService {
     private func importPlaybackPreferences(_ payload: ExportedPlaybackPreferences) -> PlaybackPreferencesImportOutcome {
         guard let rate = LongPressPlaybackRate(rawValue: payload.longPressPlaybackRate),
               let duration = DoubleTapSeekDuration(rawValue: payload.doubleTapSeekSeconds) else {
-            return .failed("播放设置包含不支持的选项值，已跳过。")
+            return .failed("播放与下载设置包含不支持的选项值，已跳过。")
+        }
+
+        let importedLimit: ConcurrentDownloadLimit?
+        if let rawLimit = payload.maxConcurrentDownloads {
+            guard let parsedLimit = ConcurrentDownloadLimit(rawValue: rawLimit) else {
+                return .failed("播放与下载设置包含不支持的选项值，已跳过。")
+            }
+            importedLimit = parsedLimit
+        } else {
+            importedLimit = nil
         }
 
         let currentRate = playbackPreferences.longPressPlaybackRate
         let currentDuration = playbackPreferences.doubleTapSeekDuration
+        let currentLimit = playbackPreferences.maxConcurrentDownloads
         if rate != currentRate {
             playbackPreferences.setLongPressPlaybackRate(rate)
         }
         if duration != currentDuration {
             playbackPreferences.setDoubleTapSeekDuration(duration)
         }
+        if let importedLimit, importedLimit != currentLimit {
+            playbackPreferences.setMaxConcurrentDownloads(importedLimit)
+        }
+        let didChangeLimit = importedLimit.map { $0 != currentLimit } ?? false
         return .imported(
             PlaybackPreferencesImportSummary(
                 longPressPlaybackRate: rate,
                 doubleTapSeekDuration: duration,
-                didChange: rate != currentRate || duration != currentDuration
+                maxConcurrentDownloads: importedLimit,
+                didChange: rate != currentRate || duration != currentDuration || didChangeLimit
             )
         )
     }

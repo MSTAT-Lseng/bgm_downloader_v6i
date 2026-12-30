@@ -3,6 +3,39 @@ import BgmCore
 import BgmSourceParser
 import UIKit
 
+/// Snapshot of loaded lines, active line, and current episode passed when requesting a download.
+public struct SourcePlaybackDownloadContext {
+    public struct LineGroup {
+        public let title: String
+        public let episodes: [SourceEpisode]
+
+        public init(title: String, episodes: [SourceEpisode]) {
+            self.title = title
+            self.episodes = episodes
+        }
+    }
+
+    public let session: SourceParserSession
+    public let item: SourceSearchItem
+    public let lines: [LineGroup]
+    public let currentLineIndex: Int
+    public let activeEpisode: IndexPath?
+
+    public init(
+        session: SourceParserSession,
+        item: SourceSearchItem,
+        lines: [LineGroup],
+        currentLineIndex: Int,
+        activeEpisode: IndexPath?
+    ) {
+        self.session = session
+        self.item = item
+        self.lines = lines
+        self.currentLineIndex = currentLineIndex
+        self.activeEpisode = activeEpisode
+    }
+}
+
 /// A persistent native player above a scrolling line menu and episode list.
 public final class SourcePlaybackViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private enum Operation {
@@ -25,6 +58,18 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
 
     private let session: SourceParserSession
     private let item: SourceSearchItem
+    private let onRequestDownload: ((UIViewController, SourcePlaybackDownloadContext) -> Void)?
+    private lazy var downloadBarButton: UIBarButtonItem = {
+        let button = UIBarButtonItem(
+            image: UIImage(systemName: "arrow.down.circle"),
+            style: .plain,
+            target: self,
+            action: #selector(handleDownloadTapped)
+        )
+        button.accessibilityLabel = "缓存下载"
+        button.isEnabled = false
+        return button
+    }()
     private let playerView = SourceNativePlayerView()
     private let lineCell = PlaybackLineCell(style: .default, reuseIdentifier: nil)
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -43,7 +88,8 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     /// - Returns the in-app WebView directly (skipping the empty native player screen) when native episode parsing is not enabled.
     public static func makeDestinationViewController(
         session: SourceParserSession,
-        item: SourceSearchItem
+        item: SourceSearchItem,
+        onRequestDownload: ((UIViewController, SourcePlaybackDownloadContext) -> Void)? = nil
     ) -> UIViewController {
         guard session.supportsNativeEpisodes else {
             let action = session.makeEpisodesWebViewAction(detailURL: item.detailURL)
@@ -51,12 +97,21 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
             browser.title = item.title
             return browser
         }
-        return SourcePlaybackViewController(session: session, item: item)
+        return SourcePlaybackViewController(
+            session: session,
+            item: item,
+            onRequestDownload: onRequestDownload
+        )
     }
 
-    public init(session: SourceParserSession, item: SourceSearchItem) {
+    public init(
+        session: SourceParserSession,
+        item: SourceSearchItem,
+        onRequestDownload: ((UIViewController, SourcePlaybackDownloadContext) -> Void)? = nil
+    ) {
         self.session = session
         self.item = item
+        self.onRequestDownload = onRequestDownload
         super.init(nibName: nil, bundle: nil)
         title = item.title
         hidesBottomBarWhenPushed = true
@@ -82,6 +137,9 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
             navigationItem.leftBarButtonItem = UIBarButtonItem(
                 barButtonSystemItem: .close, target: self, action: #selector(close)
             )
+        }
+        if onRequestDownload != nil {
+            navigationItem.rightBarButtonItem = downloadBarButton
         }
         configureViews()
         playerView.onRetry = { [weak self] in self?.retry() }
@@ -260,6 +318,31 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         dismiss(animated: true)
     }
 
+    /// Pauses active playback without tearing down the player view.
+    public func pausePlayback() {
+        playerView.pause()
+    }
+
+    @objc private func handleDownloadTapped() {
+        guard let onRequestDownload, !sections.isEmpty else { return }
+        let lineGroups = sections.map {
+            SourcePlaybackDownloadContext.LineGroup(title: $0.title, episodes: $0.episodes)
+        }
+        let context = SourcePlaybackDownloadContext(
+            session: session,
+            item: item,
+            lines: lineGroups,
+            currentLineIndex: displayedSection,
+            activeEpisode: selectedEpisode ?? pendingEpisode
+        )
+        onRequestDownload(self, context)
+    }
+
+    private func updateDownloadButtonState() {
+        guard onRequestDownload != nil else { return }
+        downloadBarButton.isEnabled = !sections.isEmpty
+    }
+
     private func leavePlayback() {
         hasLeft = true
         task?.cancel()
@@ -399,9 +482,11 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
                             }
                         }
                         if self.sections.isEmpty {
+                            self.updateDownloadButtonState()
                             self.tableView.reloadData()
                             self.showStatus("该搜索源未返回剧集，请返回选择其他结果或搜索源。")
                         } else {
+                            self.updateDownloadButtonState()
                             self.displaySection(0)
                             self.showStatus("播放器将在用户选集后进行加载", image: Self.selectEpisodeImage)
                         }

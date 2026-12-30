@@ -346,6 +346,7 @@ final class BgmImportExportTests: XCTestCase {
     func testExportThenImportRestoresPlaybackPreferences() async throws {
         playbackPreferences.setLongPressPlaybackRate(.x3)
         playbackPreferences.setDoubleTapSeekDuration(.seconds45)
+        playbackPreferences.setMaxConcurrentDownloads(.five)
 
         let archiveURL = try await service.exportArchive(to: baseURL)
 
@@ -357,6 +358,7 @@ final class BgmImportExportTests: XCTestCase {
                 PlaybackPreferencesImportSummary(
                     longPressPlaybackRate: .x3,
                     doubleTapSeekDuration: .seconds45,
+                    maxConcurrentDownloads: .five,
                     didChange: false
                 )
             )
@@ -388,12 +390,14 @@ final class BgmImportExportTests: XCTestCase {
                 PlaybackPreferencesImportSummary(
                     longPressPlaybackRate: .x3,
                     doubleTapSeekDuration: .seconds45,
+                    maxConcurrentDownloads: .five,
                     didChange: true
                 )
             )
         )
         XCTAssertEqual(freshPlayback.longPressPlaybackRate, .x3)
         XCTAssertEqual(freshPlayback.doubleTapSeekDuration, .seconds45)
+        XCTAssertEqual(freshPlayback.maxConcurrentDownloads, .five)
     }
 
     func testImportStandalonePlaybackPreferencesFile() async throws {
@@ -415,17 +419,43 @@ final class BgmImportExportTests: XCTestCase {
                 PlaybackPreferencesImportSummary(
                     longPressPlaybackRate: .x1_5,
                     doubleTapSeekDuration: .seconds90,
+                    maxConcurrentDownloads: nil,
                     didChange: true
                 )
             )
         )
         XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x1_5)
         XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds90)
+        XCTAssertEqual(playbackPreferences.maxConcurrentDownloads, .three)
+
+        let fullPayload = Data("""
+        {
+          "long_press_playback_rate": 2.0,
+          "double_tap_seek_seconds": 30,
+          "max_concurrent_downloads": 1
+        }
+        """.utf8)
+        try fullPayload.write(to: fileURL)
+        let fullResult = try await service.importPayload(from: fileURL)
+        XCTAssertEqual(fullResult.payloadKind, .playbackPreferencesFile)
+        XCTAssertEqual(
+            fullResult.playbackPreferences,
+            .imported(
+                PlaybackPreferencesImportSummary(
+                    longPressPlaybackRate: .x2,
+                    doubleTapSeekDuration: .seconds30,
+                    maxConcurrentDownloads: .one,
+                    didChange: true
+                )
+            )
+        )
+        XCTAssertEqual(playbackPreferences.maxConcurrentDownloads, .one)
     }
 
     func testImportRejectsInvalidPlaybackPreferencesValues() async throws {
         playbackPreferences.setLongPressPlaybackRate(.x1_5)
         playbackPreferences.setDoubleTapSeekDuration(.seconds20)
+        playbackPreferences.setMaxConcurrentDownloads(.five)
 
         let payload = Data("""
         {
@@ -446,6 +476,26 @@ final class BgmImportExportTests: XCTestCase {
         }
         XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x1_5)
         XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds20)
+        XCTAssertEqual(playbackPreferences.maxConcurrentDownloads, .five)
+
+        let invalidLimitPayload = Data("""
+        {
+          "long_press_playback_rate": 3.0,
+          "double_tap_seek_seconds": 30,
+          "max_concurrent_downloads": 4
+        }
+        """.utf8)
+        try invalidLimitPayload.write(to: fileURL)
+        let invalidLimitResult = try await service.importPayload(from: fileURL)
+        XCTAssertEqual(invalidLimitResult.payloadKind, .playbackPreferencesFile)
+        XCTAssertTrue(invalidLimitResult.hasFailures)
+        if case .failed = invalidLimitResult.playbackPreferences {
+        } else {
+            XCTFail("Expected .failed playbackPreferences for invalid max_concurrent_downloads")
+        }
+        XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x1_5)
+        XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds20)
+        XCTAssertEqual(playbackPreferences.maxConcurrentDownloads, .five)
     }
 
     func testImportLegacyArchiveWithoutPlaybackPreferencesLeavesLocalValuesUnchanged() async throws {

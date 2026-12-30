@@ -41,6 +41,10 @@
 	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>需要相册写入权限，以便将已下载的视频保存到系统相册。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>需要相册写入权限，以便将已下载的视频保存到系统相册。</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

@@ -17,7 +17,7 @@ import-export.json          manifest (format version, favorites path, source des
 favorites/favorites.json    JSON array of FavoriteEntry, same schema as the local store
 sources/<package>.zip       byte-identical copies of the installed source packages
 url-rewrite/rules.json      JSON array of URLRewriteRule, same schema as the local store
-playback/preferences.json   long-press speed and double-tap seek duration (PlaybackPreferences)
+playback/preferences.json   long-press speed, double-tap seek duration, and max concurrent downloads (PlaybackPreferences)
 ```
 
 The archive can be unpacked with any standard tool; `favorites/favorites.json`, every
@@ -41,12 +41,14 @@ as standalone import payloads.
 - **URL rewrite rules**: unknown names are inserted at the top in archive order as user
   rules. Existing built-in rules are skipped. Existing user rules are updated in place
   only when `imported.version > local.version`. Invalid entries are skipped and counted.
-- **Playback preferences**: `long_press_playback_rate` and `double_tap_seek_seconds` are
-  validated against `LongPressPlaybackRate` and `DoubleTapSeekDuration`. Valid payloads
-  update local `PlaybackPreferences` (posting `didChangeNotification` when a value
-  changes). Unsupported values are reported as a failure without modifying local settings.
+- **Playback & download preferences**: `long_press_playback_rate`, `double_tap_seek_seconds`,
+  and optional `max_concurrent_downloads` are validated against `LongPressPlaybackRate`,
+  `DoubleTapSeekDuration`, and `ConcurrentDownloadLimit`. Valid payloads update local
+  `PlaybackPreferences` (posting `didChangeNotification` when a value changes).
+  Unsupported values are reported as a failure without modifying local settings.
   Older archives without `playback_preferences_file` report `.notPresent` and leave local
-  playback settings unchanged.
+  settings unchanged; older `preferences.json` payloads without `max_concurrent_downloads`
+  leave the local concurrent download limit unchanged.
 
 ## Structure
 

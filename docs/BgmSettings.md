@@ -10,9 +10,10 @@ launch-time app and source module checks are available through the `更新` grou
 
 Displays the installed app version and build number and an official website link.
 The `更新` group follows the optional `导入导出` group and lists "检查更新",
-"自动检查更新", and "检查模块更新" in that order. The `播放` group follows `更新`
-and provides pop-up menus for "长按播放倍速" (1.5 / 2 / 3 倍) and "双击快进时长"
-(10 / 20 / 30 / 45 / 90 秒), persisted via `BgmCore.PlaybackPreferences`.
+"自动检查更新", and "检查模块更新" in that order. The `播放与下载` group follows `更新`
+and provides pop-up menus for "长按播放倍速" (1.5 / 2 / 3 倍), "双击快进时长"
+(10 / 20 / 30 / 45 / 90 秒), and "同时下载视频数" (1 / 3 / 5 个), persisted via
+`BgmCore.PlaybackPreferences`.
 The `杂项` group contains the optional "URL 重写" and "清理 WebView 缓存" actions.
 The Logs group lets users enable logging, view and export logs, and configure their
 maximum age in hours.

@@ -14,6 +14,7 @@ public final class FavoritesViewController: UIViewController {
     private let metadataLoader: MetadataLoader?
     private let imageLoader: FavoriteCoverImageLoader
     private let onSelectFavorite: ((FavoriteEntry, FavoriteSubjectMetadata?) -> Void)?
+    private let onOpenDownloads: (() -> Void)?
 
     private var allEntries: [FavoriteEntry] = []
     private var filteredEntries: [FavoriteEntry] = []
@@ -126,12 +127,14 @@ public final class FavoritesViewController: UIViewController {
     public init(
         store: FavoriteStore = FavoriteStore(),
         metadataLoader: MetadataLoader? = nil,
-        onSelectFavorite: ((FavoriteEntry, FavoriteSubjectMetadata?) -> Void)? = nil
+        onSelectFavorite: ((FavoriteEntry, FavoriteSubjectMetadata?) -> Void)? = nil,
+        onOpenDownloads: (() -> Void)? = nil
     ) {
         self.store = store
         self.metadataLoader = metadataLoader
         self.imageLoader = .shared
         self.onSelectFavorite = onSelectFavorite
+        self.onOpenDownloads = onOpenDownloads
         super.init(nibName: nil, bundle: nil)
         self.title = "收藏"
         self.navigationItem.backButtonDisplayMode = .minimal
@@ -151,6 +154,16 @@ public final class FavoritesViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        if onOpenDownloads != nil {
+            let downloadButton = UIBarButtonItem(
+                image: UIImage(systemName: "arrow.down.circle"),
+                style: .plain,
+                target: self,
+                action: #selector(handleDownloadsTapped)
+            )
+            downloadButton.accessibilityLabel = "缓存下载"
+            navigationItem.rightBarButtonItem = downloadButton
+        }
         setupViews()
         loadFavorites(isUserRefresh: false, showLoadingIndicator: true)
     }
@@ -241,6 +254,11 @@ public final class FavoritesViewController: UIViewController {
     private func handleRetryTapped() {
         failedMetadataIDs.removeAll()
         loadFavorites(isUserRefresh: false, showLoadingIndicator: true)
+    }
+
+    @objc
+    private func handleDownloadsTapped() {
+        onOpenDownloads?()
     }
 
     private func loadFavorites(isUserRefresh: Bool, showLoadingIndicator: Bool) {

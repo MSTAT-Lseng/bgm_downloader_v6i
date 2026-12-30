@@ -42,6 +42,7 @@ App target  ->  feature modules  ->  BgmCore
 | BgmComments | Bangumi subject 吐槽 fetch + parse + UI | [BgmComments.md](BgmComments.md) |
 | BgmURLRewrite | URL rewrite rule store, engine, and management UI | [BgmURLRewrite.md](BgmURLRewrite.md) |
 | BgmOnboarding | First-launch onboarding sheet and preset module catalog | [BgmOnboarding.md](BgmOnboarding.md) |
+| BgmDownload | Video caching, HLS download/remux, and offline download management | [BgmDownload.md](BgmDownload.md) |
 
 ## App composition
 

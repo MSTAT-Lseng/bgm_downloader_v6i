@@ -26,6 +26,8 @@ None (besides Foundation).
   returning the original URL when no rewriter is installed.
 - `LongPressPlaybackRate` — selectable temporary long-press speeds (`x1_5`, `x2`, `x3`; default `.x2`).
 - `DoubleTapSeekDuration` — selectable double-tap seek durations (`seconds10`, `seconds20`, `seconds30`, `seconds45`, `seconds90`; default `.seconds10`).
+- `ConcurrentDownloadLimit` — selectable max concurrent video downloads (`one`, `three`, `five`; default `.three`).
 - `PlaybackPreferences` — `UserDefaults`-backed store (`shared`, `didChangeNotification`,
   `longPressPlaybackRate` / `setLongPressPlaybackRate(_:)`,
-  `doubleTapSeekDuration` / `setDoubleTapSeekDuration(_:)`).
+  `doubleTapSeekDuration` / `setDoubleTapSeekDuration(_:)`,
+  `maxConcurrentDownloads` / `setMaxConcurrentDownloads(_:)`).

@@ -39,13 +39,27 @@ public enum DoubleTapSeekDuration: Int, CaseIterable, Sendable, Equatable {
     }
 }
 
-/// Stores user-configurable player gesture preferences in `UserDefaults`.
+/// Selectable maximum number of videos downloaded concurrently.
+public enum ConcurrentDownloadLimit: Int, CaseIterable, Sendable, Equatable {
+    case one = 1
+    case three = 3
+    case five = 5
+
+    public static let defaultLimit: Self = .three
+
+    public var displayTitle: String {
+        "\(rawValue) 个"
+    }
+}
+
+/// Stores user-configurable player gesture and download preferences in `UserDefaults`.
 public final class PlaybackPreferences: @unchecked Sendable {
     public static let shared = PlaybackPreferences(defaults: .standard)
     public static let didChangeNotification = Notification.Name("BgmCore.PlaybackPreferences.didChange")
 
     private static let longPressRateKey = "BgmCore.playback.longPressRate"
     private static let doubleTapSeekSecondsKey = "BgmCore.playback.doubleTapSeekSeconds"
+    private static let maxConcurrentDownloadsKey = "BgmCore.download.maxConcurrentDownloads"
 
     private let defaults: UserDefaults
     private let notificationCenter: NotificationCenter
@@ -81,6 +95,19 @@ public final class PlaybackPreferences: @unchecked Sendable {
 
     public func setDoubleTapSeekDuration(_ duration: DoubleTapSeekDuration) {
         defaults.set(duration.rawValue, forKey: Self.doubleTapSeekSecondsKey)
+        notificationCenter.post(name: Self.didChangeNotification, object: self)
+    }
+
+    /// Maximum number of videos allowed to download simultaneously. Defaults to `3 个`.
+    public var maxConcurrentDownloads: ConcurrentDownloadLimit {
+        guard let rawValue = (defaults.object(forKey: Self.maxConcurrentDownloadsKey) as? NSNumber)?.intValue else {
+            return .defaultLimit
+        }
+        return ConcurrentDownloadLimit(rawValue: rawValue) ?? .defaultLimit
+    }
+
+    public func setMaxConcurrentDownloads(_ limit: ConcurrentDownloadLimit) {
+        defaults.set(limit.rawValue, forKey: Self.maxConcurrentDownloadsKey)
         notificationCenter.post(name: Self.didChangeNotification, object: self)
     }
 }

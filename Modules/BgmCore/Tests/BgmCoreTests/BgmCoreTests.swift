@@ -11,6 +11,7 @@ final class BgmCoreTests: XCTestCase {
         let preferences = PlaybackPreferences(defaults: defaults, notificationCenter: center)
         XCTAssertEqual(preferences.longPressPlaybackRate, .x2)
         XCTAssertEqual(preferences.doubleTapSeekDuration, .seconds10)
+        XCTAssertEqual(preferences.maxConcurrentDownloads, .three)
 
         var notifications = 0
         let token = center.addObserver(
@@ -27,15 +28,27 @@ final class BgmCoreTests: XCTestCase {
         let restored = PlaybackPreferences(defaults: defaults, notificationCenter: center)
         XCTAssertEqual(restored.longPressPlaybackRate, .x3)
         XCTAssertEqual(restored.doubleTapSeekDuration, .seconds10)
+        XCTAssertEqual(restored.maxConcurrentDownloads, .three)
 
         preferences.setDoubleTapSeekDuration(.seconds45)
         XCTAssertEqual(notifications, 2)
         XCTAssertEqual(restored.longPressPlaybackRate, .x3)
         XCTAssertEqual(restored.doubleTapSeekDuration, .seconds45)
+        XCTAssertEqual(restored.maxConcurrentDownloads, .three)
+
+        preferences.setMaxConcurrentDownloads(.five)
+        XCTAssertEqual(notifications, 3)
+        XCTAssertEqual(restored.maxConcurrentDownloads, .five)
+
+        preferences.setMaxConcurrentDownloads(.one)
+        XCTAssertEqual(notifications, 4)
+        XCTAssertEqual(restored.maxConcurrentDownloads, .one)
 
         defaults.set(9.0, forKey: "BgmCore.playback.longPressRate")
         defaults.set(17, forKey: "BgmCore.playback.doubleTapSeekSeconds")
+        defaults.set(4, forKey: "BgmCore.download.maxConcurrentDownloads")
         XCTAssertEqual(restored.longPressPlaybackRate, .defaultRate)
         XCTAssertEqual(restored.doubleTapSeekDuration, .defaultDuration)
+        XCTAssertEqual(restored.maxConcurrentDownloads, .defaultLimit)
     }
 }

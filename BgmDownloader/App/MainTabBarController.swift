@@ -1,5 +1,6 @@
 import BgmCalendar
 import BgmComments
+import BgmDownload
 import BgmFavorite
 import BgmImportExport
 import BgmLogger
@@ -7,6 +8,7 @@ import BgmOnboarding
 import BgmSearch
 import BgmSettings
 import BgmSourceModule
+import BgmSourceParser
 import BgmSubjectDetail
 import BgmURLRewrite
 import UIKit
@@ -18,6 +20,7 @@ final class MainTabBarController: UITabBarController {
     private let favoriteStore = FavoriteStore()
     private let sourceModuleStore = SourceModuleStore()
     private let subjectDetailClient = SubjectDetailClient()
+    private let downloadManager = DownloadManager(playbackPreferences: .shared)
     private let onboardingPreferences: OnboardingPreferences = .shared
     var onOnboardingFinished: (() -> Void)?
     private weak var favoritesViewController: FavoritesViewController?
@@ -36,6 +39,7 @@ final class MainTabBarController: UITabBarController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        downloadManager.setStreamResolver(makeDownloadStreamResolver())
         viewControllers = [
             makeCalendarTab(),
             makeFavoritesTab(),
@@ -267,6 +271,11 @@ final class MainTabBarController: UITabBarController {
                 )
                 Self.logger.v("Navigating from Favorites to subject \(entry.subjectID)")
                 favoritesNavigation?.pushViewController(detailViewController, animated: true)
+            },
+            onOpenDownloads: { [weak self] in
+                guard let self else { return }
+                Self.logger.v("Navigating from Favorites to Downloads")
+                favoritesNavigation?.pushViewController(self.makeDownloadListViewController(), animated: true)
             }
         )
         favoritesViewController = favoritesVC
@@ -330,10 +339,13 @@ final class MainTabBarController: UITabBarController {
                         navigation.pushViewController(destination, animated: true)
                     }
                 }
-                watchController.onSelectResult = { session, item in
+                watchController.onSelectResult = { [weak self] session, item in
                     let destination = SourcePlaybackViewController.makeDestinationViewController(
                         session: session,
-                        item: item
+                        item: item,
+                        onRequestDownload: { [weak self] playbackVC, context in
+                            self?.presentDownloadSelectionSheet(from: playbackVC, context: context)
+                        }
                     )
                     dismissSheetAndPush(destination)
                 }
@@ -470,6 +482,172 @@ final class MainTabBarController: UITabBarController {
             )
         }
         return nil
+    }
+
+    private nonisolated static func resolveDownloadStream(
+        packageName: String,
+        playPageURL: URL,
+        store: SourceModuleStore,
+        preferredSession: SourceParserSession?,
+        preferredPackage: String?
+    ) async throws -> DownloadStreamResolution {
+        let session: SourceParserSession
+        if let preferredSession, preferredPackage == packageName {
+            session = preferredSession
+        } else {
+            session = try await store.makeSession(forPackageName: packageName)
+        }
+        let outcome = try await session.resolveVideo(playPageURL: playPageURL)
+        switch outcome {
+        case .stream(let stream):
+            var headers = stream.headers
+            if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+                headers["User-Agent"] = session.package.manifest.features.video?.userAgent
+                    ?? session.package.manifest.userAgent
+                    ?? BgmSourceParser.defaultUserAgent
+            }
+            let hasCookieHeader = headers.keys.contains {
+                $0.caseInsensitiveCompare("Cookie") == .orderedSame
+            }
+            let cookieProvider: (@Sendable (URL) -> String?)?
+            if hasCookieHeader {
+                cookieProvider = nil
+            } else {
+                let sessionStore = session.store
+                cookieProvider = { url in sessionStore.cookieHeader(for: url) }
+            }
+            return .stream(
+                DownloadResolvedStream(
+                    url: stream.url,
+                    headers: headers,
+                    cookieProvider: cookieProvider
+                )
+            )
+        case .openInBrowser:
+            return .requiresWebView
+        case .requiresCookieVerification:
+            return .requiresCookieVerification
+        }
+    }
+
+    private func makeDownloadStreamResolver(
+        preferredSession: SourceParserSession? = nil
+    ) -> DownloadStreamResolver {
+        let store = sourceModuleStore
+        let preferredPackage = preferredSession?.package.manifest.packageName
+        return { packageName, playPageURL in
+            try await Self.resolveDownloadStream(
+                packageName: packageName,
+                playPageURL: playPageURL,
+                store: store,
+                preferredSession: preferredSession,
+                preferredPackage: preferredPackage
+            )
+        }
+    }
+
+    private func makeDownloadListViewController() -> DownloadListViewController {
+        weak var listViewControllerRef: DownloadListViewController?
+        let listViewController = DownloadListViewController(
+            manager: downloadManager,
+            onPlayVideo: { task, fileURL in
+                guard let navigation = listViewControllerRef?.navigationController else { return }
+                guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                    let alert = UIAlertController(
+                        title: "无法播放",
+                        message: "本地视频文件不存在。",
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    listViewControllerRef?.present(alert, animated: true)
+                    return
+                }
+                let fileSizeBytes: Int64?
+                if case .completed(_, let size, _) = task.state {
+                    fileSizeBytes = size
+                } else {
+                    fileSizeBytes = nil
+                }
+                let offlinePlayer = SourceOfflinePlayerViewController(
+                    fileURL: fileURL,
+                    seriesTitle: task.seriesTitle,
+                    episodeTitle: task.episodeTitle,
+                    sourceInfo: task.sourceSubtitle,
+                    fileSizeBytes: fileSizeBytes
+                )
+                navigation.pushViewController(offlinePlayer, animated: true)
+            }
+        )
+        listViewControllerRef = listViewController
+        return listViewController
+    }
+
+    private func presentDownloadSelectionSheet(
+        from playbackViewController: UIViewController,
+        context: SourcePlaybackDownloadContext
+    ) {
+        guard playbackViewController.presentedViewController == nil else { return }
+        let packageName = context.session.package.manifest.packageName
+        let sourceName = context.session.package.manifest.name
+        let lines = context.lines.map { line in
+            DownloadCatalogLine(
+                title: line.title,
+                episodes: line.episodes.map { episode in
+                    DownloadCatalogEpisode(title: episode.title, playPageURL: episode.playPageURL)
+                }
+            )
+        }
+        let initialSelectedEpisode = context.activeEpisode.map {
+            (lineIndex: $0.section, episodeIndex: $0.row)
+        }
+
+        weak var sheetNavigationRef: UINavigationController?
+        let sheetVC = DownloadSelectionSheetViewController(
+            seriesTitle: context.item.title,
+            lines: lines,
+            initialLineIndex: context.currentLineIndex,
+            initialSelectedEpisode: initialSelectedEpisode,
+            existingStatusProvider: { [weak self] playPageURL in
+                self?.downloadManager.existingStatus(
+                    sourcePackageName: packageName,
+                    playPageURL: playPageURL
+                )
+            },
+            onConfirmDownload: { [weak self, weak playbackViewController] selectedLine, selectedEpisodes in
+                guard let self else { return }
+                let resolver = self.makeDownloadStreamResolver(preferredSession: context.session)
+                self.downloadManager.enqueueBatch(
+                    seriesTitle: context.item.title,
+                    sourcePackageName: packageName,
+                    sourceName: sourceName,
+                    lineTitle: selectedLine.title,
+                    episodes: selectedEpisodes,
+                    preferredResolver: resolver
+                )
+                let pushDownloads: () -> Void = { [weak self, weak playbackViewController] in
+                    guard let self, let playbackViewController else { return }
+                    (playbackViewController as? SourcePlaybackViewController)?.pausePlayback()
+                    playbackViewController.navigationController?.pushViewController(
+                        self.makeDownloadListViewController(),
+                        animated: true
+                    )
+                }
+                if let sheetNavigation = sheetNavigationRef {
+                    sheetNavigation.dismiss(animated: true, completion: pushDownloads)
+                } else {
+                    pushDownloads()
+                }
+            }
+        )
+
+        let sheetNavigation = UINavigationController(rootViewController: sheetVC)
+        sheetNavigation.modalPresentationStyle = .pageSheet
+        if let sheet = sheetNavigation.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        sheetNavigationRef = sheetNavigation
+        playbackViewController.present(sheetNavigation, animated: true)
     }
 
     private func makeTab(

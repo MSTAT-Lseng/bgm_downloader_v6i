@@ -86,14 +86,26 @@ struct ImportExportManifest: Codable, Equatable {
     }
 }
 
-/// Exported playback gesture preferences payload.
+/// Exported playback and download preferences payload.
 struct ExportedPlaybackPreferences: Codable, Equatable {
     let longPressPlaybackRate: Float
     let doubleTapSeekSeconds: Int
+    let maxConcurrentDownloads: Int?
 
     private enum CodingKeys: String, CodingKey {
         case longPressPlaybackRate = "long_press_playback_rate"
         case doubleTapSeekSeconds = "double_tap_seek_seconds"
+        case maxConcurrentDownloads = "max_concurrent_downloads"
+    }
+
+    init(
+        longPressPlaybackRate: Float,
+        doubleTapSeekSeconds: Int,
+        maxConcurrentDownloads: Int? = nil
+    ) {
+        self.longPressPlaybackRate = longPressPlaybackRate
+        self.doubleTapSeekSeconds = doubleTapSeekSeconds
+        self.maxConcurrentDownloads = maxConcurrentDownloads
     }
 }
 
@@ -133,19 +145,22 @@ public enum ImportExportPayloadKind: String, Equatable, Sendable {
     case playbackPreferencesFile
 }
 
-/// Summary produced when playback preferences are imported.
+/// Summary produced when playback and download preferences are imported.
 public struct PlaybackPreferencesImportSummary: Equatable, Sendable {
     public let longPressPlaybackRate: LongPressPlaybackRate
     public let doubleTapSeekDuration: DoubleTapSeekDuration
+    public let maxConcurrentDownloads: ConcurrentDownloadLimit?
     public let didChange: Bool
 
     public init(
         longPressPlaybackRate: LongPressPlaybackRate,
         doubleTapSeekDuration: DoubleTapSeekDuration,
+        maxConcurrentDownloads: ConcurrentDownloadLimit? = nil,
         didChange: Bool
     ) {
         self.longPressPlaybackRate = longPressPlaybackRate
         self.doubleTapSeekDuration = doubleTapSeekDuration
+        self.maxConcurrentDownloads = maxConcurrentDownloads
         self.didChange = didChange
     }
 }
@@ -323,12 +338,16 @@ public struct ImportExportResult: Equatable, Sendable {
             break
         case .imported(let summary):
             if summary.didChange {
-                lines.append("播放设置：长按播放倍速 \(summary.longPressPlaybackRate.displayTitle)，双击快进时长 \(summary.doubleTapSeekDuration.displayTitle)")
+                var detail = "播放与下载设置：长按播放倍速 \(summary.longPressPlaybackRate.displayTitle)，双击快进时长 \(summary.doubleTapSeekDuration.displayTitle)"
+                if let limit = summary.maxConcurrentDownloads {
+                    detail += "，同时下载视频数 \(limit.displayTitle)"
+                }
+                lines.append(detail)
             } else {
-                lines.append("播放设置：与本地一致，无需更新")
+                lines.append("播放与下载设置：与本地一致，无需更新")
             }
         case .failed(let message):
-            lines.append("播放设置导入失败：\(message)")
+            lines.append("播放与下载设置导入失败：\(message)")
         }
 
         if lines.isEmpty {
