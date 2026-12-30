@@ -19,12 +19,6 @@ final class FavoriteStatusFilterBarView: UIView {
         view.showsHorizontalScrollIndicator = false
         view.showsVerticalScrollIndicator = false
         view.alwaysBounceHorizontal = true
-        view.contentInset = UIEdgeInsets(
-            top: 0,
-            left: FavoriteStatusFilterBarView.horizontalInset,
-            bottom: 0,
-            right: FavoriteStatusFilterBarView.horizontalInset
-        )
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -46,7 +40,7 @@ final class FavoriteStatusFilterBarView: UIView {
     }()
 
     private let filters = FavoriteFilter.allFilters
-    private var buttons: [FavoriteFilter: UIButton] = [:]
+    private var buttons: [FavoriteFilter: (button: UIButton, minimumWidth: NSLayoutConstraint)] = [:]
     private var counts: [FavoriteFilter: Int] = [:]
 
     override init(frame: CGRect) {
@@ -86,8 +80,12 @@ final class FavoriteStatusFilterBarView: UIView {
             scrollView.bottomAnchor.constraint(equalTo: separatorView.topAnchor),
 
             stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            stackView.leadingAnchor.constraint(
+                equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: Self.horizontalInset
+            ),
+            stackView.trailingAnchor.constraint(
+                equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -Self.horizontalInset
+            ),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
 
@@ -99,7 +97,9 @@ final class FavoriteStatusFilterBarView: UIView {
 
         for (index, filter) in filters.enumerated() {
             let button = makeFilterButton(for: filter, tag: index)
-            buttons[filter] = button
+            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+            minimumWidth.isActive = true
+            buttons[filter] = (button, minimumWidth)
             stackView.addArrangedSubview(button)
         }
     }
@@ -107,7 +107,6 @@ final class FavoriteStatusFilterBarView: UIView {
     private func makeFilterButton(for filter: FavoriteFilter, tag: Int) -> UIButton {
         let button = UIButton(configuration: .plain())
         button.tag = tag
-        button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addTarget(self, action: #selector(handleFilterTapped(_:)), for: .touchUpInside)
         return button
@@ -125,9 +124,12 @@ final class FavoriteStatusFilterBarView: UIView {
         selectedFilter = filter
         updateButtonStyles()
 
-        if let button = buttons[filter] {
-            let targetRect = button.frame.insetBy(dx: -16, dy: 0)
-            scrollView.scrollRectToVisible(targetRect, animated: animated)
+        if let button = buttons[filter]?.button {
+            scrollView.layoutIfNeeded()
+            let buttonRect = button.convert(button.bounds, to: scrollView)
+            if !scrollView.bounds.inset(by: scrollView.adjustedContentInset).contains(buttonRect) {
+                scrollView.scrollRectToVisible(buttonRect.insetBy(dx: -Self.horizontalInset, dy: 0), animated: animated)
+            }
         }
 
         if notify {
@@ -136,8 +138,9 @@ final class FavoriteStatusFilterBarView: UIView {
     }
 
     private func updateButtonStyles() {
+        let selectedFont = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
         for filter in filters {
-            guard let button = buttons[filter] else { continue }
+            guard let (button, minimumWidth) = buttons[filter] else { continue }
             let isSelected = filter == selectedFilter
             let count = counts[filter] ?? 0
             let titleText = count > 0 ? "\(filter.displayName) \(count)" : filter.displayName
@@ -159,8 +162,12 @@ final class FavoriteStatusFilterBarView: UIView {
                 config.baseForegroundColor = .label
             }
 
+            // Reserve the selected title's width so changing the font weight cannot shift adjacent buttons.
+            let titleWidth = (titleText as NSString).size(withAttributes: [.font: selectedFont]).width
+            minimumWidth.constant = ceil(titleWidth) + config.contentInsets.leading + config.contentInsets.trailing
+
             var attributes = AttributeContainer()
-            attributes.font = UIFont.systemFont(ofSize: 13.5, weight: isSelected ? .semibold : .regular)
+            attributes.font = isSelected ? selectedFont : UIFont.systemFont(ofSize: 13.5)
             config.attributedTitle = AttributedString(titleText, attributes: attributes)
 
             button.configuration = config

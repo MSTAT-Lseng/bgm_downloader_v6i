@@ -254,13 +254,7 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
     }
 
     public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard let kind = TableSection(rawValue: section) else { return nil }
-        switch kind {
-        case .line:
-            return seriesTitle.isEmpty ? "线路" : seriesTitle
-        case .episodes:
-            return episodeSectionTitle
-        }
+        TableSection(rawValue: section) == .episodes ? episodeSectionTitle : nil
     }
 
     public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -360,7 +354,7 @@ private final class SelectionLineButton: UIButton {
         showsMenuAsPrimaryAction = true
 
         promptLabel.text = "选择线路"
-        promptLabel.font = .preferredFont(forTextStyle: .headline)
+        promptLabel.font = .preferredFont(forTextStyle: .body)
         promptLabel.adjustsFontForContentSizeCategory = true
         promptLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         promptLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
