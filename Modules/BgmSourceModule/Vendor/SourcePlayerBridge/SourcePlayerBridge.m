@@ -177,6 +177,8 @@ static void BGMInstallPlayerLogging(void) {
 
 @class BGMSourceFullscreenController;
 
+static const NSTimeInterval BGMDoubleTapSeekInterval = 10;
+
 typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
     BGMPlayerPanModeNone = 0,
     BGMPlayerPanModeBrightness,
@@ -214,6 +216,7 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic) float selectedPlaybackRate;
 @property (nonatomic) BOOL temporaryDoubleSpeed;
 @property (nonatomic) BOOL speedMenuVisible;
+@property (nonatomic, strong) UITapGestureRecognizer *seekDoubleTap;
 @property (nonatomic, strong) UILongPressGestureRecognizer *speedLongPress;
 @property (nonatomic, strong) UIPanGestureRecognizer *playerPan;
 @property (nonatomic) BGMPlayerPanMode activePanMode;
@@ -241,6 +244,8 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic, strong) UIImageView *gestureFeedbackIcon;
 @property (nonatomic, strong) UILabel *gestureFeedbackLabel;
 @property (nonatomic, strong) UIProgressView *gestureFeedbackProgress;
+@property (nonatomic, strong) UIView *backwardFeedback;
+@property (nonatomic, strong) UIView *forwardFeedback;
 @property (nonatomic, strong) NSTimer *gestureFeedbackTimer;
 @property (nonatomic, strong) BGMSourceSeekBar *seekSlider;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
@@ -575,6 +580,11 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleControls)];
     tap.delegate = self;
     [self addGestureRecognizer:tap];
+    self.seekDoubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleSeekDoubleTap:)];
+    self.seekDoubleTap.numberOfTapsRequired = 2;
+    self.seekDoubleTap.delegate = self;
+    [self addGestureRecognizer:self.seekDoubleTap];
+    [tap requireGestureRecognizerToFail:self.seekDoubleTap];
     self.speedLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(holdDoubleSpeed:)];
     self.speedLongPress.minimumPressDuration = 0.5;
     self.speedLongPress.delegate = self;
@@ -585,6 +595,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self addGestureRecognizer:self.playerPan];
     [tap requireGestureRecognizerToFail:self.speedLongPress];
     [tap requireGestureRecognizerToFail:self.playerPan];
+    [self.seekDoubleTap requireGestureRecognizerToFail:self.speedLongPress];
+    [self.seekDoubleTap requireGestureRecognizerToFail:self.playerPan];
     self.titleBar = [[UIView alloc] init];
     self.titleBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
     self.titleBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -713,6 +725,8 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self addSubview:self.gestureFeedbackBox];
     NSLayoutConstraint *gestureProgressWidth = [self.gestureFeedbackProgress.widthAnchor constraintEqualToConstant:124];
     gestureProgressWidth.priority = UILayoutPriorityDefaultHigh;
+    self.backwardFeedback = [self makeDoubleTapFeedbackForForward:NO];
+    self.forwardFeedback = [self makeDoubleTapFeedbackForForward:YES];
     [self configureStatusOverlay];
     UILayoutGuide *safe = self.safeAreaLayoutGuide;
     self.controlsTopPadding = [self.playButton.topAnchor constraintEqualToAnchor:bar.topAnchor];
@@ -771,6 +785,36 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     ]];
     [self updateControlsForFullscreen:NO];
     [self refreshControls];
+}
+
+- (UIView *)makeDoubleTapFeedbackForForward:(BOOL)forward {
+    UIImageSymbolConfiguration *configuration = [UIImageSymbolConfiguration configurationWithPointSize:36 weight:UIImageSymbolWeightSemibold];
+    UIImage *image = [UIImage systemImageNamed:forward ? @"forward.fill" : @"backward.fill" withConfiguration:configuration];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:image];
+    icon.semanticContentAttribute = UISemanticContentAttributePlayback;
+    icon.tintColor = UIColor.whiteColor;
+    UILabel *label = [[UILabel alloc] init];
+    label.text = [NSString stringWithFormat:@"%.0fs", BGMDoubleTapSeekInterval];
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    UIStackView *feedback = [[UIStackView alloc] initWithArrangedSubviews:@[icon, label]];
+    feedback.axis = UILayoutConstraintAxisVertical;
+    feedback.alignment = UIStackViewAlignmentCenter;
+    feedback.spacing = 4;
+    feedback.layoutMarginsRelativeArrangement = YES;
+    feedback.layoutMargins = UIEdgeInsetsMake(10, 14, 10, 14);
+    feedback.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.7];
+    feedback.layer.cornerRadius = 8;
+    feedback.userInteractionEnabled = NO;
+    feedback.hidden = YES;
+    feedback.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:feedback];
+    NSLayoutDimension *offsetFromLeft = [self.leftAnchor anchorWithOffsetToAnchor:feedback.centerXAnchor];
+    [NSLayoutConstraint activateConstraints:@[
+        [offsetFromLeft constraintEqualToAnchor:self.widthAnchor multiplier:forward ? 0.75 : 0.25],
+        [feedback.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
+    ]];
+    return feedback;
 }
 
 - (BOOL)isLandscapeLayout {
@@ -944,8 +988,6 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (void)showGestureFeedbackWithSymbol:(NSString *)symbol text:(NSString *)text progress:(float)progress {
-    [self.gestureFeedbackTimer invalidate];
-    self.gestureFeedbackTimer = nil;
     self.gestureFeedbackIcon.image = [UIImage systemImageNamed:symbol];
     self.gestureFeedbackLabel.text = text;
     self.gestureFeedbackProgress.progress = isfinite(progress) ? fmaxf(0, fminf(1, progress)) : 0;
@@ -978,22 +1020,43 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.gestureFeedbackTimer invalidate];
     self.gestureFeedbackTimer = nil;
     self.gestureFeedbackBox.hidden = YES;
+    self.backwardFeedback.hidden = YES;
+    self.forwardFeedback.hidden = YES;
 }
 
-- (void)scheduleGestureFeedbackHide {
+- (void)scheduleGestureFeedbackHideAfter:(NSTimeInterval)delay {
     [self.gestureFeedbackTimer invalidate];
     __weak typeof(self) weakSelf = self;
-    self.gestureFeedbackTimer = [NSTimer timerWithTimeInterval:0.35 repeats:NO block:^(NSTimer *timer) {
+    self.gestureFeedbackTimer = [NSTimer timerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self.gestureFeedbackTimer = nil;
-        if (self.activePanMode == BGMPlayerPanModeNone) self.gestureFeedbackBox.hidden = YES;
+        if (self.activePanMode == BGMPlayerPanModeNone) [self hideGestureFeedback];
     }];
     [NSRunLoop.mainRunLoop addTimer:self.gestureFeedbackTimer forMode:NSRunLoopCommonModes];
 }
 
+- (BOOL)seekToTime:(NSTimeInterval)target {
+    NSTimeInterval duration = self.player.duration;
+    if (!self.player.isPreparedToPlay || !isfinite(duration) || duration <= 0 || !isfinite(target)) return NO;
+    self.player.currentPlaybackTime = MAX(0, MIN(target, duration - 0.1));
+    self.finished = NO;
+    return YES;
+}
+
+- (void)handleSeekDoubleTap:(UITapGestureRecognizer *)tap {
+    if (tap.state != UIGestureRecognizerStateRecognized) return;
+    BOOL forward = [tap locationInView:self].x >= CGRectGetMidX(self.bounds);
+    NSTimeInterval delta = forward ? BGMDoubleTapSeekInterval : -BGMDoubleTapSeekInterval;
+    if (![self seekToTime:self.player.currentPlaybackTime + delta]) return;
+    [self refreshProgress];
+    [self hideGestureFeedback];
+    UIView *feedback = forward ? self.forwardFeedback : self.backwardFeedback;
+    feedback.hidden = NO;
+    [self scheduleGestureFeedbackHideAfter:0.6];
+}
+
 - (void)handlePlayerPan:(UIPanGestureRecognizer *)pan {
     if (pan.state == UIGestureRecognizerStateBegan) {
+        [self hideGestureFeedback];
         CGPoint velocity = [pan velocityInView:self];
         CGPoint translation = [pan translationInView:self];
         CGPoint location = [pan locationInView:self];
@@ -1093,19 +1156,13 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             if (ended) [self.volumeSlider sendActionsForControlEvents:UIControlEventTouchUpInside];
             [self scheduleVolumeViewHide];
         } else if (mode == BGMPlayerPanModeSeek) {
-            if (ended) {
-                NSTimeInterval duration = self.player.duration;
-                if (self.player.isPreparedToPlay && isfinite(duration) && duration > 0) {
-                    self.player.currentPlaybackTime = MIN(self.panTargetTime, MAX(0, duration - 0.1));
-                    self.finished = NO;
-                }
-            }
+            if (ended) [self seekToTime:self.panTargetTime];
             self.panSeeking = NO;
             self.seeking = NO;
             [self scheduleControlsHide];
             [self refreshProgress];
         }
-        if (ended) [self scheduleGestureFeedbackHide];
+        if (ended) [self scheduleGestureFeedbackHideAfter:0.35];
         else [self hideGestureFeedback];
     }
 }
@@ -1138,11 +1195,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             && !self.fullscreenTransition && !self.seeking && self.activePanMode == BGMPlayerPanModeNone
             && self.statusOverlay.hidden;
     }
-    if (gestureRecognizer == self.playerPan) {
+    if (gestureRecognizer == self.playerPan || gestureRecognizer == self.seekDoubleTap) {
         if (!self.player || !self.playerVisible || !self.appActive || self.fullscreenCovered
             || self.fullscreenTransition || self.temporaryDoubleSpeed || self.speedMenuVisible
             || self.seeking || !self.statusOverlay.hidden) {
             return NO;
+        }
+        if (gestureRecognizer == self.seekDoubleTap) {
+            return !self.audioInterrupted && self.activePanMode == BGMPlayerPanModeNone && self.player.isPreparedToPlay;
         }
         CGPoint velocity = [self.playerPan velocityInView:self];
         CGPoint translation = [self.playerPan translationInView:self];
@@ -1558,7 +1618,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if ((gestureRecognizer == self.speedLongPress || gestureRecognizer == self.playerPan)
+    if ((gestureRecognizer == self.speedLongPress || gestureRecognizer == self.playerPan || gestureRecognizer == self.seekDoubleTap)
         && [touch.view isDescendantOfView:self.titleBar]) return NO;
     return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay]
         && ![touch.view isDescendantOfView:self.backButton];
@@ -1641,11 +1701,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     if (!self.seekSlider.isScrubbing) [self commitSeek];
 }
 - (void)commitSeek {
-    NSTimeInterval duration = self.player.duration;
-    if (self.player.isPreparedToPlay && isfinite(duration) && duration > 0) {
-        self.player.currentPlaybackTime = MIN(self.seekSlider.value * duration, MAX(0, duration - 0.1));
-        self.finished = NO;
-    }
+    [self seekToTime:self.seekSlider.value * self.player.duration];
     self.seeking = NO;
     [self scheduleControlsHide];
     [self refreshProgress];

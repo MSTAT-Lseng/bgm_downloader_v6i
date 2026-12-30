@@ -40,8 +40,11 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   Holding the video for 0.5 seconds temporarily plays at 2 times in either orientation,
   hides the title and control bars, and shows a compact top badge ("正在二倍速快进");
   release, cancellation, pause, interruption, disappearance, playback completion,
-  replacement, and fullscreen transitions restore the selected rate. Control, title-bar,
-  and seek-bar touches do not trigger the hold or pan gestures. Controls stay visible
+  replacement, and fullscreen transitions restore the selected rate. Double-tapping
+  the left or right half of the video seeks backward or forward by 10 seconds.
+  The tapped half briefly shows a direction icon above `10s`. Single taps wait for
+  double taps to fail before toggling the controls. Control, title-bar, and seek-bar
+  touches do not trigger double-tap, hold, or pan gestures. Controls stay visible
   while using the speed menu. Single-finger pan gestures on the video surface lock by
   initial axis: vertical drags on the left half adjust screen brightness (`windowScene.screen.brightness`),
   vertical drags on the right half adjust system volume (via `AVAudioSession.outputVolume`
