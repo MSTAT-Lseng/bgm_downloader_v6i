@@ -7,7 +7,7 @@ Implemented and wired into `MainTabBarController` (entry buttons on the Favorite
 ## Responsibility
 
 Manages local video caching and downloaded media:
-- Batch episode selection sheet pre-selecting the active line and currently playing episode (empty selection when no episode is active).
+- The batch selection sheet opens on the active line and preselects the playing episode if it belongs to that line and has not been downloaded. Completed episodes remain visible and cannot be selected, including through Select All.
 - Persistent download queue (`Application Support/BgmDownloader/Downloads/`) respecting `BgmCore.PlaybackPreferences.maxConcurrentDownloads` (`1`, `3`, or `5`; default `3`).
 - Ephemeral HTTP downloader supporting direct video files and HLS (`m3u8`) playlists (master variant selection by highest `BANDWIDTH`, AES-128 CBC decryption, `#EXT-X-MAP` fMP4 passthrough, and lossless MPEG-TS-to-MP4 remuxing with fake-header stripping and `.ts` fallback).
 - Three-section download management UI (`正在下载`, `待下载`, `已下载` including failed items) with top pill filter bar, smooth throttled progress updates, retry/cancel, and completed-video actions (save to Photos, save to Files, share, delete, and host-injected offline playback).

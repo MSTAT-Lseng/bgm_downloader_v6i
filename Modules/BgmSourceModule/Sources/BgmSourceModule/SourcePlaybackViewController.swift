@@ -217,16 +217,21 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
 
     // MARK: - Line and episode selection
 
-    private func displaySection(_ index: Int) {
-        guard sections.indices.contains(index) else { return }
-        displayedSection = index
+    private func configureLineMenu() {
+        guard let firstSection = sections.first else { return }
+        displayedSection = 0
         let actions = sections.enumerated().map { section, group in
-            UIAction(title: group.title, state: section == index ? .on : .off) { [weak self] _ in
+            UIAction(title: group.title, state: section == displayedSection ? .on : .off) { [weak self] action in
                 guard let self, self.displayedSection != section else { return }
-                self.displaySection(section)
+                self.displayedSection = section
+                self.lineCell.lineButton.updateTitle(action.title)
+                // Leave the menu's source cell in place until UIKit finishes dismissing it.
+                self.tableView.reloadSections(IndexSet(integer: ListSection.episodes.rawValue), with: .none)
+                self.tableView.setContentOffset(.zero, animated: false)
             }
         }
-        lineCell.lineButton.configure(title: sections[index].title, actions: actions)
+        lineCell.lineButton.menu = UIMenu(options: .singleSelection, children: actions)
+        lineCell.lineButton.updateTitle(firstSection.title)
         tableView.reloadData()
         tableView.setContentOffset(.zero, animated: false)
     }
@@ -487,7 +492,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
                             self.showStatus("该搜索源未返回剧集，请返回选择其他结果或搜索源。")
                         } else {
                             self.updateDownloadButtonState()
-                            self.displaySection(0)
+                            self.configureLineMenu()
                             self.showStatus("播放器将在用户选集后进行加载", image: Self.selectEpisodeImage)
                         }
                     case .openInBrowser(let action):
@@ -674,10 +679,9 @@ private final class PlaybackLineButton: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(title: String, actions: [UIAction]) {
+    func updateTitle(_ title: String) {
         value.text = title
         accessibilityValue = title
-        menu = UIMenu(children: actions)
     }
 
     override var isHighlighted: Bool {

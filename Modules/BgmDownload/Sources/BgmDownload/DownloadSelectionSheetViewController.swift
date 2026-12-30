@@ -15,6 +15,8 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
     private let lines: [DownloadCatalogLine]
     private var selectedLineIndex: Int
     private var selectedEpisodeIndices: Set<Int>
+    private var episodeStatuses: [DownloadExistingEpisodeStatus?] = []
+    private var selectableEpisodeIndices: Set<Int> = []
     private let existingStatusProvider: ((URL) -> DownloadExistingEpisodeStatus?)?
     private let onConfirmDownload: (DownloadCatalogLine, [DownloadCatalogEpisode]) -> Void
 
@@ -125,6 +127,13 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         )
         navigationItem.rightBarButtonItem = selectAllBarButton
 
+        refreshEpisodeStatuses()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleTasksUpdated(_:)),
+            name: DownloadManager.didUpdateTasksNotification,
+            object: nil
+        )
         setupViews()
         configureLineMenu()
         updateActionStates()
@@ -161,29 +170,59 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         return lines[selectedLineIndex].episodes
     }
 
+    private var allSelectableEpisodesSelected: Bool {
+        !selectableEpisodeIndices.isEmpty && selectedEpisodeIndices.count == selectableEpisodeIndices.count
+    }
+
+    private func refreshEpisodeStatuses() {
+        episodeStatuses = currentEpisodes.map { existingStatusProvider?($0.playPageURL) }
+        selectableEpisodeIndices = Set(episodeStatuses.indices.filter { episodeStatuses[$0] != .completed })
+        selectedEpisodeIndices.formIntersection(selectableEpisodeIndices)
+    }
+
+    @objc private func handleTasksUpdated(_ notification: Notification) {
+        let previous = episodeStatuses
+        refreshEpisodeStatuses()
+        let changedRows = episodeStatuses.indices.compactMap { index -> IndexPath? in
+            guard previous[index] != episodeStatuses[index] else { return nil }
+            return IndexPath(row: index, section: TableSection.episodes.rawValue)
+        }
+        guard !changedRows.isEmpty else { return }
+        UIView.performWithoutAnimation {
+            tableView.reconfigureRows(at: changedRows)
+        }
+        updateActionStates()
+    }
+
+    private func reloadEpisodeSection() {
+        tableView.reloadSections(IndexSet(integer: TableSection.episodes.rawValue), with: .none)
+        updateActionStates()
+    }
+
     private func configureLineMenu() {
         guard lines.indices.contains(selectedLineIndex) else { return }
         let actions = lines.enumerated().map { index, line in
             UIAction(
                 title: line.title,
                 state: index == selectedLineIndex ? .on : .off
-            ) { [weak self] _ in
+            ) { [weak self] action in
                 guard let self, self.selectedLineIndex != index else { return }
                 self.selectedLineIndex = index
                 self.selectedEpisodeIndices.removeAll()
-                self.configureLineMenu()
-                self.tableView.reloadData()
-                self.updateActionStates()
+                self.lineCell.lineButton.updateTitle(action.title)
+                self.refreshEpisodeStatuses()
+                self.reloadEpisodeSection()
             }
         }
-        lineCell.lineButton.configure(title: lines[selectedLineIndex].title, actions: actions)
+        // Keep the menu and its source cell in place during UIKit's dismissal animation.
+        lineCell.lineButton.menu = UIMenu(options: .singleSelection, children: actions)
+        lineCell.lineButton.updateTitle(lines[selectedLineIndex].title)
     }
 
     private func updateActionStates() {
-        let total = currentEpisodes.count
         let selectedCount = selectedEpisodeIndices.count
-        selectAllBarButton.isEnabled = total > 0
-        selectAllBarButton.title = (total > 0 && selectedCount == total) ? "取消全选" : "全选"
+        selectAllBarButton.isEnabled = !selectableEpisodeIndices.isEmpty
+        selectAllBarButton.title = allSelectableEpisodesSelected ? "取消全选" : "全选"
 
         var config = downloadButton.configuration ?? .filled()
         config.title = selectedCount > 0 ? "下载（\(selectedCount)）" : "下载"
@@ -211,19 +250,17 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
     }
 
     @objc private func handleToggleSelectAll() {
-        let total = currentEpisodes.count
-        guard total > 0 else { return }
-        if selectedEpisodeIndices.count == total {
-            selectedEpisodeIndices.removeAll()
-        } else {
-            selectedEpisodeIndices = Set(0..<total)
-        }
-        tableView.reloadSections(IndexSet(integer: TableSection.episodes.rawValue), with: .none)
-        updateActionStates()
+        guard lines.indices.contains(selectedLineIndex) else { return }
+        refreshEpisodeStatuses()
+        selectedEpisodeIndices = allSelectableEpisodesSelected ? [] : selectableEpisodeIndices
+        reloadEpisodeSection()
     }
 
     @objc private func handleConfirmTapped() {
-        guard lines.indices.contains(selectedLineIndex), !selectedEpisodeIndices.isEmpty else {
+        guard lines.indices.contains(selectedLineIndex) else { return }
+        refreshEpisodeStatuses()
+        guard !selectedEpisodeIndices.isEmpty else {
+            reloadEpisodeSection()
             return
         }
         let line = lines[selectedLineIndex]
@@ -268,7 +305,8 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         let cell = tableView.dequeueReusableCell(withIdentifier: "DownloadEpisodeRow", for: indexPath)
         let episode = currentEpisodes[indexPath.row]
         let isSelected = selectedEpisodeIndices.contains(indexPath.row)
-        let existingStatus = existingStatusProvider?(episode.playPageURL)
+        let existingStatus = episodeStatuses[indexPath.row]
+        let isCompleted = existingStatus == .completed
 
         var content = cell.defaultContentConfiguration()
         content.text = episode.title
@@ -292,8 +330,15 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         content.directionalLayoutMargins.bottom = 12
         cell.contentConfiguration = content
         cell.accessoryType = .none
+        cell.selectionStyle = isCompleted ? .none : .default
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = episode.title
+        if isCompleted {
+            cell.accessibilityValue = existingStatus?.displayTitle
+            cell.accessibilityTraits = [.button, .notEnabled]
+            cell.accessibilityHint = nil
+            return cell
+        }
         cell.accessibilityValue = [
             isSelected ? "已勾选" : "未勾选",
             existingStatus?.displayTitle,
@@ -305,9 +350,16 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
 
     // MARK: - UITableViewDelegate
 
+    public func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        guard indexPath.section == TableSection.episodes.rawValue,
+              selectableEpisodeIndices.contains(indexPath.row) else { return nil }
+        return indexPath
+    }
+
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard TableSection(rawValue: indexPath.section) == .episodes else { return }
+        guard indexPath.section == TableSection.episodes.rawValue,
+              selectableEpisodeIndices.contains(indexPath.row) else { return }
 
         if selectedEpisodeIndices.contains(indexPath.row) {
             selectedEpisodeIndices.remove(indexPath.row)
@@ -401,10 +453,9 @@ private final class SelectionLineButton: UIButton {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(title: String, actions: [UIAction]) {
+    func updateTitle(_ title: String) {
         valueLabel.text = title
         accessibilityValue = title
-        menu = UIMenu(children: actions)
     }
 
     override var isHighlighted: Bool {
