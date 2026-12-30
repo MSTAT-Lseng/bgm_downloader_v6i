@@ -231,6 +231,7 @@ public final class SettingsViewController: UITableViewController {
     private var isCheckingUpdate = false
     /// `true` while global WebView cache cleanup is in flight.
     private var isClearingWebViewCache = false
+    private var playbackPreferencesObserver: NSObjectProtocol?
 
     /// Sections actually shown; optional groups appear only when the host supplies actions.
     private var visibleSections: [Section] {
@@ -296,12 +297,25 @@ public final class SettingsViewController: UITableViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        if let playbackPreferencesObserver {
+            NotificationCenter.default.removeObserver(playbackPreferencesObserver)
+        }
+    }
+
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
         tableView.delaysContentTouches = false
+        playbackPreferencesObserver = NotificationCenter.default.addObserver(
+            forName: PlaybackPreferences.didChangeNotification,
+            object: playbackPreferences,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncPlaybackRowsFromPreferences()
+        }
         Self.logger.v("SettingsViewController loaded (version=\(versionDescription))")
     }
 
@@ -797,6 +811,11 @@ public final class SettingsViewController: UITableViewController {
               let section = visibleSections.firstIndex(of: .playback) else { return }
         let indexPath = IndexPath(row: row.rawValue, section: section)
         (tableView.cellForRow(at: indexPath) as? PlaybackOptionCell)?.updateValue(value)
+    }
+
+    private func syncPlaybackRowsFromPreferences() {
+        updatePlaybackRowValue(.longPressPlaybackRate, value: playbackPreferences.longPressPlaybackRate.displayTitle)
+        updatePlaybackRowValue(.doubleTapSeekDuration, value: playbackPreferences.doubleTapSeekDuration.displayTitle)
     }
 
     // MARK: - WebView cache cleanup

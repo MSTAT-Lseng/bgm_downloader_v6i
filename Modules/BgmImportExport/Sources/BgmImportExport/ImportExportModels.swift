@@ -1,6 +1,7 @@
 // BgmImportExport
 // Archive layout constants, manifest models, and import result types.
 
+import BgmCore
 import BgmFavorite
 import BgmURLRewrite
 import Foundation
@@ -21,6 +22,10 @@ public enum ImportExportFormat {
     public static let urlRewriteDirectoryName = "url-rewrite"
     /// URL rewrite rules payload file name.
     public static let urlRewriteFileName = "rules.json"
+    /// Directory holding the exported playback preferences.
+    public static let playbackDirectoryName = "playback"
+    /// Playback preferences payload file name.
+    public static let playbackPreferencesFileName = "preferences.json"
 
     /// Default archive path of the favorites payload.
     public static var defaultFavoritesPath: String {
@@ -30,6 +35,11 @@ public enum ImportExportFormat {
     /// Default archive path of the URL rewrite rules payload.
     public static var defaultURLRewritePath: String {
         "\(urlRewriteDirectoryName)/\(urlRewriteFileName)"
+    }
+
+    /// Default archive path of the playback preferences payload.
+    public static var defaultPlaybackPreferencesPath: String {
+        "\(playbackDirectoryName)/\(playbackPreferencesFileName)"
     }
 }
 
@@ -44,6 +54,8 @@ struct ImportExportManifest: Codable, Equatable {
     let sources: [ExportedSourceDescriptor]
     /// Archive-relative path of the URL rewrite rules payload, or `nil` when nothing was exported.
     let urlRewriteFile: String?
+    /// Archive-relative path of the playback preferences payload, or `nil` when absent.
+    let playbackPreferencesFile: String?
 
     private enum CodingKeys: String, CodingKey {
         case formatVersion = "format_version"
@@ -52,6 +64,7 @@ struct ImportExportManifest: Codable, Equatable {
         case favoritesFile = "favorites_file"
         case sources
         case urlRewriteFile = "url_rewrite_file"
+        case playbackPreferencesFile = "playback_preferences_file"
     }
 
     init(
@@ -60,7 +73,8 @@ struct ImportExportManifest: Codable, Equatable {
         exportedAt: Date,
         favoritesFile: String?,
         sources: [ExportedSourceDescriptor],
-        urlRewriteFile: String? = nil
+        urlRewriteFile: String? = nil,
+        playbackPreferencesFile: String? = nil
     ) {
         self.formatVersion = formatVersion
         self.moduleVersion = moduleVersion
@@ -68,6 +82,18 @@ struct ImportExportManifest: Codable, Equatable {
         self.favoritesFile = favoritesFile
         self.sources = sources
         self.urlRewriteFile = urlRewriteFile
+        self.playbackPreferencesFile = playbackPreferencesFile
+    }
+}
+
+/// Exported playback gesture preferences payload.
+struct ExportedPlaybackPreferences: Codable, Equatable {
+    let longPressPlaybackRate: Float
+    let doubleTapSeekSeconds: Int
+
+    private enum CodingKeys: String, CodingKey {
+        case longPressPlaybackRate = "long_press_playback_rate"
+        case doubleTapSeekSeconds = "double_tap_seek_seconds"
     }
 }
 
@@ -103,6 +129,35 @@ public enum ImportExportPayloadKind: String, Equatable, Sendable {
     case searchSourceArchive
     /// A standalone URL rewrite rules file.
     case urlRewriteRulesFile
+    /// A standalone playback preferences file.
+    case playbackPreferencesFile
+}
+
+/// Summary produced when playback preferences are imported.
+public struct PlaybackPreferencesImportSummary: Equatable, Sendable {
+    public let longPressPlaybackRate: LongPressPlaybackRate
+    public let doubleTapSeekDuration: DoubleTapSeekDuration
+    public let didChange: Bool
+
+    public init(
+        longPressPlaybackRate: LongPressPlaybackRate,
+        doubleTapSeekDuration: DoubleTapSeekDuration,
+        didChange: Bool
+    ) {
+        self.longPressPlaybackRate = longPressPlaybackRate
+        self.doubleTapSeekDuration = doubleTapSeekDuration
+        self.didChange = didChange
+    }
+}
+
+/// Outcome of importing the playback preferences section.
+public enum PlaybackPreferencesImportOutcome: Equatable, Sendable {
+    /// The payload contained no playback preferences section.
+    case notPresent
+    /// The playback preferences were applied to local defaults.
+    case imported(PlaybackPreferencesImportSummary)
+    /// The playback preferences section could not be imported; local settings are unchanged.
+    case failed(String)
 }
 
 /// Outcome of importing the URL rewrite rules section.
@@ -166,32 +221,39 @@ public struct ImportExportResult: Equatable, Sendable {
     public let favorites: FavoritesImportOutcome
     public let sources: [SourceImportOutcome]
     public let urlRewrite: URLRewriteImportOutcome
+    public let playbackPreferences: PlaybackPreferencesImportOutcome
 
     public init(
         payloadKind: ImportExportPayloadKind,
         favorites: FavoritesImportOutcome,
         sources: [SourceImportOutcome],
-        urlRewrite: URLRewriteImportOutcome = .notPresent
+        urlRewrite: URLRewriteImportOutcome = .notPresent,
+        playbackPreferences: PlaybackPreferencesImportOutcome = .notPresent
     ) {
         self.payloadKind = payloadKind
         self.favorites = favorites
         self.sources = sources
         self.urlRewrite = urlRewrite
+        self.playbackPreferences = playbackPreferences
     }
 
     /// Whether any section or source failed to import.
     public var hasFailures: Bool {
         if case .failed = favorites { return true }
         if case .failed = urlRewrite { return true }
+        if case .failed = playbackPreferences { return true }
         return sources.contains(where: \.isFailure)
     }
 
-    /// Whether the import changed local favorites, installed search sources, or URL rewrite rules.
+    /// Whether the import changed local favorites, installed search sources, URL rewrite rules, or playback preferences.
     public var didChangeContent: Bool {
         if case .imported(let summary) = favorites, !summary.isEmpty {
             return true
         }
         if case .imported(let summary) = urlRewrite, summary.didChange {
+            return true
+        }
+        if case .imported(let summary) = playbackPreferences, summary.didChange {
             return true
         }
         return sources.contains {
@@ -254,6 +316,19 @@ public struct ImportExportResult: Equatable, Sendable {
             }
         case .failed(let message):
             lines.append("URL 重写导入失败：\(message)")
+        }
+
+        switch playbackPreferences {
+        case .notPresent:
+            break
+        case .imported(let summary):
+            if summary.didChange {
+                lines.append("播放设置：长按播放倍速 \(summary.longPressPlaybackRate.displayTitle)，双击快进时长 \(summary.doubleTapSeekDuration.displayTitle)")
+            } else {
+                lines.append("播放设置：与本地一致，无需更新")
+            }
+        case .failed(let message):
+            lines.append("播放设置导入失败：\(message)")
         }
 
         if lines.isEmpty {

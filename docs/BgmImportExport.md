@@ -6,21 +6,23 @@ Implemented and wired into the Settings tab as the `导入导出` group.
 
 ## Responsibility
 
-Exports the user's favorites, installed search source modules, and URL rewrite rules
-into a single `.zip` archive, and imports such an archive (or any of its unpacked parts)
-back into the local stores.
+Exports the user's favorites, installed search source modules, URL rewrite rules,
+and playback preferences into a single `.zip` archive, and imports such an archive
+(or any of its unpacked parts) back into the local stores.
 
 ## Archive layout
 
 ```
-import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path)
+import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path, playback preferences path)
 favorites/favorites.json    JSON array of FavoriteEntry, same schema as the local store
 sources/<package>.zip       byte-identical copies of the installed source packages
 url-rewrite/rules.json      JSON array of URLRewriteRule, same schema as the local store
+playback/preferences.json   long-press speed and double-tap seek duration (PlaybackPreferences)
 ```
 
 The archive can be unpacked with any standard tool; `favorites/favorites.json`, every
-`sources/*.zip`, and `url-rewrite/rules.json` are accepted as standalone import payloads.
+`sources/*.zip`, `url-rewrite/rules.json`, and `playback/preferences.json` are accepted
+as standalone import payloads.
 
 ## Import rules
 
@@ -39,6 +41,12 @@ The archive can be unpacked with any standard tool; `favorites/favorites.json`, 
 - **URL rewrite rules**: unknown names are inserted at the top in archive order as user
   rules. Existing built-in rules are skipped. Existing user rules are updated in place
   only when `imported.version > local.version`. Invalid entries are skipped and counted.
+- **Playback preferences**: `long_press_playback_rate` and `double_tap_seek_seconds` are
+  validated against `LongPressPlaybackRate` and `DoubleTapSeekDuration`. Valid payloads
+  update local `PlaybackPreferences` (posting `didChangeNotification` when a value
+  changes). Unsupported values are reported as a failure without modifying local settings.
+  Older archives without `playback_preferences_file` report `.notPresent` and leave local
+  playback settings unchanged.
 
 ## Structure
 
@@ -62,13 +70,13 @@ The archive can be unpacked with any standard tool; `favorites/favorites.json`, 
 ## Public API
 
 - `ImportExportService` (actor):
-  - `init(favoriteStore:sourceModuleStore:urlRewriteStore:now:)`
+  - `init(favoriteStore:sourceModuleStore:urlRewriteStore:playbackPreferences:now:)`
   - `exportArchive(to:) async throws -> URL`
   - `importPayload(from:) async throws -> ImportExportResult`
 - `ImportExportCoordinator` — `@MainActor`; `exportArchive(from:)` and `importArchive(from:)`,
   plus `onImportFinished` so the App target can refresh the favorites and source tabs.
-- `ImportExportResult` — `payloadKind`, `favorites`, `sources`, `hasFailures`,
-  `didChangeContent`, `summaryMessage`.
+- `ImportExportResult` — `payloadKind`, `favorites`, `sources`, `urlRewrite`,
+  `playbackPreferences`, `hasFailures`, `didChangeContent`, `summaryMessage`.
 - `ImportExportError` — `fileReadFailed`, `unsupportedPayload`, `unreadableArchive`,
   `malformedManifest`, `unsupportedFormatVersion`, `exportFailed`.
 

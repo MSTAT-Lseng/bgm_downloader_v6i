@@ -1,3 +1,4 @@
+import BgmCore
 import BgmFavorite
 import BgmSourceModule
 import BgmSourceParser
@@ -10,6 +11,9 @@ final class BgmImportExportTests: XCTestCase {
     private var baseURL: URL!
     private var favoriteStore: FavoriteStore!
     private var sourceStore: SourceModuleStore!
+    private var defaultsSuiteName: String!
+    private var userDefaults: UserDefaults!
+    private var playbackPreferences: PlaybackPreferences!
     private var service: ImportExportService!
 
     override func setUp() async throws {
@@ -25,15 +29,25 @@ final class BgmImportExportTests: XCTestCase {
                 directoryURL: baseURL.appendingPathComponent("SourceStorage", isDirectory: true)
             )
         )
+        defaultsSuiteName = "BgmImportExportTests.\(UUID().uuidString)"
+        userDefaults = UserDefaults(suiteName: defaultsSuiteName)!
+        playbackPreferences = PlaybackPreferences(defaults: userDefaults)
         service = ImportExportService(
             favoriteStore: favoriteStore,
-            sourceModuleStore: sourceStore
+            sourceModuleStore: sourceStore,
+            playbackPreferences: playbackPreferences
         )
     }
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: baseURL)
+        if let defaultsSuiteName {
+            userDefaults?.removePersistentDomain(forName: defaultsSuiteName)
+        }
         service = nil
+        playbackPreferences = nil
+        userDefaults = nil
+        defaultsSuiteName = nil
         sourceStore = nil
         favoriteStore = nil
         baseURL = nil
@@ -164,9 +178,14 @@ final class BgmImportExportTests: XCTestCase {
                 directoryURL: freshBase.appendingPathComponent("SourceStorage", isDirectory: true)
             )
         )
+        let freshSuite = "BgmImportExportTests-fresh.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let freshPlaybackPreferences = PlaybackPreferences(defaults: freshDefaults)
         let freshService = ImportExportService(
             favoriteStore: freshFavorites,
-            sourceModuleStore: freshSources
+            sourceModuleStore: freshSources,
+            playbackPreferences: freshPlaybackPreferences
         )
 
         let result = try await freshService.importPayload(from: archiveURL)
@@ -217,11 +236,15 @@ final class BgmImportExportTests: XCTestCase {
             versionCode: 2
         )
         _ = try await otherSources.installOrUpdate(zipData: v2)
+        let otherSuite = "BgmImportExportTests-other.\(UUID().uuidString)"
+        let otherDefaults = UserDefaults(suiteName: otherSuite)!
+        defer { otherDefaults.removePersistentDomain(forName: otherSuite) }
         let otherService = ImportExportService(
             favoriteStore: FavoriteStore(
                 fileURL: otherBase.appendingPathComponent("favorites.json", isDirectory: false)
             ),
-            sourceModuleStore: otherSources
+            sourceModuleStore: otherSources,
+            playbackPreferences: PlaybackPreferences(defaults: otherDefaults)
         )
         let archiveURL = try await otherService.exportArchive(to: otherBase)
 
@@ -316,6 +339,142 @@ final class BgmImportExportTests: XCTestCase {
         XCTAssertEqual(result.payloadKind, .searchSourceArchive)
         XCTAssertTrue(result.sources[0].isFailure)
         XCTAssertTrue(result.hasFailures)
+    }
+
+    // MARK: - Playback preferences
+
+    func testExportThenImportRestoresPlaybackPreferences() async throws {
+        playbackPreferences.setLongPressPlaybackRate(.x3)
+        playbackPreferences.setDoubleTapSeekDuration(.seconds45)
+
+        let archiveURL = try await service.exportArchive(to: baseURL)
+
+        let reimport = try await service.importPayload(from: archiveURL)
+        XCTAssertEqual(reimport.payloadKind, .fullArchive)
+        XCTAssertEqual(
+            reimport.playbackPreferences,
+            .imported(
+                PlaybackPreferencesImportSummary(
+                    longPressPlaybackRate: .x3,
+                    doubleTapSeekDuration: .seconds45,
+                    didChange: false
+                )
+            )
+        )
+
+        let freshSuite = "BgmImportExportTests-playback.\(UUID().uuidString)"
+        let freshDefaults = UserDefaults(suiteName: freshSuite)!
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        let freshPlayback = PlaybackPreferences(defaults: freshDefaults)
+        let freshService = ImportExportService(
+            favoriteStore: FavoriteStore(
+                fileURL: baseURL.appendingPathComponent("fresh-favorites.json", isDirectory: false)
+            ),
+            sourceModuleStore: SourceModuleStore(
+                rootDirectoryURL: baseURL.appendingPathComponent("FreshSourceModules", isDirectory: true),
+                storageRegistry: SourceStorageRegistry(
+                    directoryURL: baseURL.appendingPathComponent("FreshSourceStorage", isDirectory: true)
+                )
+            ),
+            playbackPreferences: freshPlayback
+        )
+
+        let result = try await freshService.importPayload(from: archiveURL)
+        XCTAssertEqual(result.payloadKind, .fullArchive)
+        XCTAssertTrue(result.didChangeContent)
+        XCTAssertEqual(
+            result.playbackPreferences,
+            .imported(
+                PlaybackPreferencesImportSummary(
+                    longPressPlaybackRate: .x3,
+                    doubleTapSeekDuration: .seconds45,
+                    didChange: true
+                )
+            )
+        )
+        XCTAssertEqual(freshPlayback.longPressPlaybackRate, .x3)
+        XCTAssertEqual(freshPlayback.doubleTapSeekDuration, .seconds45)
+    }
+
+    func testImportStandalonePlaybackPreferencesFile() async throws {
+        let payload = Data("""
+        {
+          "long_press_playback_rate": 1.5,
+          "double_tap_seek_seconds": 90
+        }
+        """.utf8)
+        let fileURL = baseURL.appendingPathComponent("preferences.json", isDirectory: false)
+        try FileManager.default.createDirectory(at: baseURL, withIntermediateDirectories: true)
+        try payload.write(to: fileURL)
+
+        let result = try await service.importPayload(from: fileURL)
+        XCTAssertEqual(result.payloadKind, .playbackPreferencesFile)
+        XCTAssertEqual(
+            result.playbackPreferences,
+            .imported(
+                PlaybackPreferencesImportSummary(
+                    longPressPlaybackRate: .x1_5,
+                    doubleTapSeekDuration: .seconds90,
+                    didChange: true
+                )
+            )
+        )
+        XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x1_5)
+        XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds90)
+    }
+
+    func testImportRejectsInvalidPlaybackPreferencesValues() async throws {
+        playbackPreferences.setLongPressPlaybackRate(.x1_5)
+        playbackPreferences.setDoubleTapSeekDuration(.seconds20)
+
+        let payload = Data("""
+        {
+          "long_press_playback_rate": 4.0,
+          "double_tap_seek_seconds": 17
+        }
+        """.utf8)
+        let fileURL = baseURL.appendingPathComponent("invalid-preferences.json", isDirectory: false)
+        try FileManager.default.createDirectory(at: baseURL, withIntermediateDirectories: true)
+        try payload.write(to: fileURL)
+
+        let result = try await service.importPayload(from: fileURL)
+        XCTAssertEqual(result.payloadKind, .playbackPreferencesFile)
+        XCTAssertTrue(result.hasFailures)
+        if case .failed = result.playbackPreferences {
+        } else {
+            XCTFail("Expected .failed playbackPreferences, got \(result.playbackPreferences)")
+        }
+        XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x1_5)
+        XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds20)
+    }
+
+    func testImportLegacyArchiveWithoutPlaybackPreferencesLeavesLocalValuesUnchanged() async throws {
+        playbackPreferences.setLongPressPlaybackRate(.x3)
+        playbackPreferences.setDoubleTapSeekDuration(.seconds30)
+
+        let manifest = Data("""
+        {
+          "format_version": 1,
+          "module_version": "1.0.0",
+          "exported_at": "2026-12-22T00:00:00Z",
+          "favorites_file": null,
+          "sources": []
+        }
+        """.utf8)
+        let archiveData = try ImportExportZip.makeArchive(
+            entries: [ImportExportZipEntry(path: ImportExportFormat.manifestFileName, data: manifest)],
+            modificationDate: Date(timeIntervalSince1970: 0)
+        )
+        let fileURL = baseURL.appendingPathComponent("legacy.zip", isDirectory: false)
+        try FileManager.default.createDirectory(at: baseURL, withIntermediateDirectories: true)
+        try archiveData.write(to: fileURL)
+
+        let result = try await service.importPayload(from: fileURL)
+        XCTAssertEqual(result.payloadKind, .fullArchive)
+        XCTAssertEqual(result.playbackPreferences, .notPresent)
+        XCTAssertFalse(result.hasFailures)
+        XCTAssertEqual(playbackPreferences.longPressPlaybackRate, .x3)
+        XCTAssertEqual(playbackPreferences.doubleTapSeekDuration, .seconds30)
     }
 
     // MARK: - Helpers

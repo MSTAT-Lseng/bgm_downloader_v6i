@@ -1,6 +1,7 @@
 // BgmImportExport
 // Builds and imports the import/export archive containing favorites, search sources, and URL rewrite rules.
 
+import BgmCore
 import BgmFavorite
 import BgmSourceModule
 import BgmURLRewrite
@@ -10,28 +11,33 @@ import Foundation
 ///
 /// Archive layout:
 /// ```
-/// import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path)
+/// import-export.json          manifest (format version, favorites path, source descriptors, URL rewrite path, playback preferences path)
 /// favorites/favorites.json    JSON array of FavoriteEntry (same schema as the local store)
 /// sources/<package>.zip       byte-identical copies of the installed source packages
 /// url-rewrite/rules.json      JSON array of URLRewriteRule (same schema as the local store)
+/// playback/preferences.json   exported PlaybackPreferences (long-press speed and double-tap seek duration)
 /// ```
 /// The archive can be unpacked and each part imported separately: `favorites/favorites.json`,
-/// every `sources/*.zip`, and `url-rewrite/rules.json` are accepted as standalone import payloads.
+/// every `sources/*.zip`, `url-rewrite/rules.json`, and `playback/preferences.json` are accepted
+/// as standalone import payloads.
 public actor ImportExportService {
     private let favoriteStore: FavoriteStore
     private let sourceModuleStore: SourceModuleStore
     private let urlRewriteStore: URLRewriteStore
+    private let playbackPreferences: PlaybackPreferences
     private let now: @Sendable () -> Date
 
     public init(
         favoriteStore: FavoriteStore = FavoriteStore(),
         sourceModuleStore: SourceModuleStore = SourceModuleStore(),
         urlRewriteStore: URLRewriteStore = .shared,
+        playbackPreferences: PlaybackPreferences = .shared,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.favoriteStore = favoriteStore
         self.sourceModuleStore = sourceModuleStore
         self.urlRewriteStore = urlRewriteStore
+        self.playbackPreferences = playbackPreferences
         self.now = now
     }
 
@@ -104,11 +110,27 @@ public actor ImportExportService {
             entries.append(ImportExportZipEntry(path: ImportExportFormat.defaultURLRewritePath, data: payload))
         }
 
+        let exportedPlayback = ExportedPlaybackPreferences(
+            longPressPlaybackRate: playbackPreferences.longPressPlaybackRate.rawValue,
+            doubleTapSeekSeconds: playbackPreferences.doubleTapSeekDuration.rawValue
+        )
+        let playbackEncoder = JSONEncoder()
+        playbackEncoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        let playbackPayload: Data
+        do {
+            playbackPayload = try playbackEncoder.encode(exportedPlayback)
+        } catch {
+            throw ImportExportError.exportFailed("播放设置编码失败：\(error.localizedDescription)")
+        }
+        let playbackPreferencesPath = ImportExportFormat.defaultPlaybackPreferencesPath
+        entries.append(ImportExportZipEntry(path: playbackPreferencesPath, data: playbackPayload))
+
         let manifest = ImportExportManifest(
             exportedAt: timestamp,
             favoritesFile: favoritesPath,
             sources: descriptors,
-            urlRewriteFile: urlRewritePath
+            urlRewriteFile: urlRewritePath,
+            playbackPreferencesFile: playbackPreferencesPath
         )
         let manifestEncoder = JSONEncoder()
         manifestEncoder.outputFormatting = [.sortedKeys, .prettyPrinted]
@@ -139,7 +161,7 @@ public actor ImportExportService {
         }
 
         BgmImportExport.logger.i(
-            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), urlRewrite=\(urlRewriteRules.count), bytes=\(archiveData.count))"
+            "Exported archive \(fileName) (favorites=\(favorites.count), sources=\(descriptors.count), urlRewrite=\(urlRewriteRules.count), playbackRate=\(exportedPlayback.longPressPlaybackRate), doubleTapSeekSeconds=\(exportedPlayback.doubleTapSeekSeconds), bytes=\(archiveData.count))"
         )
         return destinationURL
     }
@@ -149,9 +171,9 @@ public actor ImportExportService {
     /// Imports the payload at `fileURL`.
     ///
     /// Accepts a full import/export archive, a standalone `favorites.json`, a standalone
-    /// search source `.zip` package, or a standalone URL rewrite `rules.json`. Failures of
-    /// individual sections or sources are reported in the returned result instead of aborting
-    /// the whole import.
+    /// search source `.zip` package, a standalone URL rewrite `rules.json`, or a standalone
+    /// playback `preferences.json`. Failures of individual sections or sources are reported in
+    /// the returned result instead of aborting the whole import.
     public func importPayload(from fileURL: URL) async throws -> ImportExportResult {
         let didStartAccessing = fileURL.startAccessingSecurityScopedResource()
         defer {
@@ -182,6 +204,16 @@ public actor ImportExportService {
                 favorites: .notPresent,
                 sources: [],
                 urlRewrite: outcome
+            )
+        }
+
+        if let preferencesPayload = decodePlaybackPreferences(from: data) {
+            let outcome = importPlaybackPreferences(preferencesPayload)
+            return ImportExportResult(
+                payloadKind: .playbackPreferencesFile,
+                favorites: .notPresent,
+                sources: [],
+                playbackPreferences: outcome
             )
         }
 
@@ -273,14 +305,31 @@ public actor ImportExportService {
             urlRewriteOutcome = .notPresent
         }
 
+        let playbackOutcome: PlaybackPreferencesImportOutcome
+        if let playbackFile = manifest.playbackPreferencesFile {
+            let normalized = Self.normalizeArchivePath(playbackFile)
+            if let payload = files[rootPrefix + normalized] {
+                if let preferences = decodePlaybackPreferences(from: payload) {
+                    playbackOutcome = importPlaybackPreferences(preferences)
+                } else {
+                    playbackOutcome = .failed("播放设置文件内容无效，已跳过。")
+                }
+            } else {
+                playbackOutcome = .failed("压缩包内缺少播放设置文件“\(normalized)”。")
+            }
+        } else {
+            playbackOutcome = .notPresent
+        }
+
         BgmImportExport.logger.i(
-            "Imported archive (favorites=\(favoritesOutcome), sources=\(sourceOutcomes.count), failures=\(sourceOutcomes.filter(\.isFailure).count), urlRewrite=\(urlRewriteOutcome))"
+            "Imported archive (favorites=\(favoritesOutcome), sources=\(sourceOutcomes.count), failures=\(sourceOutcomes.filter(\.isFailure).count), urlRewrite=\(urlRewriteOutcome), playbackPreferences=\(playbackOutcome))"
         )
         return ImportExportResult(
             payloadKind: .fullArchive,
             favorites: favoritesOutcome,
             sources: sourceOutcomes,
-            urlRewrite: urlRewriteOutcome
+            urlRewrite: urlRewriteOutcome,
+            playbackPreferences: playbackOutcome
         )
     }
 
@@ -422,6 +471,39 @@ public actor ImportExportService {
             BgmImportExport.logger.e("Failed to import \(rules.count) URL rewrite rules", error: error)
             return .failed(error.localizedDescription)
         }
+    }
+
+    // MARK: - Playback preferences
+
+    private func decodePlaybackPreferences(from data: Data) -> ExportedPlaybackPreferences? {
+        do {
+            return try JSONDecoder().decode(ExportedPlaybackPreferences.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private func importPlaybackPreferences(_ payload: ExportedPlaybackPreferences) -> PlaybackPreferencesImportOutcome {
+        guard let rate = LongPressPlaybackRate(rawValue: payload.longPressPlaybackRate),
+              let duration = DoubleTapSeekDuration(rawValue: payload.doubleTapSeekSeconds) else {
+            return .failed("播放设置包含不支持的选项值，已跳过。")
+        }
+
+        let currentRate = playbackPreferences.longPressPlaybackRate
+        let currentDuration = playbackPreferences.doubleTapSeekDuration
+        if rate != currentRate {
+            playbackPreferences.setLongPressPlaybackRate(rate)
+        }
+        if duration != currentDuration {
+            playbackPreferences.setDoubleTapSeekDuration(duration)
+        }
+        return .imported(
+            PlaybackPreferencesImportSummary(
+                longPressPlaybackRate: rate,
+                doubleTapSeekDuration: duration,
+                didChange: rate != currentRate || duration != currentDuration
+            )
+        )
     }
 
     // MARK: - Helpers

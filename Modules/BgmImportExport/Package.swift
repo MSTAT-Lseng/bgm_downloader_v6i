@@ -31,6 +31,7 @@ let package = Package(
         .testTarget(
             name: "BgmImportExportTests",
             dependencies: [
+                "BgmCore",
                 "BgmImportExport",
                 "BgmFavorite",
                 "BgmSourceParser",
