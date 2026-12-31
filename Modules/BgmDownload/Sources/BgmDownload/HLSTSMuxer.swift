@@ -17,6 +17,7 @@ enum HLSMuxResult: Sendable {
 
 enum HLSTSMuxer {
     private static let tsPacketSize = 188
+    private static let probePacketCount = 5
     private static let maxFakeHeaderScanBytes = 65_536
 
     static func remux(
@@ -58,14 +59,12 @@ enum HLSTSMuxer {
         }
 
         do {
-            let didMux = try await remuxMPEGTS(
+            try await remuxMPEGTS(
                 segments: segments,
                 outputURL: mp4URL,
                 onProgress: onProgress
             )
-            if didMux {
-                return .mp4(mp4URL)
-            }
+            return .mp4(mp4URL)
         } catch is CancellationError {
             try? fm.removeItem(at: mp4URL)
             throw CancellationError()
@@ -83,8 +82,7 @@ enum HLSTSMuxer {
 
     private static func looksLikeFMP4(_ data: Data) -> Bool {
         guard data.count >= 8 else { return false }
-        let bytes = Array(data)
-        let boxType = String(bytes: bytes[4..<8], encoding: .ascii) ?? ""
+        let boxType = String(bytes: data[4..<8], encoding: .ascii) ?? ""
         return boxType == "ftyp" || boxType == "styp" || boxType == "moof"
     }
 
@@ -180,24 +178,17 @@ enum HLSTSMuxer {
 
     // MARK: - Fake-Header Stripping
 
-    static func findTSSyncOffset(in data: Data) -> Int? {
-        let bytes = data
-        let count = bytes.count
-        guard count >= tsPacketSize else { return nil }
-        let limit = min(maxFakeHeaderScanBytes, count - tsPacketSize)
-        return bytes.withUnsafeBytes { rawBuffer -> Int? in
+    static func findTSSyncOffset(in data: Data, packetStride: Int = tsPacketSize) -> Int? {
+        guard packetStride >= tsPacketSize, data.count > packetStride else { return nil }
+        let limit = min(maxFakeHeaderScanBytes, data.count - tsPacketSize)
+        let required = min(3, (data.count - 1) / packetStride + 1)
+        return data.withUnsafeBytes { rawBuffer -> Int? in
             guard let ptr = rawBuffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            let canVerifyThree = count >= tsPacketSize * 2 + 1
-            for offset in 0...limit {
-                if ptr[offset] != 0x47 { continue }
-                if canVerifyThree {
-                    if offset + tsPacketSize * 2 < count,
-                       ptr[offset + tsPacketSize] == 0x47,
-                       ptr[offset + tsPacketSize * 2] == 0x47 {
-                        return offset
-                    }
-                } else if offset + tsPacketSize < count,
-                          ptr[offset + tsPacketSize] == 0x47 {
+            for offset in 0...limit where ptr[offset] == 0x47 {
+                guard offset + (required - 1) * packetStride < data.count else { break }
+                let available = (data.count - offset - 1) / packetStride + 1
+                let checks = min(probePacketCount, available)
+                if (1..<checks).allSatisfy({ ptr[offset + $0 * packetStride] == 0x47 }) {
                     return offset
                 }
             }
@@ -207,15 +198,73 @@ enum HLSTSMuxer {
 
     // MARK: - MPEG-TS -> MP4
 
+    struct TransportStream {
+        let url: URL
+        let syncOffset: Int
+        let packetStride: Int
+    }
+
+    static func probeTransportStream(at url: URL) throws -> TransportStream? {
+        // M2TS adds a four-byte timestamp before each 188-byte TS packet.
+        let strides = [tsPacketSize, tsPacketSize + 4]
+        let header = try readLeadingBytes(from: url, count: maxFakeHeaderScanBytes + probePacketCount * (tsPacketSize + 4))
+        guard !looksLikeFMP4(header) else { return nil }
+        for stride in strides {
+            if let offset = findTSSyncOffset(in: header, packetStride: stride) {
+                return TransportStream(url: url, syncOffset: offset, packetStride: stride)
+            }
+        }
+        return nil
+    }
+
+    /// A completed download can be an entire episode. Keep packet boundaries aligned
+    /// and preserve the demuxer's pending PES data between reads.
+    static func remuxTransportStream(
+        _ stream: TransportStream,
+        to outputURL: URL,
+        onProgress: (Int) async -> Void
+    ) async throws {
+        let reader = try FileHandle(forReadingFrom: stream.url)
+        defer { try? reader.close() }
+        let size = try reader.seekToEnd()
+        var position = UInt64(stream.syncOffset)
+        try reader.seek(toOffset: position)
+
+        let demuxer = TSDemuxer(packetStride: stream.packetStride)
+        let writer = try TSMP4Writer(outputURL: outputURL)
+        defer { writer.cancelIfNeeded() }
+        var lastPercent = 0
+        while position < size {
+            try Task.checkCancellation()
+            let length = min(stream.packetStride * 8192, Int(size - position))
+            guard let chunk = try reader.read(upToCount: length), chunk.count == length else {
+                throw DownloadError.muxingFailed("读取视频文件失败")
+            }
+            let packets = demuxer.demux(segmentData: chunk, aligned: true)
+            guard !demuxer.hasUnsupportedAudio else {
+                throw DownloadError.muxingFailed("此视频的音轨需要转码")
+            }
+            try writer.append(packets, expectsAudio: demuxer.hasAAC)
+            position += UInt64(chunk.count)
+            let percent = min(99, Int(position * 100 / size))
+            if percent > lastPercent {
+                await onProgress(percent)
+                lastPercent = percent
+            }
+        }
+        try writer.append(demuxer.flush(), expectsAudio: demuxer.hasAAC)
+        try await writer.finish()
+        await onProgress(100)
+    }
+
     private static func remuxMPEGTS(
         segments: [HLSMuxSegmentInput],
         outputURL: URL,
         onProgress: (@Sendable (Double) -> Void)?
-    ) async throws -> Bool {
+    ) async throws {
         let demuxer = TSDemuxer()
         let writer = try TSMP4Writer(outputURL: outputURL)
-        var didReceiveValidVideo = false
-
+        defer { writer.cancelIfNeeded() }
         for (index, segment) in segments.enumerated() {
             try Task.checkCancellation()
             if segment.hasDiscontinuity {
@@ -223,57 +272,12 @@ enum HLSTSMuxer {
             }
             let data = try Data(contentsOf: segment.fileURL, options: .mappedIfSafe)
             let packets = demuxer.demux(segmentData: data)
-            for packet in packets {
-                switch packet.kind {
-                case .video(let codec, let isKeyframeCandidate):
-                    if try await writer.appendVideoPES(
-                        payload: packet.payload,
-                        pts90k: packet.pts,
-                        dts90k: packet.dts,
-                        codec: codec,
-                        isKeyframeCandidate: isKeyframeCandidate
-                    ) {
-                        didReceiveValidVideo = true
-                    }
-                case .audioAAC:
-                    try await writer.appendAudioADTS(
-                        payload: packet.payload,
-                        pts90k: packet.pts
-                    )
-                }
-            }
+            try writer.append(packets, expectsAudio: demuxer.hasAAC)
             onProgress?(Double(index + 1) / Double(segments.count) * 0.92)
         }
-
-        // Flush trailing buffered PES payloads from the final segment.
-        for packet in demuxer.flush() {
-            switch packet.kind {
-            case .video(let codec, let isKeyframeCandidate):
-                if try await writer.appendVideoPES(
-                    payload: packet.payload,
-                    pts90k: packet.pts,
-                    dts90k: packet.dts,
-                    codec: codec,
-                    isKeyframeCandidate: isKeyframeCandidate
-                ) {
-                    didReceiveValidVideo = true
-                }
-            case .audioAAC:
-                try await writer.appendAudioADTS(
-                    payload: packet.payload,
-                    pts90k: packet.pts
-                )
-            }
-        }
-
-        guard didReceiveValidVideo, writer.hasStartedSession else {
-            writer.cancel()
-            return false
-        }
-
+        try writer.append(demuxer.flush(), expectsAudio: demuxer.hasAAC)
         try await writer.finish()
         onProgress?(1.0)
-        return true
     }
 
     // MARK: - File Helpers
@@ -329,10 +333,15 @@ private final class TSDemuxer {
     private static let maxPTS33: Int64 = 1 << 33
     private static let halfPTS33: Int64 = 1 << 32
 
+    private let packetStride: Int
     private var pmtPID: UInt16?
     private var videoPID: UInt16?
     private var videoCodec: TSVideoCodec?
     private var audioPID: UInt16?
+    private var hasOtherAudio = false
+
+    var hasAAC: Bool { audioPID != nil }
+    var hasUnsupportedAudio: Bool { hasOtherAudio && !hasAAC }
 
     private var pesBuffers: [UInt16: Data] = [:]
     private var pesIsVideo: [UInt16: Bool] = [:]
@@ -342,12 +351,16 @@ private final class TSDemuxer {
     private var maxNormalizedPTS: Int64 = 0
     private var pendingDiscontinuityAdjustment = false
 
+    init(packetStride: Int = packetSize) {
+        self.packetStride = packetStride
+    }
+
     func handleDiscontinuity() {
         pendingDiscontinuityAdjustment = true
     }
 
-    func demux(segmentData: Data) -> [TSPESPacket] {
-        guard let syncOffset = HLSTSMuxer.findTSSyncOffset(in: segmentData) else {
+    func demux(segmentData: Data, aligned: Bool = false) -> [TSPESPacket] {
+        guard let syncOffset = aligned ? 0 : HLSTSMuxer.findTSSyncOffset(in: segmentData) else {
             return []
         }
 
@@ -379,18 +392,18 @@ private final class TSDemuxer {
                 let packetEnd = offset + Self.packetSize
 
                 if adaptationControl == 2 || adaptationControl == 0 {
-                    offset += Self.packetSize
+                    offset += packetStride
                     continue
                 }
                 if adaptationControl == 3 {
                     guard payloadStart < packetEnd else {
-                        offset += Self.packetSize
+                        offset += packetStride
                         continue
                     }
                     let adaptationLength = Int(base[payloadStart])
                     payloadStart += 1 + adaptationLength
                     if payloadStart >= packetEnd {
-                        offset += Self.packetSize
+                        offset += packetStride
                         continue
                     }
                 }
@@ -410,13 +423,12 @@ private final class TSDemuxer {
                         }
                         pesBuffers[pid] = Data(bytes: base + payloadStart, count: payloadLength)
                         pesIsVideo[pid] = isVideo
-                    } else if var existing = pesBuffers[pid] {
-                        existing.append(base + payloadStart, count: payloadLength)
-                        pesBuffers[pid] = existing
+                    } else {
+                        pesBuffers[pid]?.append(base + payloadStart, count: payloadLength)
                     }
                 }
 
-                offset += Self.packetSize
+                offset += packetStride
             }
         }
         return emitted
@@ -439,7 +451,7 @@ private final class TSDemuxer {
         var idx = start
         while idx + Self.packetSize <= limit {
             if base[idx] == 0x47 {
-                if idx + Self.packetSize >= limit || base[idx + Self.packetSize] == 0x47 {
+                if idx + packetStride >= limit || base[idx + packetStride] == 0x47 {
                     return idx
                 }
             }
@@ -495,6 +507,8 @@ private final class TSDemuxer {
                     videoPID = elementaryPID
                     videoCodec = .hevc
                 }
+            case 0x03, 0x04, 0x11, 0x81, 0x87: // MPEG audio, LATM, AC-3, E-AC-3
+                hasOtherAudio = true
             case 0x0F: // AAC ADTS
                 if audioPID == nil {
                     audioPID = elementaryPID
@@ -623,23 +637,42 @@ private final class TSMP4Writer {
 
     private var pendingVideoFrames: [QueuedVideoFrame] = []
     private var pendingAudioFrames: [QueuedAudioFrame] = []
-    private(set) var hasStartedSession = false
-    private var sessionStartTime: CMTime?
+    private var expectsAudio = false
+    private var hasStartedSession = false
 
     init(outputURL: URL) throws {
         assetWriter = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         assetWriter.shouldOptimizeForNetworkUse = true
     }
 
-    func appendVideoPES(
+    func append(_ packets: [TSPESPacket], expectsAudio: Bool) throws {
+        self.expectsAudio = expectsAudio
+        for packet in packets {
+            try Task.checkCancellation()
+            switch packet.kind {
+            case .video(let codec, let isKeyframeCandidate):
+                try appendVideoPES(
+                    payload: packet.payload,
+                    pts90k: packet.pts,
+                    dts90k: packet.dts,
+                    codec: codec,
+                    isKeyframeCandidate: isKeyframeCandidate
+                )
+            case .audioAAC:
+                try appendAudioADTS(payload: packet.payload, pts90k: packet.pts)
+            }
+        }
+    }
+
+    private func appendVideoPES(
         payload: Data,
         pts90k: Int64,
         dts90k: Int64,
         codec: TSVideoCodec,
         isKeyframeCandidate: Bool
-    ) async throws -> Bool {
+    ) throws {
         let nals = splitAnnexBNALs(payload)
-        guard !nals.isEmpty else { return false }
+        guard !nals.isEmpty else { return }
 
         var frameNALs: [Data] = []
         var isSync = isKeyframeCandidate
@@ -697,18 +730,17 @@ private final class TSMP4Writer {
             }
         }
 
-        guard !frameNALs.isEmpty else { return videoFormatDesc != nil }
+        guard !frameNALs.isEmpty else { return }
 
         let pts = CMTime(value: pts90k, timescale: 90_000)
         let dts = CMTime(value: dts90k, timescale: 90_000)
         pendingVideoFrames.append(
             QueuedVideoFrame(nals: frameNALs, pts: pts, dts: dts, isSync: isSync, codec: codec)
         )
-        try await flushIfReady()
-        return videoFormatDesc != nil
+        try flushIfReady()
     }
 
-    func appendAudioADTS(payload: Data, pts90k: Int64) async throws {
+    private func appendAudioADTS(payload: Data, pts90k: Int64) throws {
         let bytes = [UInt8](payload)
         var offset = 0
         var frameIndex = 0
@@ -744,6 +776,9 @@ private final class TSMP4Writer {
             let ascBytes: [UInt8] = [asc0, asc1]
 
             if audioFormatDesc == nil {
+                guard !hasStartedSession else {
+                    throw DownloadError.muxingFailed("音轨初始化过晚")
+                }
                 if let desc = makeAACFormatDescription(
                     audioSpecificConfig: ascBytes,
                     sampleRate: sampleRate,
@@ -769,15 +804,35 @@ private final class TSMP4Writer {
             frameIndex += 1
         }
 
-        try await flushIfReady()
+        try flushIfReady()
     }
 
     func finish() async throws {
-        try startSessionIfPossible(force: true)
-        try await drainAllPending(force: true)
-
-        videoInput?.markAsFinished()
-        audioInput?.markAsFinished()
+        try Task.checkCancellation()
+        guard videoInput != nil, hasStartedSession || !pendingVideoFrames.isEmpty else {
+            throw DownloadError.muxingFailed("未找到可封装的视频轨道")
+        }
+        guard !expectsAudio || audioInput != nil else {
+            throw DownloadError.muxingFailed("未找到可封装的音频轨道")
+        }
+        try flushIfReady()
+        // Finish each input as soon as it drains. The writer may hold one track
+        // back until the other has supplied its last sample.
+        var videoFinished = false
+        var audioFinished = audioInput == nil
+        while true {
+            if !videoFinished && pendingVideoFrames.isEmpty {
+                videoInput?.markAsFinished()
+                videoFinished = true
+            }
+            if !audioFinished && pendingAudioFrames.isEmpty {
+                audioInput?.markAsFinished()
+                audioFinished = true
+            }
+            if videoFinished && audioFinished { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+            try drainReadyFrames()
+        }
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             assetWriter.finishWriting {
@@ -791,91 +846,55 @@ private final class TSMP4Writer {
         }
     }
 
-    func cancel() {
-        assetWriter.cancelWriting()
+    func cancelIfNeeded() {
+        if assetWriter.status == .writing {
+            assetWriter.cancelWriting()
+        }
     }
 
     // MARK: - Session & Flushing
 
-    private func flushIfReady() async throws {
-        if !hasStartedSession {
-            // Wait until both tracks (or a reasonable video buffer) have initialized so start time is accurate.
-            let hasEnoughVideo = pendingVideoFrames.count >= 15
-            let readyForStart = (videoInput != nil && audioInput != nil) || hasEnoughVideo
-            if readyForStart {
-                try startSessionIfPossible(force: false)
-            }
-        }
-        if hasStartedSession {
-            try await drainAllPending(force: false)
-        }
-    }
-
-    private func startSessionIfPossible(force: Bool) throws {
-        guard !hasStartedSession, videoInput != nil else { return }
-        if !force && pendingVideoFrames.isEmpty { return }
-
-        var candidates: [CMTime] = []
-        if let v = pendingVideoFrames.map(\.pts).min() { candidates.append(v) }
-        if let a = pendingAudioFrames.map(\.pts).min() { candidates.append(a) }
-        guard let start = candidates.min() else { return }
-
-        if assetWriter.status == .unknown {
+    private func flushIfReady() throws {
+        // All advertised tracks must be added before AVAssetWriter starts.
+        if !hasStartedSession, videoInput != nil, !expectsAudio || audioInput != nil,
+           let videoStart = pendingVideoFrames.lazy.map(\.pts).min() {
+            let start = min(videoStart, pendingAudioFrames.lazy.map(\.pts).min() ?? videoStart)
             guard assetWriter.startWriting() else {
                 throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "无法启动 MP4 写入器")
             }
+            assetWriter.startSession(atSourceTime: start)
+            hasStartedSession = true
         }
-        assetWriter.startSession(atSourceTime: start)
-        sessionStartTime = start
-        hasStartedSession = true
+        if hasStartedSession {
+            try drainReadyFrames()
+        }
+        // A missing track or an invalid format must not buffer a whole episode.
+        guard pendingVideoFrames.count <= 300, pendingAudioFrames.count <= 512 else {
+            throw DownloadError.muxingFailed("音视频轨道无法同步写入")
+        }
     }
 
-    private func drainAllPending(force: Bool) async throws {
-        guard hasStartedSession else { return }
-
+    private func drainReadyFrames() throws {
+        guard assetWriter.status == .writing else {
+            throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "MP4 写入中断")
+        }
         if let videoInput {
-            while !pendingVideoFrames.isEmpty {
+            while !pendingVideoFrames.isEmpty && videoInput.isReadyForMoreMediaData {
                 try Task.checkCancellation()
-                if !videoInput.isReadyForMoreMediaData {
-                    if force {
-                        try await waitUntilReady(input: videoInput)
-                    } else {
-                        break
-                    }
-                }
-                let frame = pendingVideoFrames.removeFirst()
-                if let sampleBuffer = makeVideoSampleBuffer(for: frame) {
-                    if !videoInput.append(sampleBuffer), assetWriter.status == .failed {
-                        throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "视频帧写入失败")
-                    }
+                guard let sample = makeVideoSampleBuffer(for: pendingVideoFrames.removeFirst()),
+                      videoInput.append(sample) else {
+                    throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "视频帧写入失败")
                 }
             }
         }
-
         if let audioInput {
-            while !pendingAudioFrames.isEmpty {
+            while !pendingAudioFrames.isEmpty && audioInput.isReadyForMoreMediaData {
                 try Task.checkCancellation()
-                if !audioInput.isReadyForMoreMediaData {
-                    if force {
-                        try await waitUntilReady(input: audioInput)
-                    } else {
-                        break
-                    }
-                }
-                let frame = pendingAudioFrames.removeFirst()
-                if let sampleBuffer = makeAudioSampleBuffer(for: frame) {
-                    if !audioInput.append(sampleBuffer), assetWriter.status == .failed {
-                        throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "音频帧写入失败")
-                    }
+                guard let sample = makeAudioSampleBuffer(for: pendingAudioFrames.removeFirst()),
+                      audioInput.append(sample) else {
+                    throw DownloadError.muxingFailed(assetWriter.error?.localizedDescription ?? "音频帧写入失败")
                 }
             }
-        }
-    }
-
-    private func waitUntilReady(input: AVAssetWriterInput) async throws {
-        while !input.isReadyForMoreMediaData && assetWriter.status == .writing {
-            try Task.checkCancellation()
-            try await Task.sleep(nanoseconds: 5_000_000)
         }
     }
 

@@ -12,6 +12,8 @@ Manages local video caching and downloaded media:
 - Ephemeral HTTP downloader supporting direct video files and HLS (`m3u8`) playlists (master variant selection by highest `BANDWIDTH`, AES-128 CBC decryption, `#EXT-X-MAP` fMP4 passthrough, and lossless MPEG-TS-to-MP4 remuxing with fake-header stripping and `.ts` fallback).
 - Three-section download management UI (`正在下载`, `待下载`, `已下载` including failed items) with top pill filter bar, smooth throttled progress updates, retry/cancel, and completed-video actions (save to Photos, save to Files, share, delete, and host-injected offline playback).
 
+Saving to Photos checks local file contents and album compatibility after add-only authorization. Compatible videos go straight to Photos. For MPEG-TS and M2TS, the saver first tries a lossless MP4 remux in bounded reads. If remuxing fails or the video is incompatible, it attempts an MP4 transcode with AVFoundation. The UI shows progress by stage. Temporary copies are removed after Photos finishes or preparation fails. The original download remains available for playback, Files, and sharing.
+
 ## Structure
 
 - `Modules/BgmDownload/Package.swift` — Swift package manifest (iOS 15+).
@@ -26,8 +28,9 @@ Manages local video caching and downloaded media:
   - `DownloadSelectionSheetViewController.swift` — bottom-sheet line menu and multi-select episode list.
   - `DownloadStatusFilterBarView.swift` — top pill filter bar with live counts.
   - `DownloadTaskCell.swift` — cell rendering active progress, queued, completed menu, and failed retry/delete states.
+  - `PhotoVideoSaver.swift` — media compatibility checks, temporary MP4 conversion, and PhotoKit import.
   - `DownloadListViewController.swift` — download management page with Photos/Files/Share/Delete actions.
-- `Modules/BgmDownload/Tests/BgmDownloadTests/` — unit tests for playlist parsing and queue failure/deduplication logic.
+- `Modules/BgmDownload/Tests/BgmDownloadTests/` — unit tests for playlist parsing, transport stream detection and remux failure, and queue failure/deduplication logic.
 
 ## Dependencies
 

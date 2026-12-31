@@ -20,6 +20,7 @@ public final class DownloadListViewController: UIViewController {
     private var tasksObserver: NSObjectProtocol?
     private var progressObserver: NSObjectProtocol?
     private var pendingExportCleanupURL: URL?
+    private var isSavingToPhotos = false
 
     private let filterBarView: DownloadStatusFilterBarView = {
         let view = DownloadStatusFilterBarView()
@@ -290,14 +291,18 @@ public final class DownloadListViewController: UIViewController {
     }
 
     private func saveToPhotos(task: DownloadTaskRecord) {
+        guard !isSavingToPhotos else { return }
         guard let fileURL = manager.localFileURL(for: task) else {
             presentAlert(title: "无法保存", message: "本地视频文件不存在。")
             return
         }
 
+        isSavingToPhotos = true
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.isSavingToPhotos = false }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
             guard status == .authorized || status == .limited else {
                 let alert = UIAlertController(
                     title: "没有相册权限",
@@ -314,25 +319,34 @@ public final class DownloadListViewController: UIViewController {
                 return
             }
 
+            let alert = UIAlertController(title: nil, message: nil, preferredStyle: .alert)
             do {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    PHPhotoLibrary.shared().performChanges {
-                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: fileURL)
-                    } completionHandler: { success, error in
-                        if success {
-                            continuation.resume()
-                        } else {
-                            continuation.resume(throwing: error ?? DownloadError.fileOperationFailed("相册保存失败"))
-                        }
+                try await PhotoVideoSaver.save(fileURL) { progress in
+                    switch progress {
+                    case .remuxing(let percent):
+                        alert.title = "正在转换为 MP4"
+                        alert.message = "正在封装视频 · \(percent)%"
+                    case .transcoding(let percent):
+                        alert.title = "正在转换为 MP4"
+                        alert.message = "正在转码 · \(percent)%"
+                    case .saving:
+                        alert.title = "正在保存到相册"
+                        alert.message = task.displayTitle
+                    }
+                    if self.viewIfLoaded?.window != nil, self.presentedViewController == nil {
+                        self.present(alert, animated: true)
                     }
                 }
-                self.presentAlert(title: "已保存到相册", message: "「\(task.displayTitle)」已写入系统相册。")
+                alert.title = "已保存到相册"
+                alert.message = "「\(task.displayTitle)」已写入系统相册。"
             } catch {
                 BgmDownload.logger.e("Failed to save video to Photos for task \(task.id)", error: error)
-                self.presentAlert(
-                    title: "保存到相册失败",
-                    message: "该视频格式可能不受系统相册支持，建议改用“保存到系统文件”。"
-                )
+                alert.title = "保存到相册失败"
+                alert.message = "无法转换或保存此视频，建议改用“保存到系统文件”。"
+            }
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            if self.viewIfLoaded?.window != nil, self.presentedViewController == nil {
+                self.present(alert, animated: true)
             }
         }
     }
