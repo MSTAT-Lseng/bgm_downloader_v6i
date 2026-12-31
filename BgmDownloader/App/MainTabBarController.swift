@@ -642,9 +642,13 @@ final class MainTabBarController: UITabBarController {
 
         let sheetNavigation = UINavigationController(rootViewController: sheetVC)
         sheetNavigation.modalPresentationStyle = .pageSheet
+        sheetNavigation.view.backgroundColor = .systemGroupedBackground
         if let sheet = sheetNavigation.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
+            if #available(iOS 26.1, *) {
+                sheet.backgroundEffect = UIColorEffect(color: .systemGroupedBackground)
+            }
         }
         sheetNavigationRef = sheetNavigation
         playbackViewController.present(sheetNavigation, animated: true)

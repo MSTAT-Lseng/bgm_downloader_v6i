@@ -55,7 +55,7 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
 
     private lazy var bottomBarView: UIView = {
         let container = UIView()
-        container.backgroundColor = .systemBackground
+        container.backgroundColor = .systemGroupedBackground
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let separator = UIView()
@@ -126,6 +126,7 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
             action: #selector(handleCloseTapped)
         )
         navigationItem.rightBarButtonItem = selectAllBarButton
+        configureNavigationBarAppearance()
 
         refreshEpisodeStatuses()
         NotificationCenter.default.addObserver(
@@ -139,9 +140,21 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         updateActionStates()
     }
 
+    private func configureNavigationBarAppearance() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .systemGroupedBackground
+        appearance.shadowColor = .clear
+
+        navigationItem.standardAppearance = appearance
+        navigationItem.scrollEdgeAppearance = appearance
+        navigationItem.compactAppearance = appearance
+        navigationItem.compactScrollEdgeAppearance = appearance
+    }
+
     private func setupViews() {
         let bottomBackgroundView = UIView()
-        bottomBackgroundView.backgroundColor = .systemBackground
+        bottomBackgroundView.backgroundColor = .systemGroupedBackground
         bottomBackgroundView.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(tableView)
@@ -149,7 +162,7 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
         view.addSubview(bottomBarView)
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: bottomBarView.topAnchor),
@@ -209,14 +222,14 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
                 guard let self, self.selectedLineIndex != index else { return }
                 self.selectedLineIndex = index
                 self.selectedEpisodeIndices.removeAll()
-                self.lineCell.lineButton.updateTitle(action.title)
+                self.lineCell.lineButton.updateAccessibilityValue(action.title)
                 self.refreshEpisodeStatuses()
                 self.reloadEpisodeSection()
             }
         }
         // Keep the menu and its source cell in place during UIKit's dismissal animation.
         lineCell.lineButton.menu = UIMenu(options: .singleSelection, children: actions)
-        lineCell.lineButton.updateTitle(lines[selectedLineIndex].title)
+        lineCell.lineButton.setInitialTitle(lines[selectedLineIndex].title)
     }
 
     private func updateActionStates() {
@@ -374,94 +387,62 @@ public final class DownloadSelectionSheetViewController: UIViewController, UITab
 }
 
 private final class SelectionLineCell: UITableViewCell {
+    private let promptLabel = UILabel()
     let lineButton = SelectionLineButton()
+    private var regularConstraints: [NSLayoutConstraint] = []
+    private var accessibilityConstraints: [NSLayoutConstraint] = []
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         isAccessibilityElement = false
-        lineButton.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(lineButton)
-        NSLayoutConstraint.activate([
-            lineButton.topAnchor.constraint(equalTo: contentView.topAnchor),
-            lineButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            lineButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            lineButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-}
-
-private final class SelectionLineButton: UIButton {
-    private let promptLabel = UILabel()
-    private let valueLabel = UILabel()
-    private let labelsStack = UIStackView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        showsMenuAsPrimaryAction = true
 
         promptLabel.text = "选择线路"
         promptLabel.font = .preferredFont(forTextStyle: .body)
         promptLabel.adjustsFontForContentSizeCategory = true
-        promptLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        promptLabel.textColor = .label
+        promptLabel.isAccessibilityElement = false
+        promptLabel.setContentHuggingPriority(.required, for: .horizontal)
         promptLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        promptLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        valueLabel.font = .preferredFont(forTextStyle: .body)
-        valueLabel.adjustsFontForContentSizeCategory = true
-        valueLabel.textColor = .tintColor
-        valueLabel.numberOfLines = 2
-        valueLabel.lineBreakMode = .byTruncatingMiddle
-        valueLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        lineButton.translatesAutoresizingMaskIntoConstraints = false
 
-        labelsStack.addArrangedSubview(promptLabel)
-        labelsStack.addArrangedSubview(valueLabel)
-        labelsStack.isUserInteractionEnabled = false
-        labelsStack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(labelsStack)
+        // Add lineButton after promptLabel so full-row hit-testing checks lineButton first.
+        contentView.addSubview(promptLabel)
+        contentView.addSubview(lineButton)
 
-        let chevrons = UIImageView(image: UIImage(
-            systemName: "chevron.up.chevron.down",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        ))
-        chevrons.tintColor = .tintColor
-        chevrons.setContentHuggingPriority(.required, for: .horizontal)
-        chevrons.setContentCompressionResistancePriority(.required, for: .horizontal)
-        chevrons.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(chevrons)
+        regularConstraints = [
+            promptLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            promptLabel.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12),
+            promptLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
+            promptLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
-            labelsStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            labelsStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            labelsStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            chevrons.leadingAnchor.constraint(equalTo: labelsStack.trailingAnchor, constant: 8),
-            chevrons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            chevrons.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+            lineButton.leadingAnchor.constraint(greaterThanOrEqualTo: promptLabel.trailingAnchor, constant: 8),
+            lineButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            lineButton.topAnchor.constraint(equalTo: contentView.topAnchor),
+            lineButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            lineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+        ]
+
+        accessibilityConstraints = [
+            promptLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            promptLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -16),
+            promptLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+
+            lineButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
+            lineButton.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor),
+            lineButton.topAnchor.constraint(equalTo: promptLabel.bottomAnchor),
+            lineButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            lineButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ]
+
         updateLayout()
-        accessibilityLabel = promptLabel.text
-        accessibilityHint = "切换要下载的线路"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    func updateTitle(_ title: String) {
-        valueLabel.text = title
-        accessibilityValue = title
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            backgroundColor = isHighlighted ? .tertiarySystemFill : .clear
-        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -473,9 +454,57 @@ private final class SelectionLineButton: UIButton {
 
     private func updateLayout() {
         let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        labelsStack.axis = stacked ? .vertical : .horizontal
-        labelsStack.spacing = stacked ? 4 : 12
-        valueLabel.textAlignment = stacked ? .natural : .right
+        NSLayoutConstraint.deactivate(stacked ? regularConstraints : accessibilityConstraints)
+        NSLayoutConstraint.activate(stacked ? accessibilityConstraints : regularConstraints)
+        lineButton.contentHorizontalAlignment = stacked ? .leading : .trailing
+    }
+}
+
+private final class SelectionLineButton: UIButton {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        var config = UIButton.Configuration.plain()
+        config.baseForegroundColor = .tintColor
+        config.titleLineBreakMode = .byTruncatingMiddle
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 16)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = .preferredFont(forTextStyle: .body)
+            return outgoing
+        }
+        if #available(iOS 16.0, *) {
+            config.indicator = .popup
+        }
+        configuration = config
+        showsMenuAsPrimaryAction = true
+        changesSelectionAsPrimaryAction = true
+        titleLabel?.adjustsFontForContentSizeCategory = true
+        contentHorizontalAlignment = .trailing
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        accessibilityLabel = "选择线路"
+        accessibilityHint = "切换要下载的线路"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let superview else {
+            return super.point(inside: point, with: event)
+        }
+        return superview.bounds.contains(convert(point, to: superview))
+    }
+
+    func setInitialTitle(_ title: String) {
+        configuration?.title = title
+        accessibilityValue = title
+    }
+
+    func updateAccessibilityValue(_ title: String) {
+        accessibilityValue = title
     }
 }
 #endif
