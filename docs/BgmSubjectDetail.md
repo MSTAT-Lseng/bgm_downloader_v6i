@@ -6,16 +6,15 @@ Data layer and UI implemented; pushed from the calendar and favorites tabs in `M
 
 ## Responsibility
 
-Fetches and parses Bangumi subject details from
-`GET /v0/subjects/{subject_id}` (operation `getSubjectById`, schema `Subject`)
-and chapter/episode lists from `GET /v0/episodes` (operation `getEpisodes`,
-schema `Paged[Episode]`), based on <https://bangumi.github.io/api/#/>, and
-renders the subject detail screen.
+Renders subject details and episodes and provides on-demand access to the
+subject's characters and cast. The detail screen does not request or display
+characters. See the [Bangumi API](https://bangumi.github.io/api/).
 
 ## Structure
 
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCharacterModels.swift` — characters, credited actors and their images.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeModels.swift` — episode/chapter models (`SubjectEpisode`, `SubjectEpisodeType`, `SubjectEpisodePage`) and display formatting helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, expandable summary, and episode loading).
@@ -46,18 +45,26 @@ renders the subject detail screen.
 - `SubjectFavoriteButtonState` / `SubjectFavoriteAccent` — decoupled display model for the favorite action button (`title`, `isFavorited`, `symbolName`, `accent`, plus `.notFavorited`).
 - `SubjectDetailPreview` — optional initial header data (`title`, `coverURL`, `airDate`, `ratingScore`, `ratingTotal`) shown while `fetchSubject(id:)` loads.
 
-- `SubjectDetailClient` — fetches subject details and episode lists.
+- `SubjectDetailClient` — fetches subject details, characters and episodes independently.
   - `fetchSubject(id: Int) async throws -> SubjectDetail` — `GET /v0/subjects/{id}`;
     rejects IDs below 1 locally.
+  - `fetchCharacters(subjectID: Int) async throws -> [SubjectCharacter]` —
+    [`GET /v0/subjects/{subject_id}/characters`](https://bangumi.github.io/api/#/条目/getRelatedCharactersBySubjectId).
+    Rejects IDs below 1 locally and returns the entire array in server order.
   - `fetchEpisodes(subjectID: Int, type: Int? = nil, limit: Int = 100, offset: Int = 0) async throws -> SubjectEpisodePage` —
     `GET /v0/episodes` with required `subject_id` and optional `type` filter;
     validates `subjectID >= 1`, `limit` in 1...200, and `offset >= 0` locally.
   - Configurable `baseURL` (default `https://api.bgm.tv`), `userAgent`
     (default `BgmDownloader/1.0 (m20.bgm.downloader.v5; iOS)`), `accessToken`
     (optional; added as `Authorization: Bearer …` when non-empty), and `session`.
-  - Throws `SubjectDetailClientError` for invalid IDs/limit/offset, non-200 responses,
-    non-HTTP responses, and decoding failures. 400/404 responses with an
-    `ErrorDetail` JSON body surface as `.apiError(statusCode:error:)`.
+  - Throws `SubjectDetailClientError` for invalid parameters, non-200 responses
+    and non-HTTP responses. HTTP 400/404 responses with an `ErrorDetail` JSON body
+    surface as `.apiError(statusCode:error:)`. Transport and decoding errors propagate unchanged.
+- `SubjectCharacter` — `RelatedCharacter` with `id`, `name`, `summary`, raw `type`,
+  optional `images`, `relation` and `actors`. Missing or null actor lists decode as `[]`.
+- `SubjectCharacterActor` — `Person` with `id`, `name`, raw `type`, `career`, optional
+  `images`, `shortSummary` and `locked`.
+- `SubjectPersonImages` — `large`, `medium`, `small` and `grid` URLs for characters and actors.
 - `SubjectDetail` — full `Subject` model (`Codable`, `Equatable`, `Sendable`):
   `id`, `type` (raw `Int`), `name`, `nameCn`, `summary`, `series`, `nsfw`,
   `locked`, `date?`, `platform?`, `images`, `infobox?`, `volumes`, `eps`,

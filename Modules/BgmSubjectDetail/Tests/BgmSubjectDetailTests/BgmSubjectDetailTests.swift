@@ -80,12 +80,12 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientSendsGetRequestWithUserAgentAndToken() async throws {
-        let session = MockURLSession { request in
+        let session = makeMockSession { request in
             XCTAssertEqual(request.url?.absoluteString, "https://api.bgm.tv/v0/subjects/12")
             XCTAssertEqual(request.httpMethod, "GET")
             XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "test-agent/1.0")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
-            return (Data(self.subjectJSON.utf8), Self.httpResponse(statusCode: 200))
+            return (Data(self.subjectJSON.utf8), 200)
         }
 
         let subject = try await SubjectDetailClient(
@@ -97,9 +97,9 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientOmitsAuthorizationWithoutToken() async throws {
-        let session = MockURLSession { request in
+        let session = makeMockSession { request in
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-            return (Data(self.subjectJSON.utf8), Self.httpResponse(statusCode: 200))
+            return (Data(self.subjectJSON.utf8), 200)
         }
 
         _ = try await SubjectDetailClient(userAgent: "test-agent/1.0", session: session)
@@ -111,8 +111,8 @@ final class BgmSubjectDetailTests: XCTestCase {
         { "title": "Not Found", "description": "Subject not found",
           "details": { "error": "subject_not_found", "path": "/v0/subjects/999999" } }
         """
-        let session = MockURLSession { _ in
-            (Data(errorJSON.utf8), Self.httpResponse(statusCode: 404))
+        let session = makeMockSession { _ in
+            (Data(errorJSON.utf8), 404)
         }
 
         do {
@@ -132,9 +132,9 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientRejectsInvalidSubjectID() async throws {
-        let session = MockURLSession { _ in
+        let session = makeMockSession { _ in
             XCTFail("The session should not be called")
-            return (Data(), Self.httpResponse(statusCode: 200))
+            return (Data(), 200)
         }
 
         do {
@@ -142,6 +142,97 @@ final class BgmSubjectDetailTests: XCTestCase {
             XCTFail("Expected an error to be thrown")
         } catch let error as SubjectDetailClientError {
             XCTAssertEqual(error, .invalidSubjectID(0))
+        }
+    }
+
+    func testClientFetchesCharactersAndActors() async throws {
+        let json = """
+        [
+          {
+            "id": 1, "name": "A", "summary": "Character summary", "type": 1, "relation": "主角",
+            "images": { "large": "l", "medium": "m", "small": "s", "grid": "g" },
+            "actors": [
+              {
+                "id": 10, "name": "Actor A", "type": 1, "career": ["seiyu", "artist"],
+                "images": null, "short_summary": "Actor summary", "locked": false
+              },
+              {
+                "id": 11, "name": "Actor B", "type": 1, "career": [],
+                "images": { "large": "al", "medium": "am", "small": "as", "grid": "ag" },
+                "short_summary": "", "locked": true
+              }
+            ]
+          },
+          { "id": 2, "name": "B", "summary": "", "type": 4, "relation": "配角", "images": null }
+        ]
+        """
+        let session = makeMockSession { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://api.bgm.tv/v0/subjects/12/characters")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "test-agent/1.0")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+            return (Data(json.utf8), 200)
+        }
+
+        let characters = try await SubjectDetailClient(
+            userAgent: "test-agent/1.0",
+            accessToken: "test-token",
+            session: session
+        ).fetchCharacters(subjectID: 12)
+
+        XCTAssertEqual(characters.map(\.id), [1, 2])
+        let first = try XCTUnwrap(characters.first)
+        XCTAssertEqual(first.name, "A")
+        XCTAssertEqual(first.summary, "Character summary")
+        XCTAssertEqual(first.relation, "主角")
+        XCTAssertEqual(first.images?.medium, "m")
+        XCTAssertEqual(first.actors.map(\.id), [10, 11])
+        let actor = try XCTUnwrap(first.actors.first)
+        XCTAssertEqual(actor.career, ["seiyu", "artist"])
+        XCTAssertEqual(actor.shortSummary, "Actor summary")
+        XCTAssertNil(actor.images)
+        XCTAssertEqual(first.actors.last?.images?.grid, "ag")
+        XCTAssertEqual(first.actors.last?.locked, true)
+        let last = try XCTUnwrap(characters.last)
+        XCTAssertEqual(last.type, 4)
+        XCTAssertNil(last.images)
+        XCTAssertTrue(last.actors.isEmpty)
+    }
+
+    func testClientAcceptsEmptyCharacterList() async throws {
+        let session = makeMockSession { request in
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            return (Data("[]".utf8), 200)
+        }
+        let characters = try await SubjectDetailClient(session: session).fetchCharacters(subjectID: 12)
+        XCTAssertTrue(characters.isEmpty)
+    }
+
+    func testClientRejectsInvalidCharacterSubjectID() async throws {
+        let session = makeMockSession { _ in
+            XCTFail("Invalid subject IDs must fail before sending a request")
+            throw URLError(.badURL)
+        }
+        do {
+            _ = try await SubjectDetailClient(session: session).fetchCharacters(subjectID: 0)
+            XCTFail("Expected an invalid subject ID error")
+        } catch let error as SubjectDetailClientError {
+            XCTAssertEqual(error, .invalidSubjectID(0))
+        }
+    }
+
+    func testClientPropagatesCharacterAPIError() async throws {
+        let session = makeMockSession { _ in
+            let json = #"{"title":"Not Found","description":"Subject not found"}"#
+            return (Data(json.utf8), 404)
+        }
+        do {
+            _ = try await SubjectDetailClient(session: session).fetchCharacters(subjectID: 12)
+            XCTFail("Expected a structured API error")
+        } catch let error as SubjectDetailClientError {
+            let body = SubjectDetailAPIError(title: "Not Found", description: "Subject not found", details: nil)
+            XCTAssertEqual(error, .apiError(statusCode: 404, error: body))
         }
     }
 
@@ -300,7 +391,7 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientFetchesEpisodesWithQueryParameters() async throws {
-        let session = MockURLSession { request in
+        let session = makeMockSession { request in
             let url = try XCTUnwrap(request.url)
             let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
             XCTAssertEqual(components.path, "/v0/episodes")
@@ -312,7 +403,7 @@ final class BgmSubjectDetailTests: XCTestCase {
             XCTAssertEqual(request.httpMethod, "GET")
             XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "test-agent/1.0")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
-            return (Data(self.episodesJSON.utf8), Self.httpResponse(statusCode: 200))
+            return (Data(self.episodesJSON.utf8), 200)
         }
 
         let page = try await SubjectDetailClient(
@@ -325,14 +416,14 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientOmitsOptionalEpisodeParametersByDefault() async throws {
-        let session = MockURLSession { request in
+        let session = makeMockSession { request in
             let components = try XCTUnwrap(URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false))
             let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
             XCTAssertEqual(query["subject_id"], "12")
             XCTAssertEqual(query["limit"], "100")
             XCTAssertEqual(query["offset"], "0")
             XCTAssertNil(query["type"])
-            return (Data(self.episodesJSON.utf8), Self.httpResponse(statusCode: 200))
+            return (Data(self.episodesJSON.utf8), 200)
         }
 
         _ = try await SubjectDetailClient(userAgent: "test-agent/1.0", session: session)
@@ -340,9 +431,9 @@ final class BgmSubjectDetailTests: XCTestCase {
     }
 
     func testClientRejectsInvalidEpisodeParameters() async throws {
-        let session = MockURLSession { _ in
+        let session = makeMockSession { _ in
             XCTFail("The session should not be called")
-            return (Data(), Self.httpResponse(statusCode: 200))
+            return (Data(), 200)
         }
         let client = SubjectDetailClient(session: session)
 
@@ -361,26 +452,54 @@ final class BgmSubjectDetailTests: XCTestCase {
         }
     }
 
-    private static func httpResponse(statusCode: Int) -> HTTPURLResponse {
-        HTTPURLResponse(
-            url: URL(string: "https://api.bgm.tv/v0/episodes")!,
-            statusCode: statusCode,
-            httpVersion: nil,
-            headerFields: nil
-        )!
+    private func makeMockSession(_ handler: @escaping MockURLProtocol.Handler) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let id = UUID().uuidString
+        configuration.httpAdditionalHeaders = [MockURLProtocol.sessionHeader: id]
+        MockURLProtocol.setHandler(handler, for: id)
+        let session = URLSession(configuration: configuration)
+        addTeardownBlock {
+            session.invalidateAndCancel()
+            MockURLProtocol.setHandler(nil, for: id)
+        }
+        return session
     }
 }
 
-/// A mock URLSession for verifying request construction and error handling.
-private final class MockURLSession: URLSession, @unchecked Sendable {
-    private let handler: (URLRequest) throws -> (Data, URLResponse)
+/// Intercept URLSession's async requests without overriding Foundation extension methods.
+private final class MockURLProtocol: URLProtocol {
+    typealias Handler = (URLRequest) throws -> (data: Data, statusCode: Int)
+    static let sessionHeader = "X-Mock-Session"
+    private static let lock = NSLock()
+    private static var handlers: [String: Handler] = [:]
 
-    init(handler: @escaping (URLRequest) throws -> (Data, URLResponse)) {
-        self.handler = handler
-        super.init()
+    static func setHandler(_ handler: Handler?, for id: String) {
+        lock.withLock { handlers[id] = handler }
     }
 
-    override func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try handler(request)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            guard let id = request.value(forHTTPHeaderField: Self.sessionHeader),
+                  let handler = Self.lock.withLock({ Self.handlers[id] }) else {
+                throw URLError(.resourceUnavailable)
+            }
+            let (data, statusCode) = try handler(request)
+            guard let url = request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil) else {
+                throw URLError(.badServerResponse)
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
     }
+
+    override func stopLoading() {}
 }

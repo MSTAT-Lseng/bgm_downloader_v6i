@@ -1,5 +1,5 @@
 // BgmSubjectDetail
-// Network client for GET /v0/subjects/{subject_id} and GET /v0/episodes.
+// Network client for Bangumi subject details, characters and episodes.
 
 import BgmCore
 import Foundation
@@ -92,12 +92,13 @@ public enum SubjectDetailAPIErrorDetails: Codable, Equatable, Sendable {
     }
 }
 
-/// Client for the Bangumi subject detail and episode endpoints.
+/// Client for the Bangumi subject detail, character and episode endpoints.
 ///
 /// Usage:
 /// ```swift
 /// let client = SubjectDetailClient()
 /// let subject = try await client.fetchSubject(id: 12)
+/// let characters = try await client.fetchCharacters(subjectID: 12)
 /// let episodes = try await client.fetchEpisodes(subjectID: 12)
 /// ```
 public struct SubjectDetailClient: Sendable {
@@ -129,7 +130,7 @@ public struct SubjectDetailClient: Sendable {
     ///
     /// - Parameter id: Bangumi subject ID (must be at least 1).
     /// - Returns: The decoded subject detail.
-    /// - Throws: `SubjectDetailClientError` for transport, HTTP and decoding failures.
+    /// - Throws: `SubjectDetailClientError` for invalid IDs or responses, or the underlying transport or decoding error.
     @discardableResult
     public func fetchSubject(id: Int) async throws -> SubjectDetail {
         guard id >= 1 else {
@@ -138,48 +139,28 @@ public struct SubjectDetailClient: Sendable {
 
         let endpointURL = baseURL.appendingPathComponent("v0/subjects/\(id)")
         BgmSubjectDetail.logger.v("Fetching subject detail \(id) from \(endpointURL.absoluteString)")
-        var request = URLRequest(url: URLRewriteCenter.rewrite(endpointURL))
-        request.httpMethod = "GET"
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let accessToken, !accessToken.isEmpty {
-            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let detail: SubjectDetail = try await get(endpointURL, context: "Subject \(id) detail")
+        BgmSubjectDetail.logger.i("Fetched subject detail \(id): \(detail.displayTitle)")
+        return detail
+    }
+
+    // MARK: - Characters (GET /v0/subjects/{subject_id}/characters)
+
+    /// Fetches all characters and their credited actors in the order returned by Bangumi.
+    ///
+    /// - Parameter subjectID: Bangumi subject ID (must be at least 1).
+    /// - Throws: `SubjectDetailClientError` for invalid IDs or responses, or the underlying transport or decoding error.
+    @discardableResult
+    public func fetchCharacters(subjectID: Int) async throws -> [SubjectCharacter] {
+        guard subjectID >= 1 else {
+            throw SubjectDetailClientError.invalidSubjectID(subjectID)
         }
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
-                BgmSubjectDetail.logger.e("Subject \(id) detail network request failed", error: error)
-            }
-            throw error
-        }
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            BgmSubjectDetail.logger.e("Subject \(id) detail request returned non-HTTP response")
-            throw SubjectDetailClientError.invalidResponse
-        }
-        guard httpResponse.statusCode == 200 else {
-            // Best-effort: attach the API's error body when it is decodable.
-            if (httpResponse.statusCode == 400 || httpResponse.statusCode == 404),
-               let apiError = try? JSONDecoder().decode(SubjectDetailAPIError.self, from: data) {
-                BgmSubjectDetail.logger.e("Subject \(id) detail API error HTTP \(httpResponse.statusCode): \(apiError.description)")
-                throw SubjectDetailClientError.apiError(statusCode: httpResponse.statusCode, error: apiError)
-            }
-            BgmSubjectDetail.logger.e("Subject \(id) detail request failed with HTTP \(httpResponse.statusCode)")
-            throw SubjectDetailClientError.unexpectedStatusCode(httpResponse.statusCode)
-        }
-
-        do {
-            let detail = try JSONDecoder().decode(SubjectDetail.self, from: data)
-            BgmSubjectDetail.logger.i("Fetched subject detail \(id): \(detail.displayTitle)")
-            return detail
-        } catch {
-            BgmSubjectDetail.logger.e("Failed to decode subject \(id) detail (\(data.count) bytes)", error: error)
-            throw error
-        }
+        let url = baseURL.appendingPathComponent("v0/subjects/\(subjectID)/characters")
+        BgmSubjectDetail.logger.v("Fetching characters for subject \(subjectID)")
+        let characters: [SubjectCharacter] = try await get(url, context: "Characters for subject \(subjectID)")
+        BgmSubjectDetail.logger.i("Fetched \(characters.count) characters for subject \(subjectID)")
+        return characters
     }
 
     // MARK: - Episodes (GET /v0/episodes)
@@ -192,7 +173,7 @@ public struct SubjectDetailClient: Sendable {
     ///   - limit: Page size, 1...200 (API default 100).
     ///   - offset: Pagination offset, >= 0 (API default 0).
     /// - Returns: The decoded paginated episode list.
-    /// - Throws: `SubjectDetailClientError` for invalid parameters, transport, HTTP and decoding failures.
+    /// - Throws: `SubjectDetailClientError` for invalid parameters or responses, or the underlying transport or decoding error.
     @discardableResult
     public func fetchEpisodes(
         subjectID: Int,
@@ -229,7 +210,15 @@ public struct SubjectDetailClient: Sendable {
         }
 
         BgmSubjectDetail.logger.v("Fetching episodes for subject \(subjectID) (offset=\(offset), limit=\(limit))")
-        var request = URLRequest(url: URLRewriteCenter.rewrite(url))
+        let page: SubjectEpisodePage = try await get(url, context: "Episodes for subject \(subjectID)")
+        BgmSubjectDetail.logger.i("Fetched \(page.data.count)/\(page.total) episodes for subject \(subjectID) (offset=\(offset))")
+        return page
+    }
+
+    // MARK: - Shared request handling
+
+    private func get<Response: Decodable>(_ endpointURL: URL, context: String) async throws -> Response {
+        var request = URLRequest(url: URLRewriteCenter.rewrite(endpointURL))
         request.httpMethod = "GET"
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -243,31 +232,30 @@ public struct SubjectDetailClient: Sendable {
             (data, response) = try await session.data(for: request)
         } catch {
             if !(error is CancellationError), (error as NSError).code != NSURLErrorCancelled {
-                BgmSubjectDetail.logger.e("Episodes request failed for subject \(subjectID)", error: error)
+                BgmSubjectDetail.logger.e("\(context) network request failed", error: error)
             }
             throw error
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            BgmSubjectDetail.logger.e("Episodes request returned non-HTTP response for subject \(subjectID)")
+            BgmSubjectDetail.logger.e("\(context) request returned non-HTTP response")
             throw SubjectDetailClientError.invalidResponse
         }
         guard httpResponse.statusCode == 200 else {
+            // Best-effort: attach the API's error body when it is decodable.
             if (httpResponse.statusCode == 400 || httpResponse.statusCode == 404),
                let apiError = try? JSONDecoder().decode(SubjectDetailAPIError.self, from: data) {
-                BgmSubjectDetail.logger.e("Episodes API error HTTP \(httpResponse.statusCode) for subject \(subjectID): \(apiError.description)")
+                BgmSubjectDetail.logger.e("\(context) API error HTTP \(httpResponse.statusCode): \(apiError.description)")
                 throw SubjectDetailClientError.apiError(statusCode: httpResponse.statusCode, error: apiError)
             }
-            BgmSubjectDetail.logger.e("Episodes request failed with HTTP \(httpResponse.statusCode) for subject \(subjectID)")
+            BgmSubjectDetail.logger.e("\(context) request failed with HTTP \(httpResponse.statusCode)")
             throw SubjectDetailClientError.unexpectedStatusCode(httpResponse.statusCode)
         }
 
         do {
-            let page = try JSONDecoder().decode(SubjectEpisodePage.self, from: data)
-            BgmSubjectDetail.logger.i("Fetched \(page.data.count)/\(page.total) episodes for subject \(subjectID) (offset=\(offset))")
-            return page
+            return try JSONDecoder().decode(Response.self, from: data)
         } catch {
-            BgmSubjectDetail.logger.e("Failed to decode episodes for subject \(subjectID)", error: error)
+            BgmSubjectDetail.logger.e("Failed to decode \(context) (\(data.count) bytes)", error: error)
             throw error
         }
     }
