@@ -26,8 +26,8 @@
       <sub>番剧日历</sub>
     </td>
     <td align="center">
-      <img src="docs/Screenshots/2_favorite.PNG" alt="番剧收藏" width="260" /><br />
-      <sub>番剧收藏</sub>
+      <img src="docs/Screenshots/4_detail.PNG" alt="番剧详情与吐槽" width="260" /><br />
+      <sub>番剧详情与吐槽</sub>
     </td>
     <td align="center">
       <img src="docs/Screenshots/3_source.PNG" alt="搜索源管理" width="260" /><br />
@@ -36,8 +36,8 @@
   </tr>
   <tr>
     <td align="center">
-      <img src="docs/Screenshots/4_detail.PNG" alt="番剧详情与吐槽" width="260" /><br />
-      <sub>番剧详情与吐槽</sub>
+      <img src="docs/Screenshots/2_favorite.PNG" alt="番剧收藏" width="260" /><br />
+      <sub>番剧收藏</sub>
     </td>
     <td align="center">
       <img src="docs/Screenshots/5_search.PNG" alt="番剧搜索" width="260" /><br />
