@@ -93,3 +93,86 @@ public struct SubjectCharacter: Codable, Equatable, Sendable {
         actors = try container.decodeIfPresent([SubjectCharacterActor].self, forKey: .actors) ?? []
     }
 }
+
+public extension SubjectPersonImages {
+    /// Preferred URL for compact avatars, upgrading `http` to `https` for ATS compliance.
+    var preferredAvatarURL: URL? {
+        Self.resolvePreferredURL(from: [medium, large, grid, small])
+    }
+
+    /// Preferred URL for larger detail portraits, upgrading `http` to `https` for ATS compliance.
+    var preferredDetailImageURL: URL? {
+        Self.resolvePreferredURL(from: [large, medium, grid, small])
+    }
+
+    private static func resolvePreferredURL(from candidates: [String]) -> URL? {
+        for candidate in candidates {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, var components = URLComponents(string: trimmed) else {
+                continue
+            }
+            if components.scheme?.lowercased() == "http" {
+                components.scheme = "https"
+            }
+            if let url = components.url {
+                return url
+            }
+        }
+        return nil
+    }
+}
+
+public extension SubjectCharacter {
+    /// Trimmed character name with a Chinese fallback when empty.
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "未知角色" : trimmed
+    }
+
+    /// Trimmed role relation label (e.g. `"主角"`, `"配角"`).
+    var trimmedRelation: String {
+        relation.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Non-empty trimmed display names of credited actors in API order.
+    var actorDisplayNames: [String] {
+        actors.compactMap { actor in
+            let trimmed = actor.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    /// First credited actor's display name, if any.
+    var primaryActorName: String? {
+        actorDisplayNames.first
+    }
+
+    /// Compact subtitle combining role relation and primary actor (e.g. `"主角 · 声优名"`).
+    var subtitleText: String {
+        let role = trimmedRelation
+        let actor = primaryActorName ?? ""
+        if !role.isEmpty && !actor.isEmpty {
+            return "\(role) · \(actor)"
+        }
+        return role.isEmpty ? actor : role
+    }
+
+    /// Summary with normalized line endings and trimmed surrounding whitespace.
+    var normalizedSummary: String {
+        summary
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Localized label for Bangumi's raw character `type` integer.
+    var characterTypeDisplayName: String {
+        switch type {
+        case 1: return "角色"
+        case 2: return "机体"
+        case 3: return "舰船"
+        case 4: return "组织"
+        default: return "其他"
+        }
+    }
+}

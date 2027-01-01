@@ -6,27 +6,27 @@ Data layer and UI implemented; pushed from the calendar and favorites tabs in `M
 
 ## Responsibility
 
-Renders subject details and episodes and provides on-demand access to the
-subject's characters and cast. The detail screen does not request or display
-characters. See the [Bangumi API](https://bangumi.github.io/api/).
+Renders subject details, characters, and episodes from the [Bangumi API](https://bangumi.github.io/api/).
 
 ## Structure
 
 - `Modules/BgmSubjectDetail/Package.swift` — Swift package manifest (iOS 15+).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectModels.swift` — response models and display helpers.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCharacterModels.swift` — characters, credited actors and their images.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCharacterModels.swift` — characters, credited actors, their images, and display/URL helpers.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCharacterSectionView.swift` — horizontal character carousel section (`角色`) for the overview tab plus reusable top-aligned avatar view.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCharacterDetailViewController.swift` — half-sheet detail view displaying character portrait, role relation, type, credited voice actors, and summary.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectColorTheme.swift` — dominant cover color analyzer and adaptive dark/light theme palette generator with WCAG contrast enforcement.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeModels.swift` — episode/chapter models (`SubjectEpisode`, `SubjectEpisodeType`, `SubjectEpisodePage`) and display formatting helpers.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailClient.swift` — network client and error types.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + detail layout with blurred cover header, title and metadata beside cover, inline watch/favorite action row, four content tabs, expandable summary, and episode loading).
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailViewController.swift` — entry UIViewController (`SubjectDetailPreview` + unblurred full-bleed cover hero fading smoothly into the cover-derived theme background, centered title and metadata pills, liquid glass watch/favorite action row, four content tabs, character carousel, expandable summary, and episode loading).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeSectionView.swift` — overview episode grid section with conditional chapter-type filter chips and pagination support.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectEpisodeDetailViewController.swift` — half-sheet detail view displaying full episode Chinese/original titles, type, air date, duration, and description.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectDetailInfoViews.swift` — shared row components and section views for Wiki infobox (Wiki tab), rating distribution, and online collection statistics (statistics tab).
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectRatingStarsView.swift` — 5-star rating bar mapping 0–10 scores to full, half, and empty stars.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 4-tab bar (`概览`, `Wiki`, `统计`, `吐槽`) with animated underline indicator.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTabBarView.swift` — 4-tab bar (`概览`, `Wiki`, `统计`, `吐槽`) with animated underline indicator and theme tint support.
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectTagFlowView.swift` — self-sizing wrapping flow layout for outlined tag chips.
-- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCoverImageLoader.swift` — cover image loader with ImageIO downsampling, off-main-thread decoding, caching, and deduplication.
+- `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/SubjectCoverImageLoader.swift` — image loader with ImageIO downsampling, off-main-thread decoding, caching, and deduplication (shared by covers and character/actor avatars).
 - `Modules/BgmSubjectDetail/Sources/BgmSubjectDetail/BgmSubjectDetail.swift` — module version constant.
-- `Modules/BgmSubjectDetail/Tests/BgmSubjectDetailTests/` — decoding, client, and error-handling tests.
+- `Modules/BgmSubjectDetail/Tests/BgmSubjectDetailTests/` — decoding, client, error-handling, character helper, and color-analyzer tests.
 
 ## Dependencies
 
@@ -36,7 +36,9 @@ characters. See the [Bangumi API](https://bangumi.github.io/api/).
 
 ## Public API
 
-- `SubjectDetailViewController` — entry view controller for the subject detail screen; uses iOS semantic system colors and sets `hidesBottomBarWhenPushed = true`.
+- `SubjectDetailViewController` — entry view controller for the subject detail screen; adapts colors from the cover image (locking to dark mode for dark-dominant covers, or providing separate light/dark palettes for light-dominant covers) and sets `hidesBottomBarWhenPushed = true`.
+  - Renders the full-bleed cover without blur behind a multi-stop vertical gradient fade into the extracted theme background color. The centered title and metadata pills (air date, rating score with star icon, rating count) sit in the transition zone above capsule Liquid Glass watch/favorite buttons (`UIButton.Configuration.clearGlass()` on iOS 26+, ultra-thin blur fallback on iOS 15–25).
+  - Saves and restores `navigationController?.navigationBar.overrideUserInterfaceStyle` across push/pop transitions (including cancelled interactive swipe-backs).
   - Accepts `subjectID`, optional `preview: SubjectDetailPreview?`, `client`, `initialFavoriteState: SubjectFavoriteButtonState`, optional `favoriteStateProvider`, and action callbacks (`onFavoriteTapped`, `onWatchTapped`, `onMoreTapped`).
   - The navigation bar's trailing "更多" item presents a menu with "在 Bangumi 查看", which opens `https://bgm.tv/subject/{subjectID}` in the system browser via `UIApplication.open` and shows an alert when the URL cannot be opened. `onMoreTapped` is no longer invoked.
   - Exposes `updateFavoriteState(_:)` to update the favorite button appearance immediately and refreshes via `favoriteStateProvider` on load and `viewWillAppear`.
@@ -61,10 +63,14 @@ characters. See the [Bangumi API](https://bangumi.github.io/api/).
     and non-HTTP responses. HTTP 400/404 responses with an `ErrorDetail` JSON body
     surface as `.apiError(statusCode:error:)`. Transport and decoding errors propagate unchanged.
 - `SubjectCharacter` — `RelatedCharacter` with `id`, `name`, `summary`, raw `type`,
-  optional `images`, `relation` and `actors`. Missing or null actor lists decode as `[]`.
+  optional `images`, `relation` and `actors`, plus display helpers `displayName`,
+  `trimmedRelation`, `actorDisplayNames`, `primaryActorName`, `subtitleText`
+  (`"角色定位 · 声优名"`), `normalizedSummary`, and `characterTypeDisplayName`.
+  Missing or null actor lists decode as `[]`.
 - `SubjectCharacterActor` — `Person` with `id`, `name`, raw `type`, `career`, optional
   `images`, `shortSummary` and `locked`.
-- `SubjectPersonImages` — `large`, `medium`, `small` and `grid` URLs for characters and actors.
+- `SubjectPersonImages` — `large`, `medium`, `small` and `grid` URLs for characters and actors,
+  plus `preferredAvatarURL` and `preferredDetailImageURL` (upgrading `http` to `https`).
 - `SubjectDetail` — full `Subject` model (`Codable`, `Equatable`, `Sendable`):
   `id`, `type` (raw `Int`), `name`, `nameCn`, `summary`, `series`, `nsfw`,
   `locked`, `date?`, `platform?`, `images`, `infobox?`, `volumes`, `eps`,
@@ -112,7 +118,7 @@ characters. See the [Bangumi API](https://bangumi.github.io/api/).
   list of `{v}` objects. Mixed arrays decode to `.values`, preserving each `v`.
 - `date` and `platform` are optional in the schema; they are modeled as `String?`
   even though the schema lists them as optional properties.
-- Tabs: `概览` shows the expandable summary plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, color-codes tiles by broadcast status — blue for aired, green for airing today, gray for upcoming/unknown, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
+- Tabs: `概览` shows the horizontal `角色` carousel (populated from `GET /v0/subjects/{subject_id}/characters` with circular top-aligned avatars, name, `角色定位 · 声优名` subtitle, and a half-sheet character detail view with portrait, metadata, voice actor list, and summary on tap), the expandable summary, plus an episode grid populated from `GET /v0/episodes` (loads all types, displays chapter-type filter chips only when multiple types exist, color-codes tiles by broadcast status — blue for aired, green for airing today, gray for upcoming/unknown, supports pagination via `加载更多`, and presents a half-sheet with full Chinese/original titles, air date, duration, and description on tap); `Wiki` renders the infobox entries (`SubjectInfoboxValue` string/key-value/value lists); `统计` shows a vertical bar chart of per-score rating counts (scores 1–10 with yellow bars and count labels, total ratings and rank), site-wide collection counts (wish/collect/doing/on-hold/dropped, horizontal bars), and tag chips (`SubjectTag`, moved here from the old overview tab).
 - `吐槽` displays an injected comments panel when the App target supplies `commentsView`; filtering, automatic pagination near the bottom, retry and user-profile links are handled by `BgmComments`. Without injection it keeps the placeholder.
 - The favorite button displays the current collection state via `SubjectFavoriteButtonState` / `favoriteStateProvider` and delegates taps to `onFavoriteTapped` (wired to `FavoriteEditorViewController` in the App target). The App target presents `BgmSourceModule.SourceWatchViewController` as a medium/large bottom sheet from `onWatchTapped`, using the loaded subject display title or preview title as the editable search keyword. Source search results expand inline below their source, with the search field pinned to the bottom. Both calendar and favorites detail entry points share this composition. The top-right `...` remains an optional callback pending implementation.
 

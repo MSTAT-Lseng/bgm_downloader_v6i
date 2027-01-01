@@ -16,8 +16,8 @@ final class SubjectCoverImageLoader: @unchecked Sendable {
 
     private let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 40
-        cache.totalCostLimit = 40 * 1024 * 1024 // 40 MB of decoded bitmaps
+        cache.countLimit = 120
+        cache.totalCostLimit = 50 * 1024 * 1024 // 50 MB of decoded bitmaps
         return cache
     }()
 

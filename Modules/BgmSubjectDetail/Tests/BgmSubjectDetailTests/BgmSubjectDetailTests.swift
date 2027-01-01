@@ -236,6 +236,152 @@ final class BgmSubjectDetailTests: XCTestCase {
         }
     }
 
+    func testCharacterAndImageDisplayHelpers() {
+        let images = SubjectPersonImages(
+            large: "http://lain.bgm.tv/pic/crt/l/1.jpg",
+            medium: "http://lain.bgm.tv/pic/crt/m/1.jpg",
+            small: "http://lain.bgm.tv/pic/crt/s/1.jpg",
+            grid: "http://lain.bgm.tv/pic/crt/g/1.jpg"
+        )
+        XCTAssertEqual(images.preferredAvatarURL?.absoluteString, "https://lain.bgm.tv/pic/crt/m/1.jpg")
+        XCTAssertEqual(images.preferredDetailImageURL?.absoluteString, "https://lain.bgm.tv/pic/crt/l/1.jpg")
+
+        let actor = SubjectCharacterActor(
+            id: 1,
+            name: "  花泽香菜 ",
+            type: 1,
+            career: ["seiyu"],
+            images: nil,
+            shortSummary: "",
+            locked: false
+        )
+        let withBoth = SubjectCharacter(
+            id: 10,
+            name: "  立华奏 ",
+            summary: "第一行\r\n第二行\r第三行 ",
+            type: 1,
+            images: images,
+            relation: " 主角 ",
+            actors: [actor]
+        )
+        XCTAssertEqual(withBoth.displayName, "立华奏")
+        XCTAssertEqual(withBoth.trimmedRelation, "主角")
+        XCTAssertEqual(withBoth.primaryActorName, "花泽香菜")
+        XCTAssertEqual(withBoth.subtitleText, "主角 · 花泽香菜")
+        XCTAssertEqual(withBoth.normalizedSummary, "第一行\n第二行\n第三行")
+        XCTAssertEqual(withBoth.characterTypeDisplayName, "角色")
+
+        let roleOnly = SubjectCharacter(
+            id: 11,
+            name: "",
+            summary: "",
+            type: 2,
+            images: nil,
+            relation: "配角",
+            actors: []
+        )
+        XCTAssertEqual(roleOnly.displayName, "未知角色")
+        XCTAssertEqual(roleOnly.subtitleText, "配角")
+        XCTAssertEqual(roleOnly.characterTypeDisplayName, "机体")
+
+        let actorOnly = SubjectCharacter(
+            id: 12,
+            name: "C",
+            summary: "",
+            type: 3,
+            images: nil,
+            relation: "  ",
+            actors: [actor]
+        )
+        XCTAssertEqual(actorOnly.subtitleText, "花泽香菜")
+        XCTAssertEqual(actorOnly.characterTypeDisplayName, "舰船")
+
+        let emptySubtitle = SubjectCharacter(
+            id: 13,
+            name: "D",
+            summary: "",
+            type: 4,
+            images: nil,
+            relation: "",
+            actors: []
+        )
+        XCTAssertEqual(emptySubtitle.subtitleText, "")
+        XCTAssertEqual(emptySubtitle.characterTypeDisplayName, "组织")
+    }
+
+    func testColorAnalyzerLocksDarkCoverToDarkMode() throws {
+        let bytes = makeSolidRGBA(r: 32, g: 24, b: 56, width: 16, height: 16)
+        let palette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: bytes, width: 16, height: 16))
+
+        XCTAssertTrue(palette.locksToDarkMode)
+        XCTAssertLessThanOrEqual(SubjectCoverColorAnalyzer.relativeLuminance(palette.darkBackground), 0.055)
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
+            4.5
+        )
+    }
+
+    func testColorAnalyzerBuildsDualThemesForLightChromaticCovers() throws {
+        let sampleColors: [(UInt8, UInt8, UInt8)] = [
+            (135, 206, 250), // sky blue
+            (255, 240, 120), // pastel yellow
+        ]
+
+        for (r, g, b) in sampleColors {
+            let bytes = makeSolidRGBA(r: r, g: g, b: b, width: 16, height: 16)
+            let palette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: bytes, width: 16, height: 16))
+
+            XCTAssertFalse(palette.locksToDarkMode)
+            XCTAssertNotEqual(palette.lightBackground, palette.darkBackground)
+            XCTAssertGreaterThanOrEqual(SubjectCoverColorAnalyzer.relativeLuminance(palette.lightBackground), 0.78)
+            XCTAssertLessThanOrEqual(SubjectCoverColorAnalyzer.relativeLuminance(palette.darkBackground), 0.055)
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.lightAccent, palette.lightBackground),
+                4.5
+            )
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
+                4.5
+            )
+        }
+    }
+
+    func testColorAnalyzerHandlesMonochromeCovers() throws {
+        let lightBytes = makeSolidRGBA(r: 240, g: 240, b: 240, width: 12, height: 12)
+        let lightPalette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: lightBytes, width: 12, height: 12))
+        XCTAssertFalse(lightPalette.locksToDarkMode)
+        XCTAssertFalse(SubjectCoverColorAnalyzer.relativeLuminance(lightPalette.lightBackground).isNaN)
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.lightAccent, lightPalette.lightBackground),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkAccent, lightPalette.darkBackground),
+            4.5
+        )
+
+        let darkBytes = makeSolidRGBA(r: 20, g: 20, b: 20, width: 12, height: 12)
+        let darkPalette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: darkBytes, width: 12, height: 12))
+        XCTAssertTrue(darkPalette.locksToDarkMode)
+        XCTAssertFalse(SubjectCoverColorAnalyzer.relativeLuminance(darkPalette.darkBackground).isNaN)
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkAccent, darkPalette.darkBackground),
+            4.5
+        )
+    }
+
+    private func makeSolidRGBA(r: UInt8, g: UInt8, b: UInt8, width: Int, height: Int) -> [UInt8] {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(width * height * 4)
+        for _ in 0..<(width * height) {
+            bytes.append(r)
+            bytes.append(g)
+            bytes.append(b)
+            bytes.append(255)
+        }
+        return bytes
+    }
+
     private let episodesJSON = """
     {
       "total": 27,

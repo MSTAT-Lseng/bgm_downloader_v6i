@@ -179,6 +179,11 @@ final class SubjectEpisodeSectionView: UIView {
         updateTypeChipAppearances()
     }
 
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateTypeChipAppearances()
+    }
+
     func configure(state: SubjectEpisodeSectionState) {
         switch state {
         case .loading:

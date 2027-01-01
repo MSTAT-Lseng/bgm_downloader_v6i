@@ -1,6 +1,7 @@
 // BgmSubjectDetail
-// Detail view controller presenting a subject's cover, title, metadata, inline action buttons,
-// tab bar, expandable summary, and tag chips.
+// Detail view controller presenting a full-bleed cover with dominant-color gradient transition,
+// centered title and metadata pills, liquid glass action buttons, tabs, character carousel,
+// expandable summary, and episode grid.
 
 #if canImport(UIKit)
 import UIKit
@@ -79,24 +80,19 @@ public struct SubjectFavoriteButtonState: Equatable, Sendable {
 /// Entry view controller displaying full Bangumi subject details.
 public final class SubjectDetailViewController: UIViewController {
     private static let horizontalInset: CGFloat = 16
-    private static let coverAspectRatio: CGFloat = 1.4
-    private static let coverWidthRatio: CGFloat = 0.31
-    private static let coverMinWidth: CGFloat = 96
-    private static let coverMaxWidth: CGFloat = 160
-    private static let coverCornerRadius: CGFloat = 12
-    private static let coverRevealDuration: TimeInterval = 0.22
+    private static let coverRevealDuration: TimeInterval = 0.24
     private static let collapsedSummaryLineLimit = 6
     private static let summaryFont = UIFont.systemFont(ofSize: 15, weight: .regular)
     private static let summaryLineSpacing: CGFloat = 5
     private static let summaryFadeOutDuration: TimeInterval = 0.12
     private static let summaryFadeInDuration: TimeInterval = 0.16
-    private static let actionButtonHeight: CGFloat = 44
+    private static let actionButtonHeight: CGFloat = 46
     private static let watchToFavoriteWidthRatio: CGFloat = 1.35
     private static let bottomContentPadding: CGFloat = 24
     private static let episodesPageSize = 200
 
     private static let coverPlaceholderIcon: UIImage? = {
-        let config = UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
+        let config = UIImage.SymbolConfiguration(pointSize: 36, weight: .regular)
         return UIImage(systemName: "photo", withConfiguration: config)
     }()
 
@@ -139,27 +135,33 @@ public final class SubjectDetailViewController: UIViewController {
     private var favoriteState: SubjectFavoriteButtonState
     private var currentTitle: String?
     private var currentCoverURL: URL?
+    private var currentThemePalette: SubjectThemePalette?
     private var normalizedSummary = ""
     private var isSummaryExpanded = false
     private var summaryTransitionToken = UUID()
     private var lastSummaryMeasuredWidth: CGFloat = 0
+    private var lastHeroLayoutWidth: CGFloat = 0
     private var loadTask: Task<Void, Never>?
+    private var charactersTask: Task<Void, Never>?
     private var episodesTask: Task<Void, Never>?
     private var coverImageTask: Task<Void, Never>?
+    private var themeExtractionTask: Task<Void, Never>?
     private var favoriteStateTask: Task<Void, Never>?
+    private var characters: [SubjectCharacter] = []
     private var episodes: [SubjectEpisode] = []
     private var episodesTotal = 0
     private var episodesNextOffset = 0
     private var hasMoreEpisodes = false
     private var isLoadingMoreEpisodes = false
+    private var savedNavigationBarUserInterfaceStyle: UIUserInterfaceStyle?
 
-    private var headerTopConstraint: NSLayoutConstraint?
+    private var heroTopConstraint: NSLayoutConstraint?
     private var backdropTopConstraint: NSLayoutConstraint?
     private var contentBottomConstraint: NSLayoutConstraint?
     private var tabContentTopConstraint: NSLayoutConstraint?
     private var isCommentsViewportCheckScheduled = false
 
-    // MARK: - Scroll & Backdrop
+    // MARK: - Scroll & Full-Bleed Backdrop
 
     private lazy var scrollView: UIScrollView = {
         let view = UIScrollView()
@@ -180,23 +182,24 @@ public final class SubjectDetailViewController: UIViewController {
 
     private let backdropContainerView: UIView = {
         let view = UIView()
+        view.backgroundColor = .clear
         view.clipsToBounds = true
         view.isUserInteractionEnabled = false
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
 
-    private let backdropImageView: UIImageView = {
-        let imageView = UIImageView()
-        imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
-        imageView.alpha = 0
+    private let backdropPlaceholderIconView: UIImageView = {
+        let imageView = UIImageView(image: SubjectDetailViewController.coverPlaceholderIcon)
+        imageView.tintColor = .tertiaryLabel
+        imageView.contentMode = .scaleAspectFit
         imageView.translatesAutoresizingMaskIntoConstraints = false
         return imageView
     }()
 
-    private let backdropBlurView: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let backdropImageView: HeroBackdropImageView = {
+        let view = HeroBackdropImageView()
+        view.alpha = 0
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -208,106 +211,43 @@ public final class SubjectDetailViewController: UIViewController {
         return view
     }()
 
-    // MARK: - Hero Header
+    // MARK: - Hero Header (Transition Zone)
 
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 19, weight: .semibold)
+        label.font = .systemFont(ofSize: 24, weight: .bold)
         label.textColor = .label
-        label.numberOfLines = 2
+        label.textAlignment = .center
+        label.numberOfLines = 3
         label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
 
-    private let heroRowView: UIView = {
-        let view = UIView()
+    private let metadataPillsView: SubjectMetadataPillsView = {
+        let view = SubjectMetadataPillsView()
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
 
-    private let coverContainerView: UIView = {
-        let view = UIView()
-        view.backgroundColor = .tertiarySystemFill
-        view.layer.cornerRadius = SubjectDetailViewController.coverCornerRadius
-        view.layer.cornerCurve = .continuous
-        view.clipsToBounds = true
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
+    private lazy var heroHeaderStackView: UIStackView = {
+        let stack = UIStackView(arrangedSubviews: [titleLabel, metadataPillsView])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
     }()
-
-    private let coverPlaceholderImageView: UIImageView = {
-        let imageView = UIImageView(image: SubjectDetailViewController.coverPlaceholderIcon)
-        imageView.tintColor = .tertiaryLabel
-        imageView.contentMode = .scaleAspectFit
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        return imageView
-    }()
-
-    private let coverImageView: UIImageView = {
-        let imageView = UIImageView()
-        imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
-        imageView.alpha = 0
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        return imageView
-    }()
-
-    private let airDateCaptionLabel = SubjectDetailViewController.makeMetadataCaptionLabel(text: "放送开始:")
-    private let airDateValueLabel: UILabel = {
-        let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
-        label.textColor = .tintColor
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.78
-        return label
-    }()
-
-    private let ratingCaptionLabel = SubjectDetailViewController.makeMetadataCaptionLabel(text: "评分:")
-    private let ratingValueLabel: UILabel = {
-        let label = UILabel()
-        label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
-        label.textColor = .tintColor
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return label
-    }()
-    private let ratingStarsView = SubjectRatingStarsView()
 
     private lazy var watchButton: UIButton = {
-        var config = UIButton.Configuration.filled()
-        config.cornerStyle = .large
-        config.image = UIImage(
-            systemName: "play.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        )
-        config.imagePadding = 8
-        config.titleLineBreakMode = .byTruncatingTail
-        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
-        var titleAttributes = AttributeContainer()
-        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        config.attributedTitle = AttributedString("开始观看", attributes: titleAttributes)
-
-        let button = UIButton(configuration: config)
+        let button = UIButton(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(handleWatchTapped), for: .touchUpInside)
         return button
     }()
 
     private lazy var favoriteButton: UIButton = {
-        var config = UIButton.Configuration.tinted()
-        config.cornerStyle = .large
-        config.image = UIImage(
-            systemName: "heart",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        )
-        config.imagePadding = 6
-        config.titleLineBreakMode = .byTruncatingTail
-        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
-        var titleAttributes = AttributeContainer()
-        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        config.attributedTitle = AttributedString("收藏番剧", attributes: titleAttributes)
-
-        let button = UIButton(configuration: config)
+        let button = UIButton(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(handleFavoriteTapped), for: .touchUpInside)
         return button
@@ -339,6 +279,8 @@ public final class SubjectDetailViewController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         return stack
     }()
+
+    private let characterSectionView = SubjectCharacterSectionView()
 
     private let summaryHeaderLabel = SubjectDetailViewController.makeSectionHeaderLabel(text: "简介")
     private let summaryLabel: UILabel = {
@@ -407,7 +349,7 @@ public final class SubjectDetailViewController: UIViewController {
         summaryStack.spacing = 10
         summaryStack.setCustomSpacing(4, after: summaryLabel)
 
-        let stack = UIStackView(arrangedSubviews: [summaryStack, episodeSectionView])
+        let stack = UIStackView(arrangedSubviews: [characterSectionView, summaryStack, episodeSectionView])
         stack.axis = .vertical
         stack.spacing = 24
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -590,8 +532,10 @@ public final class SubjectDetailViewController: UIViewController {
 
     deinit {
         loadTask?.cancel()
+        charactersTask?.cancel()
         episodesTask?.cancel()
         coverImageTask?.cancel()
+        themeExtractionTask?.cancel()
         favoriteStateTask?.cancel()
     }
 
@@ -600,9 +544,11 @@ public final class SubjectDetailViewController: UIViewController {
         view.backgroundColor = .systemBackground
         configureNavigationBar()
         setupViews()
-        applyFavoriteState(favoriteState)
+        applyActionButtonConfigurations()
+        applyTheme(nil, animated: false)
         applyInitialPreviewIfAvailable()
         loadSubjectDetail()
+        loadCharacters()
         loadEpisodes(reset: true)
         refreshFavoriteState()
         BgmSubjectDetail.logger.v("SubjectDetailViewController loaded for subject \(subjectID)")
@@ -610,7 +556,45 @@ public final class SubjectDetailViewController: UIViewController {
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if let navBar = navigationController?.navigationBar {
+            if savedNavigationBarUserInterfaceStyle == nil {
+                savedNavigationBarUserInterfaceStyle = navBar.overrideUserInterfaceStyle
+            }
+            navBar.overrideUserInterfaceStyle = currentThemePalette?.preferredUserInterfaceStyle ?? .unspecified
+        }
         refreshFavoriteState()
+    }
+
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        let savedStyle = savedNavigationBarUserInterfaceStyle ?? .unspecified
+        let detailStyle = currentThemePalette?.preferredUserInterfaceStyle ?? .unspecified
+
+        if let coordinator = transitionCoordinator {
+            coordinator.notifyWhenInteractionChanges { [weak self] context in
+                guard let self, let navBar = self.navigationController?.navigationBar else { return }
+                if context.isCancelled {
+                    navBar.overrideUserInterfaceStyle = self.currentThemePalette?.preferredUserInterfaceStyle ?? detailStyle
+                } else {
+                    navBar.overrideUserInterfaceStyle = savedStyle
+                }
+            }
+            coordinator.animate(alongsideTransition: { [weak self] context in
+                guard !context.isInteractive, let navBar = self?.navigationController?.navigationBar else { return }
+                navBar.overrideUserInterfaceStyle = savedStyle
+            }, completion: { [weak self] context in
+                guard let self, let navBar = self.navigationController?.navigationBar else { return }
+                if context.isCancelled {
+                    navBar.overrideUserInterfaceStyle = self.currentThemePalette?.preferredUserInterfaceStyle ?? detailStyle
+                } else {
+                    navBar.overrideUserInterfaceStyle = savedStyle
+                    self.savedNavigationBarUserInterfaceStyle = nil
+                }
+            })
+        } else {
+            navigationController?.navigationBar.overrideUserInterfaceStyle = savedStyle
+            savedNavigationBarUserInterfaceStyle = nil
+        }
     }
 
     /// Updates the displayed favorite status on the favorite action button.
@@ -627,22 +611,31 @@ public final class SubjectDetailViewController: UIViewController {
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let width = view.bounds.width
+        if width > 0, abs(width - lastHeroLayoutWidth) > 0.5 {
+            lastHeroLayoutWidth = width
+            updateSafeAreaDependentSpacing()
+        }
         updateSummaryExpansionControlIfNeeded()
         notifyCommentsViewportChanged()
+    }
+
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else {
+            return
+        }
+        updateTitleLegibilityShadow()
+        applyActionButtonConfigurations()
+        updateNavigationBarAppearance()
+        if !normalizedSummary.isEmpty {
+            summaryLabel.attributedText = makeSummaryAttributedText(normalizedSummary)
+        }
     }
 
     // MARK: - Setup
 
     private func configureNavigationBar() {
-        let transparentAppearance = UINavigationBarAppearance()
-        transparentAppearance.configureWithTransparentBackground()
-
-        let standardAppearance = UINavigationBarAppearance()
-        standardAppearance.configureWithDefaultBackground()
-
-        navigationItem.scrollEdgeAppearance = transparentAppearance
-        navigationItem.standardAppearance = standardAppearance
-        navigationItem.compactAppearance = standardAppearance
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = nil
 
@@ -654,6 +647,31 @@ public final class SubjectDetailViewController: UIViewController {
         let moreItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: moreMenu)
         moreItem.accessibilityLabel = "更多"
         navigationItem.rightBarButtonItem = moreItem
+        updateNavigationBarAppearance()
+    }
+
+    private func updateNavigationBarAppearance() {
+        let primaryText = currentThemePalette?.primaryTextColor ?? .label
+        let isDark = resolvedIsDarkAppearance
+
+        let transparentAppearance = UINavigationBarAppearance()
+        transparentAppearance.configureWithTransparentBackground()
+        transparentAppearance.titleTextAttributes = [.foregroundColor: primaryText]
+
+        let standardAppearance = UINavigationBarAppearance()
+        standardAppearance.configureWithDefaultBackground()
+        standardAppearance.titleTextAttributes = [.foregroundColor: primaryText]
+        if let palette = currentThemePalette {
+            standardAppearance.backgroundEffect = UIBlurEffect(
+                style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight
+            )
+            standardAppearance.backgroundColor = palette.backgroundColor.resolvedColor(with: traitCollection)
+                .withAlphaComponent(0.72)
+        }
+
+        navigationItem.scrollEdgeAppearance = transparentAppearance
+        navigationItem.standardAppearance = standardAppearance
+        navigationItem.compactAppearance = standardAppearance
     }
 
     private func setupViews() {
@@ -663,36 +681,15 @@ public final class SubjectDetailViewController: UIViewController {
 
         scrollView.addSubview(contentView)
 
+        backdropContainerView.addSubview(backdropPlaceholderIconView)
         backdropContainerView.addSubview(backdropImageView)
-        backdropContainerView.addSubview(backdropBlurView)
         backdropContainerView.addSubview(backdropGradientView)
 
         contentView.addSubview(backdropContainerView)
-        contentView.addSubview(heroRowView)
+        contentView.addSubview(heroHeaderStackView)
         contentView.addSubview(actionButtonsStackView)
         contentView.addSubview(tabBarView)
         contentView.addSubview(tabContentStackView)
-
-        coverContainerView.addSubview(coverPlaceholderImageView)
-        coverContainerView.addSubview(coverImageView)
-        heroRowView.addSubview(coverContainerView)
-
-        let ratingRowStack = UIStackView(arrangedSubviews: [ratingValueLabel, ratingStarsView])
-        ratingRowStack.axis = .horizontal
-        ratingRowStack.alignment = .center
-        ratingRowStack.spacing = 8
-
-        let airDateStack = makeStatBlock(caption: airDateCaptionLabel, valueView: airDateValueLabel, spacing: 2)
-        let ratingStack = makeStatBlock(caption: ratingCaptionLabel, valueView: ratingRowStack, spacing: 3)
-
-        let infoStackView = UIStackView(arrangedSubviews: [titleLabel, airDateStack, ratingStack])
-        infoStackView.axis = .vertical
-        infoStackView.alignment = .leading
-        infoStackView.spacing = 10
-        infoStackView.setCustomSpacing(10, after: titleLabel)
-        infoStackView.translatesAutoresizingMaskIntoConstraints = false
-
-        heroRowView.addSubview(infoStackView)
 
         tabContentStackView.addArrangedSubview(overviewStackView)
         tabContentStackView.addArrangedSubview(wikiStackView)
@@ -705,6 +702,13 @@ public final class SubjectDetailViewController: UIViewController {
             self?.updateVisibleTabContent(for: tab)
         }
 
+        characterSectionView.onSelectCharacter = { [weak self] character in
+            self?.presentCharacterDetail(character)
+        }
+        characterSectionView.onRetryTapped = { [weak self] in
+            self?.loadCharacters()
+        }
+
         episodeSectionView.onSelectEpisode = { [weak self] episode in
             self?.presentEpisodeDetail(episode)
         }
@@ -715,8 +719,12 @@ public final class SubjectDetailViewController: UIViewController {
             self?.loadEpisodes(reset: false)
         }
 
-        let headerTop = heroRowView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12)
-        headerTopConstraint = headerTop
+        let initialReveal = heroArtworkRevealHeight(forWidth: view.bounds.width > 0 ? view.bounds.width : 390)
+        let heroTop = heroHeaderStackView.topAnchor.constraint(
+            equalTo: contentView.topAnchor,
+            constant: view.safeAreaInsets.top + initialReveal
+        )
+        heroTopConstraint = heroTop
 
         let backdropTop = backdropContainerView.topAnchor.constraint(equalTo: contentView.topAnchor)
         backdropTopConstraint = backdropTop
@@ -733,22 +741,6 @@ public final class SubjectDetailViewController: UIViewController {
         )
         tabContentTopConstraint = tabContentTop
 
-        let coverProportionalWidth = coverContainerView.widthAnchor.constraint(
-            equalTo: heroRowView.widthAnchor,
-            multiplier: Self.coverWidthRatio
-        )
-        coverProportionalWidth.priority = .defaultHigh
-
-        let coverTopEqualsRow = coverContainerView.topAnchor.constraint(
-            equalTo: heroRowView.topAnchor
-        )
-        coverTopEqualsRow.priority = .defaultHigh
-
-        let coverBottomEqualsRow = coverContainerView.bottomAnchor.constraint(
-            equalTo: heroRowView.bottomAnchor
-        )
-        coverBottomEqualsRow.priority = .defaultHigh
-
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -764,56 +756,37 @@ public final class SubjectDetailViewController: UIViewController {
             backdropTop,
             backdropContainerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             backdropContainerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            backdropContainerView.bottomAnchor.constraint(equalTo: tabBarView.topAnchor, constant: 16),
+            backdropContainerView.bottomAnchor.constraint(equalTo: tabBarView.topAnchor),
+
+            backdropPlaceholderIconView.centerXAnchor.constraint(equalTo: backdropContainerView.centerXAnchor),
+            backdropPlaceholderIconView.topAnchor.constraint(
+                equalTo: contentView.topAnchor,
+                constant: 112
+            ),
 
             backdropImageView.topAnchor.constraint(equalTo: backdropContainerView.topAnchor),
             backdropImageView.leadingAnchor.constraint(equalTo: backdropContainerView.leadingAnchor),
             backdropImageView.trailingAnchor.constraint(equalTo: backdropContainerView.trailingAnchor),
             backdropImageView.bottomAnchor.constraint(equalTo: backdropContainerView.bottomAnchor),
 
-            backdropBlurView.topAnchor.constraint(equalTo: backdropContainerView.topAnchor),
-            backdropBlurView.leadingAnchor.constraint(equalTo: backdropContainerView.leadingAnchor),
-            backdropBlurView.trailingAnchor.constraint(equalTo: backdropContainerView.trailingAnchor),
-            backdropBlurView.bottomAnchor.constraint(equalTo: backdropContainerView.bottomAnchor),
-
             backdropGradientView.topAnchor.constraint(equalTo: backdropContainerView.topAnchor),
             backdropGradientView.leadingAnchor.constraint(equalTo: backdropContainerView.leadingAnchor),
             backdropGradientView.trailingAnchor.constraint(equalTo: backdropContainerView.trailingAnchor),
             backdropGradientView.bottomAnchor.constraint(equalTo: backdropContainerView.bottomAnchor),
 
-            headerTop,
-            heroRowView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalInset),
-            heroRowView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalInset),
-
-            coverContainerView.topAnchor.constraint(greaterThanOrEqualTo: heroRowView.topAnchor),
-            coverTopEqualsRow,
-            coverContainerView.centerYAnchor.constraint(equalTo: heroRowView.centerYAnchor),
-            coverContainerView.leadingAnchor.constraint(equalTo: heroRowView.leadingAnchor),
-            coverProportionalWidth,
-            coverContainerView.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.coverMinWidth),
-            coverContainerView.widthAnchor.constraint(lessThanOrEqualToConstant: Self.coverMaxWidth),
-            coverContainerView.heightAnchor.constraint(
-                equalTo: coverContainerView.widthAnchor,
-                multiplier: Self.coverAspectRatio
+            heroTop,
+            heroHeaderStackView.leadingAnchor.constraint(
+                equalTo: contentView.leadingAnchor,
+                constant: Self.horizontalInset
             ),
-            coverContainerView.bottomAnchor.constraint(lessThanOrEqualTo: heroRowView.bottomAnchor),
-            coverBottomEqualsRow,
+            heroHeaderStackView.trailingAnchor.constraint(
+                equalTo: contentView.trailingAnchor,
+                constant: -Self.horizontalInset
+            ),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: heroHeaderStackView.widthAnchor),
+            metadataPillsView.widthAnchor.constraint(lessThanOrEqualTo: heroHeaderStackView.widthAnchor),
 
-            coverPlaceholderImageView.centerXAnchor.constraint(equalTo: coverContainerView.centerXAnchor),
-            coverPlaceholderImageView.centerYAnchor.constraint(equalTo: coverContainerView.centerYAnchor),
-
-            coverImageView.topAnchor.constraint(equalTo: coverContainerView.topAnchor),
-            coverImageView.leadingAnchor.constraint(equalTo: coverContainerView.leadingAnchor),
-            coverImageView.trailingAnchor.constraint(equalTo: coverContainerView.trailingAnchor),
-            coverImageView.bottomAnchor.constraint(equalTo: coverContainerView.bottomAnchor),
-
-            infoStackView.centerYAnchor.constraint(equalTo: coverContainerView.centerYAnchor),
-            infoStackView.topAnchor.constraint(greaterThanOrEqualTo: heroRowView.topAnchor),
-            infoStackView.leadingAnchor.constraint(equalTo: coverContainerView.trailingAnchor, constant: 14),
-            infoStackView.trailingAnchor.constraint(equalTo: heroRowView.trailingAnchor),
-            infoStackView.bottomAnchor.constraint(lessThanOrEqualTo: heroRowView.bottomAnchor),
-
-            actionButtonsStackView.topAnchor.constraint(equalTo: heroRowView.bottomAnchor, constant: 16),
+            actionButtonsStackView.topAnchor.constraint(equalTo: heroHeaderStackView.bottomAnchor, constant: 16),
             actionButtonsStackView.leadingAnchor.constraint(
                 equalTo: contentView.leadingAnchor,
                 constant: Self.horizontalInset
@@ -856,10 +829,15 @@ public final class SubjectDetailViewController: UIViewController {
         updateSafeAreaDependentSpacing()
     }
 
+    private func heroArtworkRevealHeight(forWidth width: CGFloat) -> CGFloat {
+        min(max(width * 0.56, 170), 270)
+    }
+
     private func updateSafeAreaDependentSpacing() {
         let topInset = view.safeAreaInsets.top
         let bottomInset = view.safeAreaInsets.bottom
-        headerTopConstraint?.constant = topInset + 8
+        let width = view.bounds.width > 0 ? view.bounds.width : 390
+        heroTopConstraint?.constant = topInset + heroArtworkRevealHeight(forWidth: width)
         contentBottomConstraint?.constant = -(bottomInset + Self.bottomContentPadding)
         scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(
             top: topInset,
@@ -964,6 +942,42 @@ public final class SubjectDetailViewController: UIViewController {
         renderTags(detail.tags)
         updateVisibleTabContent(for: tabBarView.selectedTab)
         updateNavigationTitleForScrollOffset()
+    }
+
+    private func loadCharacters() {
+        charactersTask?.cancel()
+        charactersTask = nil
+        characterSectionView.configure(state: .loading)
+
+        let targetID = subjectID
+        charactersTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let fetched = try await self.client.fetchCharacters(subjectID: targetID)
+                guard !Task.isCancelled else { return }
+                self.charactersTask = nil
+                self.characters = fetched
+                self.characterSectionView.configure(state: .loaded(fetched))
+                self.characterSectionView.applyTheme(self.currentThemePalette)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.charactersTask = nil
+                BgmSubjectDetail.logger.e("Failed to load characters for subject \(targetID)", error: error)
+                let rawMessage = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = rawMessage.isEmpty ? "角色信息加载失败，请稍后重试" : rawMessage
+                self.characterSectionView.configure(state: .failed(message))
+                self.characterSectionView.applyTheme(self.currentThemePalette)
+            }
+        }
+    }
+
+    private func presentCharacterDetail(_ character: SubjectCharacter) {
+        guard presentedViewController == nil else { return }
+        let sheetController = SubjectCharacterDetailViewController.makeSheetNavigationController(
+            for: character,
+            imageLoader: imageLoader
+        )
+        present(sheetController, animated: true)
     }
 
     private func loadEpisodes(reset: Bool) {
@@ -1072,30 +1086,62 @@ public final class SubjectDetailViewController: UIViewController {
         ratingTotal: Int?,
         isLoadingPlaceholder: Bool
     ) {
+        var items: [SubjectMetadataPillItem] = []
+
         let trimmedDate = airDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedDate.isEmpty {
-            airDateValueLabel.text = trimmedDate
-            airDateValueLabel.textColor = .tintColor
+            items.append(SubjectMetadataPillItem(text: trimmedDate, symbolName: nil, isMuted: false))
         } else {
-            airDateValueLabel.text = isLoadingPlaceholder ? "--" : "未知"
-            airDateValueLabel.textColor = .tertiaryLabel
+            items.append(SubjectMetadataPillItem(
+                text: isLoadingPlaceholder ? "--" : "未知",
+                symbolName: nil,
+                isMuted: true
+            ))
+        }
+
+        let hasScore = (ratingScore ?? 0) > 0
+        if let ratingScore, ratingScore > 0 {
+            items.append(SubjectMetadataPillItem(
+                text: String(format: "%.1f", ratingScore),
+                symbolName: "star.fill",
+                isMuted: false,
+                usesStarTint: true
+            ))
+        } else if isLoadingPlaceholder {
+            items.append(SubjectMetadataPillItem(
+                text: "--",
+                symbolName: "star.fill",
+                isMuted: true
+            ))
+        } else {
+            items.append(SubjectMetadataPillItem(
+                text: "暂无评分",
+                symbolName: nil,
+                isMuted: true
+            ))
         }
 
         if let ratingTotal, ratingTotal > 0 {
-            ratingCaptionLabel.text = "\(ratingTotal) 人评分:"
-        } else {
-            ratingCaptionLabel.text = "评分:"
+            items.append(SubjectMetadataPillItem(
+                text: "\(ratingTotal) 人评分",
+                symbolName: nil,
+                isMuted: false
+            ))
+        } else if isLoadingPlaceholder {
+            items.append(SubjectMetadataPillItem(
+                text: "-- 人评分",
+                symbolName: nil,
+                isMuted: true
+            ))
+        } else if hasScore {
+            items.append(SubjectMetadataPillItem(
+                text: "0 人评分",
+                symbolName: nil,
+                isMuted: true
+            ))
         }
 
-        if let ratingScore, ratingScore > 0 {
-            ratingValueLabel.text = String(format: "%.1f", ratingScore)
-            ratingValueLabel.textColor = .tintColor
-            ratingStarsView.configure(score: ratingScore)
-        } else {
-            ratingValueLabel.text = isLoadingPlaceholder ? "--" : "暂无"
-            ratingValueLabel.textColor = .tertiaryLabel
-            ratingStarsView.configure(score: nil)
-        }
+        metadataPillsView.configure(with: items, palette: currentThemePalette)
     }
 
     private func renderSummary(_ rawSummary: String) {
@@ -1114,13 +1160,13 @@ public final class SubjectDetailViewController: UIViewController {
         if normalized.isEmpty {
             summaryLabel.attributedText = nil
             summaryLabel.text = "暂无简介"
-            summaryLabel.textColor = .secondaryLabel
+            summaryLabel.textColor = currentThemePalette?.secondaryTextColor ?? .secondaryLabel
             summaryLabel.numberOfLines = 0
             expandSummaryRow.isHidden = true
             return
         }
 
-        summaryLabel.textColor = .label
+        summaryLabel.textColor = currentThemePalette?.primaryTextColor ?? .label
         summaryLabel.attributedText = makeSummaryAttributedText(normalized)
         summaryLabel.numberOfLines = Self.collapsedSummaryLineLimit
         setExpandSummaryButtonTitle("加载更多")
@@ -1132,11 +1178,12 @@ public final class SubjectDetailViewController: UIViewController {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = Self.summaryLineSpacing
         paragraphStyle.lineBreakMode = .byTruncatingTail
+        let textColor = currentThemePalette?.primaryTextColor ?? .label
         return NSAttributedString(
             string: text,
             attributes: [
                 .font: Self.summaryFont,
-                .foregroundColor: UIColor.label,
+                .foregroundColor: textColor,
                 .paragraphStyle: paragraphStyle,
             ]
         )
@@ -1273,41 +1320,39 @@ public final class SubjectDetailViewController: UIViewController {
         var titleAttributes = AttributeContainer()
         titleAttributes.font = UIFont.systemFont(ofSize: 14, weight: .medium)
         config.attributedTitle = AttributedString(title, attributes: titleAttributes)
+        config.baseForegroundColor = currentThemePalette?.accentColor ?? .tintColor
         expandSummaryButton.configuration = config
     }
 
-    // MARK: - Cover Image Loading
+    // MARK: - Cover Image Loading & Adaptive Theme
 
     private var currentDisplayScale: CGFloat {
         let scale = traitCollection.displayScale
         return scale > 0 ? scale : UIScreen.main.scale
     }
 
-    private var coverTargetSize: CGSize {
-        let size = coverContainerView.bounds.size
-        if size.width > 0, size.height > 0 {
-            return size
-        }
-        return CGSize(width: 200, height: 280)
+    private var backdropTargetSize: CGSize {
+        let width = max(view.bounds.width, UIScreen.main.bounds.width, 390)
+        return CGSize(width: width, height: width * 1.35)
     }
 
     private func loadCover(from url: URL) {
-        if currentCoverURL == url, coverImageView.image != nil {
+        if currentCoverURL == url, backdropImageView.image != nil {
             return
         }
         coverImageTask?.cancel()
         coverImageTask = nil
         currentCoverURL = url
 
-        let targetSize = coverTargetSize
+        let targetSize = backdropTargetSize
         let scale = currentDisplayScale
 
         if let cached = imageLoader.cachedImage(for: url, targetSize: targetSize, scale: scale) {
-            applyCoverImage(cached, animated: false)
+            applyCoverImage(cached, sourceURL: url, animated: false)
             return
         }
 
-        if coverImageView.image == nil {
+        if backdropImageView.image == nil {
             resetCoverToPlaceholder()
         }
 
@@ -1320,55 +1365,148 @@ public final class SubjectDetailViewController: UIViewController {
                 priority: .userInitiated
             )
             guard !Task.isCancelled, self.currentCoverURL == url, let image else { return }
-            self.applyCoverImage(image, animated: self.coverImageView.image == nil)
+            self.applyCoverImage(image, sourceURL: url, animated: self.backdropImageView.image == nil)
         }
     }
 
     private func resetCoverToPlaceholder() {
-        coverImageView.layer.removeAllAnimations()
-        coverPlaceholderImageView.layer.removeAllAnimations()
         backdropImageView.layer.removeAllAnimations()
-        coverImageView.image = nil
-        coverImageView.alpha = 0
+        backdropPlaceholderIconView.layer.removeAllAnimations()
         backdropImageView.image = nil
         backdropImageView.alpha = 0
-        coverPlaceholderImageView.alpha = 1
-        coverPlaceholderImageView.isHidden = false
+        backdropPlaceholderIconView.alpha = 1
+        backdropPlaceholderIconView.isHidden = false
     }
 
-    private func applyCoverImage(_ image: UIImage, animated: Bool) {
-        coverImageView.layer.removeAllAnimations()
-        coverPlaceholderImageView.layer.removeAllAnimations()
+    private func applyCoverImage(_ image: UIImage, sourceURL: URL, animated: Bool) {
         backdropImageView.layer.removeAllAnimations()
+        backdropPlaceholderIconView.layer.removeAllAnimations()
 
-        coverImageView.image = image
-        backdropImageView.image = Self.makeSoftBackdropImage(from: image)
+        backdropImageView.image = image
 
-        guard animated else {
-            coverImageView.alpha = 1
+        if animated {
+            backdropImageView.alpha = 0
+            backdropPlaceholderIconView.isHidden = false
+            backdropPlaceholderIconView.alpha = 1
+
+            UIView.animate(
+                withDuration: Self.coverRevealDuration,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction]
+            ) {
+                self.backdropImageView.alpha = 1
+                self.backdropPlaceholderIconView.alpha = 0
+            } completion: { finished in
+                if finished, self.backdropImageView.image != nil {
+                    self.backdropPlaceholderIconView.isHidden = true
+                }
+            }
+        } else {
             backdropImageView.alpha = 1
-            coverPlaceholderImageView.alpha = 0
-            coverPlaceholderImageView.isHidden = true
+            backdropPlaceholderIconView.alpha = 0
+            backdropPlaceholderIconView.isHidden = true
+        }
+
+        if let cachedPalette = SubjectCoverColorAnalyzer.cachedPalette(for: sourceURL) {
+            themeExtractionTask?.cancel()
+            themeExtractionTask = nil
+            applyTheme(cachedPalette, animated: false)
             return
         }
 
-        coverImageView.alpha = 0
-        backdropImageView.alpha = 0
-        coverPlaceholderImageView.isHidden = false
-        coverPlaceholderImageView.alpha = 1
-
-        UIView.animate(
-            withDuration: Self.coverRevealDuration,
-            delay: 0,
-            options: [.curveEaseOut, .allowUserInteraction]
-        ) {
-            self.coverImageView.alpha = 1
-            self.backdropImageView.alpha = 1
-            self.coverPlaceholderImageView.alpha = 0
-        } completion: { finished in
-            if finished, self.coverImageView.image != nil {
-                self.coverPlaceholderImageView.isHidden = true
+        guard let cgImage = image.cgImage else { return }
+        themeExtractionTask?.cancel()
+        themeExtractionTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let palette = SubjectCoverColorAnalyzer.analyze(cgImage: cgImage, cacheKey: sourceURL)
+            guard let palette, !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, self.currentCoverURL == sourceURL else { return }
+                self.themeExtractionTask = nil
+                self.applyTheme(palette, animated: true)
             }
+        }
+    }
+
+    private var resolvedIsDarkAppearance: Bool {
+        if currentThemePalette?.locksToDarkMode == true {
+            return true
+        }
+        return traitCollection.userInterfaceStyle == .dark
+    }
+
+    private func applyTheme(_ palette: SubjectThemePalette?, animated: Bool) {
+        currentThemePalette = palette
+
+        let userInterfaceStyle = palette?.preferredUserInterfaceStyle ?? .unspecified
+        overrideUserInterfaceStyle = userInterfaceStyle
+        if navigationController?.topViewController === self {
+            navigationController?.navigationBar.overrideUserInterfaceStyle = userInterfaceStyle
+        }
+
+        let background = palette?.backgroundColor ?? .systemBackground
+        let accent = palette?.accentColor
+        let primaryText = palette?.primaryTextColor ?? .label
+        let secondaryText = palette?.secondaryTextColor ?? .secondaryLabel
+        let tertiaryText = palette?.tertiaryTextColor ?? .tertiaryLabel
+
+        view.tintColor = accent
+
+        let applyBackground = {
+            self.view.backgroundColor = background
+            self.backdropGradientView.setFadeColor(background)
+        }
+        if animated {
+            UIView.animate(
+                withDuration: 0.28,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction]
+            ) {
+                applyBackground()
+            }
+        } else {
+            applyBackground()
+        }
+
+        titleLabel.textColor = primaryText
+        updateTitleLegibilityShadow()
+        metadataPillsView.applyTheme(palette)
+        applyActionButtonConfigurations()
+        tabBarView.applyTheme(accentColor: accent, inactiveColor: secondaryText)
+        characterSectionView.applyTheme(palette)
+
+        summaryHeaderLabel.textColor = primaryText
+        if normalizedSummary.isEmpty {
+            summaryLabel.textColor = secondaryText
+        } else {
+            summaryLabel.textColor = primaryText
+            summaryLabel.attributedText = makeSummaryAttributedText(normalizedSummary)
+        }
+        if var config = expandSummaryButton.configuration {
+            config.baseForegroundColor = accent ?? .tintColor
+            expandSummaryButton.configuration = config
+        }
+
+        tagsHeaderLabel.textColor = primaryText
+        emptyTagsLabel.textColor = secondaryText
+        placeholderIconView.tintColor = tertiaryText
+        placeholderMessageLabel.textColor = secondaryText
+        backdropPlaceholderIconView.tintColor = tertiaryText
+        inlineActivityIndicator.color = secondaryText
+        inlineErrorLabel.textColor = secondaryText
+        fullScreenActivityIndicator.color = secondaryText
+        fullScreenErrorLabel.textColor = secondaryText
+
+        updateNavigationBarAppearance()
+    }
+
+    private func updateTitleLegibilityShadow() {
+        if resolvedIsDarkAppearance, backdropImageView.image != nil {
+            titleLabel.layer.shadowColor = UIColor.black.cgColor
+            titleLabel.layer.shadowOpacity = 0.35
+            titleLabel.layer.shadowRadius = 4
+            titleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
+        } else {
+            titleLabel.layer.shadowOpacity = 0
         }
     }
 
@@ -1387,6 +1525,73 @@ public final class SubjectDetailViewController: UIViewController {
         }
     }
 
+    // MARK: - Action Buttons (Liquid Glass)
+
+    private func applyActionButtonConfigurations() {
+        watchButton.configuration = makeLiquidGlassConfiguration(
+            title: "开始观看",
+            fontWeight: .semibold,
+            symbolName: "play.fill",
+            symbolPointSize: 13,
+            symbolWeight: .semibold,
+            favoriteAccent: nil
+        )
+        applyFavoriteState(favoriteState)
+    }
+
+    private func makeLiquidGlassConfiguration(
+        title: String,
+        fontWeight: UIFont.Weight,
+        symbolName: String,
+        symbolPointSize: CGFloat,
+        symbolWeight: UIImage.SymbolWeight,
+        favoriteAccent: UIColor?
+    ) -> UIButton.Configuration {
+        let primaryText = currentThemePalette?.primaryTextColor ?? .label
+        let isDark = resolvedIsDarkAppearance
+
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .clearGlass()
+            config.baseForegroundColor = favoriteAccent ?? primaryText
+            if let favoriteAccent {
+                config.baseBackgroundColor = favoriteAccent.withAlphaComponent(0.18)
+            } else {
+                config.baseBackgroundColor = nil
+            }
+        } else {
+            config = .plain()
+            config.baseForegroundColor = favoriteAccent ?? primaryText
+            config.background.visualEffect = UIBlurEffect(
+                style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
+            )
+            if let favoriteAccent {
+                config.background.backgroundColor = favoriteAccent.withAlphaComponent(0.18)
+                config.background.strokeColor = favoriteAccent.withAlphaComponent(0.45)
+            } else {
+                config.background.backgroundColor = currentThemePalette?.glassFallbackFillColor
+                    ?? (isDark ? UIColor(white: 1.0, alpha: 0.10) : UIColor(white: 1.0, alpha: 0.45))
+                config.background.strokeColor = currentThemePalette?.glassFallbackBorderColor
+                    ?? (isDark ? UIColor(white: 1.0, alpha: 0.24) : UIColor(white: 0.0, alpha: 0.14))
+            }
+            config.background.strokeWidth = 0.75
+        }
+
+        config.cornerStyle = .capsule
+        config.image = UIImage(
+            systemName: symbolName,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: symbolPointSize, weight: symbolWeight)
+        )
+        config.imagePadding = 7
+        config.titleLineBreakMode = .byTruncatingTail
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+
+        var titleAttributes = AttributeContainer()
+        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: fontWeight)
+        config.attributedTitle = AttributedString(title, attributes: titleAttributes)
+        return config
+    }
+
     // MARK: - Favorite Status
 
     private func refreshFavoriteState() {
@@ -1402,38 +1607,24 @@ public final class SubjectDetailViewController: UIViewController {
     }
 
     private func applyFavoriteState(_ state: SubjectFavoriteButtonState) {
-        var config = UIButton.Configuration.tinted()
-        config.cornerStyle = .large
-        config.imagePadding = 6
-        config.titleLineBreakMode = .byTruncatingTail
-        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
-
         let defaultSymbol = state.isFavorited ? "heart.fill" : "heart"
         let symbolName = state.symbolName ?? defaultSymbol
         let symbolWeight: UIImage.SymbolWeight = state.isFavorited ? .semibold : .medium
-        config.image = UIImage(
-            systemName: symbolName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: symbolWeight)
-        )
-
-        var titleAttributes = AttributeContainer()
-        titleAttributes.font = UIFont.systemFont(
-            ofSize: 15,
-            weight: state.isFavorited ? .semibold : .medium
-        )
-        config.attributedTitle = AttributedString(state.title, attributes: titleAttributes)
-
+        let accent: UIColor?
         if state.isFavorited {
-            let accent = state.accent.uiColor
-            config.baseForegroundColor = accent
-            config.baseBackgroundColor = accent
-            config.background.strokeColor = accent.withAlphaComponent(0.35)
-            config.background.strokeWidth = 1
+            accent = state.accent == .tint ? (currentThemePalette?.accentColor ?? .tintColor) : state.accent.uiColor
         } else {
-            config.background.strokeWidth = 0
+            accent = nil
         }
 
-        favoriteButton.configuration = config
+        favoriteButton.configuration = makeLiquidGlassConfiguration(
+            title: state.title,
+            fontWeight: state.isFavorited ? .semibold : .medium,
+            symbolName: symbolName,
+            symbolPointSize: 14,
+            symbolWeight: symbolWeight,
+            favoriteAccent: accent
+        )
         favoriteButton.accessibilityValue = state.isFavorited ? state.title : "未收藏"
     }
 
@@ -1442,6 +1633,9 @@ public final class SubjectDetailViewController: UIViewController {
     @objc
     private func handleRetryTapped() {
         loadSubjectDetail()
+        if characters.isEmpty, charactersTask == nil {
+            loadCharacters()
+        }
         if episodes.isEmpty, episodesTask == nil {
             loadEpisodes(reset: true)
         }
@@ -1504,14 +1698,6 @@ public final class SubjectDetailViewController: UIViewController {
 
     // MARK: - Helpers
 
-    private func makeStatBlock(caption: UILabel, valueView: UIView, spacing: CGFloat) -> UIStackView {
-        let stack = UIStackView(arrangedSubviews: [caption, valueView])
-        stack.axis = .vertical
-        stack.alignment = .leading
-        stack.spacing = spacing
-        return stack
-    }
-
     private func makeRetryButton() -> UIButton {
         var config = UIButton.Configuration.filled()
         config.title = "重试"
@@ -1519,14 +1705,6 @@ public final class SubjectDetailViewController: UIViewController {
         let button = UIButton(configuration: config)
         button.addTarget(self, action: #selector(handleRetryTapped), for: .touchUpInside)
         return button
-    }
-
-    private static func makeMetadataCaptionLabel(text: String) -> UILabel {
-        let label = UILabel()
-        label.text = text
-        label.font = .systemFont(ofSize: 13.5, weight: .regular)
-        label.textColor = .secondaryLabel
-        return label
     }
 
     private static func makeSectionHeaderLabel(text: String) -> UILabel {
@@ -1544,19 +1722,6 @@ public final class SubjectDetailViewController: UIViewController {
         label.textAlignment = .center
         label.numberOfLines = 0
         return label
-    }
-
-    /// Downscales the cover into a tiny bitmap so scaling it up beneath `UIVisualEffectView`
-    /// yields a smooth, diffuse ambient wash at negligible cost.
-    private static func makeSoftBackdropImage(from image: UIImage) -> UIImage {
-        let targetSize = CGSize(width: 28, height: 39)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
     }
 
     /// Counts wrapped visual lines accurately using TextKit 1 line fragments.
@@ -1603,7 +1768,73 @@ extension SubjectDetailViewController: UIScrollViewDelegate {
     }
 }
 
-/// Vertical gradient overlay fading the blurred header cover smoothly into `.systemBackground`.
+// MARK: - Backdrop Views
+
+/// Renders the unblurred hero cover with gentle top-biased aspect-fill for portrait art.
+private final class HeroBackdropImageView: UIView {
+    var image: UIImage? {
+        didSet {
+            imageView.image = image
+            setNeedsLayout()
+        }
+    }
+
+    private let imageView: UIImageView = {
+        let view = UIImageView()
+        view.contentMode = .scaleToFill
+        view.clipsToBounds = true
+        return view
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+        addSubview(imageView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let image, image.size.width > 0, image.size.height > 0,
+              bounds.width > 0, bounds.height > 0
+        else {
+            imageView.frame = bounds
+            return
+        }
+
+        let viewWidth = bounds.width
+        let viewHeight = bounds.height
+        let imageAspect = image.size.width / image.size.height
+        let viewAspect = viewWidth / viewHeight
+
+        let scaledWidth: CGFloat
+        let scaledHeight: CGFloat
+        let originX: CGFloat
+        let originY: CGFloat
+
+        if imageAspect > viewAspect {
+            scaledHeight = viewHeight
+            scaledWidth = viewHeight * imageAspect
+            originX = -(scaledWidth - viewWidth) / 2.0
+            originY = 0
+        } else {
+            scaledWidth = viewWidth
+            scaledHeight = viewWidth / imageAspect
+            originX = 0
+            let excessHeight = scaledHeight - viewHeight
+            originY = -min(excessHeight * 0.18, excessHeight)
+        }
+
+        imageView.frame = CGRect(x: originX, y: originY, width: scaledWidth, height: scaledHeight)
+    }
+}
+
+/// Multi-stop vertical gradient fading the crisp hero cover seamlessly into the page theme background.
 private final class GradientFadeView: UIView {
     override class var layerClass: AnyClass {
         CAGradientLayer.self
@@ -1614,10 +1845,12 @@ private final class GradientFadeView: UIView {
         layer as! CAGradientLayer
     }
 
+    private var fadeBaseColor: UIColor = .systemBackground
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        gradientLayer.locations = [0.0, 0.52, 0.85, 1.0]
+        gradientLayer.locations = [0.0, 0.38, 0.56, 0.72, 0.86, 0.96, 1.0]
         updateColors()
     }
 
@@ -1634,14 +1867,267 @@ private final class GradientFadeView: UIView {
         updateColors()
     }
 
+    func setFadeColor(_ color: UIColor) {
+        fadeBaseColor = color
+        updateColors()
+    }
+
     private func updateColors() {
-        let base = UIColor.systemBackground.resolvedColor(with: traitCollection)
+        let base = fadeBaseColor.resolvedColor(with: traitCollection)
         gradientLayer.colors = [
-            base.withAlphaComponent(0.08).cgColor,
-            base.withAlphaComponent(0.35).cgColor,
-            base.withAlphaComponent(0.9).cgColor,
+            base.withAlphaComponent(0.0).cgColor,
+            base.withAlphaComponent(0.0).cgColor,
+            base.withAlphaComponent(0.26).cgColor,
+            base.withAlphaComponent(0.68).cgColor,
+            base.withAlphaComponent(0.92).cgColor,
+            base.withAlphaComponent(0.99).cgColor,
             base.cgColor,
         ]
+    }
+}
+
+// MARK: - Metadata Pills
+
+private struct SubjectMetadataPillItem {
+    let text: String
+    let symbolName: String?
+    let isMuted: Bool
+    var usesStarTint: Bool = false
+}
+
+/// Self-sizing centered wrapping layout of metadata pills (air date, rating, rating count).
+private final class SubjectMetadataPillsView: UIView {
+    private static let horizontalSpacing: CGFloat = 8
+    private static let verticalSpacing: CGFloat = 8
+
+    private var pillViews: [MetadataPillView] = []
+    private var currentPalette: SubjectThemePalette?
+    private var cachedWidth: CGFloat = 0
+    private var cachedHeight: CGFloat = 0
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: cachedHeight)
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(with items: [SubjectMetadataPillItem], palette: SubjectThemePalette?) {
+        currentPalette = palette
+        pillViews.forEach { $0.removeFromSuperview() }
+        pillViews.removeAll()
+
+        for item in items {
+            let pill = MetadataPillView(item: item)
+            pill.applyTheme(palette)
+            addSubview(pill)
+            pillViews.append(pill)
+        }
+
+        cachedWidth = 0
+        updateLayout(forWidth: bounds.width)
+        setNeedsLayout()
+    }
+
+    func applyTheme(_ palette: SubjectThemePalette?) {
+        currentPalette = palette
+        for pill in pillViews {
+            pill.applyTheme(palette)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateLayout(forWidth: bounds.width)
+    }
+
+    private func updateLayout(forWidth width: CGFloat) {
+        guard width > 0 else {
+            if cachedHeight != 0 {
+                cachedHeight = 0
+                invalidateIntrinsicContentSize()
+            }
+            return
+        }
+
+        if abs(width - cachedWidth) < 0.5 {
+            return
+        }
+
+        guard !pillViews.isEmpty else {
+            cachedWidth = width
+            if cachedHeight != 0 {
+                cachedHeight = 0
+                invalidateIntrinsicContentSize()
+            }
+            return
+        }
+
+        // Group pills into wrapped rows so each row can be centered independently.
+        var rows: [[(view: MetadataPillView, size: CGSize)]] = []
+        var currentRow: [(view: MetadataPillView, size: CGSize)] = []
+        var currentRowWidth: CGFloat = 0
+
+        for pill in pillViews {
+            let fitted = pill.preferredSize(maxWidth: width)
+            let size = CGSize(width: min(fitted.width, width), height: fitted.height)
+            let additionalWidth = currentRow.isEmpty ? size.width : Self.horizontalSpacing + size.width
+            if !currentRow.isEmpty, currentRowWidth + additionalWidth > width {
+                rows.append(currentRow)
+                currentRow = [(pill, size)]
+                currentRowWidth = size.width
+            } else {
+                currentRow.append((pill, size))
+                currentRowWidth += additionalWidth
+            }
+        }
+        if !currentRow.isEmpty {
+            rows.append(currentRow)
+        }
+
+        var originY: CGFloat = 0
+        for row in rows {
+            let rowWidth = row.reduce(CGFloat(0)) { $0 + $1.size.width }
+                + CGFloat(max(row.count - 1, 0)) * Self.horizontalSpacing
+            let rowHeight = row.map { $0.size.height }.max() ?? 0
+            var originX = max((width - rowWidth) / 2.0, 0)
+
+            for entry in row {
+                let y = originY + (rowHeight - entry.size.height) / 2.0
+                entry.view.frame = CGRect(x: originX, y: y, width: entry.size.width, height: entry.size.height)
+                originX += entry.size.width + Self.horizontalSpacing
+            }
+            originY += rowHeight + Self.verticalSpacing
+        }
+
+        let totalHeight = max(ceil(originY - Self.verticalSpacing), 0)
+        cachedWidth = width
+        if abs(cachedHeight - totalHeight) > 0.5 {
+            cachedHeight = totalHeight
+            invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+/// Compact rounded pill displaying one piece of hero metadata.
+private final class MetadataPillView: UIView {
+    private static let horizontalPadding: CGFloat = 10
+    private static let verticalPadding: CGFloat = 5
+    private static let contentSpacing: CGFloat = 4
+
+    private let item: SubjectMetadataPillItem
+    private var currentPalette: SubjectThemePalette?
+
+    private let stackView: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = MetadataPillView.contentSpacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }()
+
+    private let label: UILabel = {
+        let label = UILabel()
+        label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }()
+
+    private let iconView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFit
+        imageView.isHidden = true
+        return imageView
+    }()
+
+    init(item: SubjectMetadataPillItem) {
+        self.item = item
+        super.init(frame: .zero)
+
+        layer.cornerRadius = 9
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        clipsToBounds = true
+
+        label.text = item.text
+        stackView.addArrangedSubview(label)
+
+        if let symbolName = item.symbolName {
+            let config = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            iconView.image = UIImage(systemName: symbolName, withConfiguration: config)
+            iconView.isHidden = false
+            stackView.addArrangedSubview(iconView)
+        }
+
+        isAccessibilityElement = true
+        accessibilityLabel = item.text
+
+        addSubview(stackView)
+        NSLayoutConstraint.activate([
+            stackView.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalPadding),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.horizontalPadding),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalPadding),
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalPadding),
+        ])
+
+        applyTheme(nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else {
+            return
+        }
+        updateBorderColor()
+    }
+
+    func applyTheme(_ palette: SubjectThemePalette?) {
+        currentPalette = palette
+        backgroundColor = palette?.metadataPillBackgroundColor ?? .secondarySystemFill
+        updateBorderColor()
+
+        let textColor: UIColor
+        if item.isMuted {
+            textColor = palette?.secondaryTextColor ?? .secondaryLabel
+        } else {
+            textColor = palette?.primaryTextColor ?? .label
+        }
+        label.textColor = textColor
+
+        if item.usesStarTint {
+            iconView.tintColor = palette?.ratingStarColor ?? .systemYellow
+        } else {
+            iconView.tintColor = palette?.tertiaryTextColor ?? .tertiaryLabel
+        }
+    }
+
+    func preferredSize(maxWidth: CGFloat) -> CGSize {
+        let fitting = systemLayoutSizeFitting(
+            CGSize(width: maxWidth, height: UIView.noIntrinsicMetric),
+            withHorizontalFittingPriority: .fittingSizeLevel,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        return CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
+    }
+
+    private func updateBorderColor() {
+        let color = currentPalette?.metadataPillBorderColor ?? .separator
+        layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
     }
 }
 #endif

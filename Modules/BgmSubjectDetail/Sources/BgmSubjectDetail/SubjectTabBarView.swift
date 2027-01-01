@@ -66,6 +66,8 @@ final class SubjectTabBarView: UIView {
 
     private var buttons: [SubjectDetailTab: UIButton] = [:]
     private var indicatorCenterXConstraint: NSLayoutConstraint?
+    private var themeAccentColor: UIColor?
+    private var themeInactiveColor: UIColor?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -76,6 +78,17 @@ final class SubjectTabBarView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        applySelectionAppearance()
+    }
+
+    func applyTheme(accentColor: UIColor?, inactiveColor: UIColor?) {
+        themeAccentColor = accentColor
+        themeInactiveColor = inactiveColor
+        applySelectionAppearance()
     }
 
     func selectTab(_ tab: SubjectDetailTab, animated: Bool) {
@@ -127,16 +140,7 @@ final class SubjectTabBarView: UIView {
 
     private func selectTab(_ tab: SubjectDetailTab, animated: Bool, notify: Bool) {
         selectedTab = tab
-
-        for (item, button) in buttons {
-            let isSelected = item == tab
-            button.setTitleColor(isSelected ? .tintColor : .secondaryLabel, for: .normal)
-            button.titleLabel?.font = .systemFont(
-                ofSize: 15,
-                weight: isSelected ? .semibold : .regular
-            )
-            button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        }
+        applySelectionAppearance()
 
         if let targetButton = buttons[tab] {
             indicatorCenterXConstraint?.isActive = false
@@ -159,6 +163,22 @@ final class SubjectTabBarView: UIView {
 
         if notify {
             onSelectTab?(tab)
+        }
+    }
+
+    private func applySelectionAppearance() {
+        let activeColor = themeAccentColor ?? tintColor ?? .tintColor
+        let inactiveColor = themeInactiveColor ?? .secondaryLabel
+        indicatorView.backgroundColor = activeColor
+
+        for (item, button) in buttons {
+            let isSelected = item == selectedTab
+            button.setTitleColor(isSelected ? activeColor : inactiveColor, for: .normal)
+            button.titleLabel?.font = .systemFont(
+                ofSize: 15,
+                weight: isSelected ? .semibold : .regular
+            )
+            button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
         }
     }
 }
