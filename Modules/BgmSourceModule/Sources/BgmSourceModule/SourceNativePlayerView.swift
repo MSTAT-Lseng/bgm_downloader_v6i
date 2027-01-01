@@ -9,6 +9,12 @@ final class SourceNativePlayerView: UIView {
     var onFailure: ((String, String?) -> Void)?
     var onRetry: (() -> Void)?
     var onOpenInBrowser: (() -> Void)?
+    var onAmbientFrame: ((UIImage?) -> Void)? {
+        didSet {
+            host.ambientSamplingEnabled = onAmbientFrame != nil
+            host.ambientFrameHandler = onAmbientFrame
+        }
+    }
 
     private let host = BGMSourcePlayerHost(frame: .zero)
     private let playbackPreferences: PlaybackPreferences

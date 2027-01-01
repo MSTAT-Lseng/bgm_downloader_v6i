@@ -214,6 +214,8 @@ typedef NS_ENUM(NSInteger, BGMPlayerPanMode) {
 @property (nonatomic) BOOL fullscreenLayout;
 @property (nonatomic) BOOL pendingFullscreenExit;
 @property (nonatomic) BOOL audioSessionActive;
+@property (nonatomic) NSTimeInterval lastAmbientSampleAt;
+@property (nonatomic) BOOL ambientActive;
 @property (nonatomic) float selectedPlaybackRate;
 @property (nonatomic) BOOL temporaryDoubleSpeed;
 @property (nonatomic) BOOL speedMenuVisible;
@@ -604,6 +606,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     [self.seekDoubleTap requireGestureRecognizerToFail:self.playerPan];
     self.titleBar = [[UIView alloc] init];
     self.titleBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
+    self.titleBar.hidden = YES;
     self.titleBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:self.titleBar];
     self.titleLabel = [[UILabel alloc] init];
@@ -834,11 +837,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)updateOrientationLayout {
     BOOL landscape = [self isLandscapeLayout];
+    BOOL shouldHideTitleBar = !landscape || self.controlBar.hidden || !self.statusOverlay.hidden || self.temporaryDoubleSpeed;
     CGFloat statusImageSize = landscape ? 172 : 124;
     BOOL needsUpdate = self.speedButton.hidden != !landscape
+        || self.titleBar.hidden != shouldHideTitleBar
         || self.statusImageWidth.constant != statusImageSize
         || self.statusImageHeight.constant != statusImageSize;
     if (!needsUpdate) return;
+    self.titleBar.hidden = shouldHideTitleBar;
     self.titleLabel.font = [UIFont preferredFontForTextStyle:landscape ? UIFontTextStyleSubheadline : UIFontTextStyleFootnote];
     self.statusImageWidth.constant = statusImageSize;
     self.statusImageHeight.constant = statusImageSize;
@@ -1071,6 +1077,14 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
     if (!self.player.isPreparedToPlay || !isfinite(duration) || duration <= 0 || !isfinite(target)) return NO;
     self.player.currentPlaybackTime = MAX(0, MIN(target, duration - 0.1));
     self.finished = NO;
+    NSUInteger generation = self.playbackGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self && self.player && self.playbackGeneration == generation) {
+            [self sampleAmbientFrameForce:YES];
+        }
+    });
     return YES;
 }
 
@@ -1516,6 +1530,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             if (!self || !current || self.player != current || self.playbackGeneration != generation) return;
             if ([note.name isEqualToString:FSPlayerFirstVideoFrameRenderedNotification]) {
                 self.firstVideoFrameRendered = YES;
+                [self sampleAmbientFrameForce:YES];
             }
             if ([note.name isEqualToString:FSPlayerPictureInPictureStateDidChangeNotification]) {
                 [self pictureInPictureStateChanged:note];
@@ -1538,6 +1553,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             if ([note.name isEqualToString:FSPlayerDidFinishNotification] || fatalDecoderError) {
                 self.wantsPlayback = NO;
                 self.finished = YES;
+                [self clearAmbientFrame];
                 [self endTemporaryDoubleSpeed];
                 [self cancelPlayerPanGesture];
                 [current pause];
@@ -1651,7 +1667,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if ((gestureRecognizer == self.speedLongPress || gestureRecognizer == self.playerPan || gestureRecognizer == self.seekDoubleTap)
-        && [touch.view isDescendantOfView:self.titleBar]) return NO;
+        && !self.titleBar.hidden && [touch.view isDescendantOfView:self.titleBar]) return NO;
     return ![touch.view isDescendantOfView:self.controlBar] && ![touch.view isDescendantOfView:self.statusOverlay]
         && ![touch.view isDescendantOfView:self.backButton];
 }
@@ -1674,7 +1690,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)showControls {
     BOOL hidden = !self.statusOverlay.hidden || self.temporaryDoubleSpeed;
-    self.titleBar.hidden = hidden;
+    self.titleBar.hidden = hidden || ![self isLandscapeLayout];
     self.controlBar.hidden = hidden;
     [self.controlsTimer invalidate];
     self.controlsTimer = nil;
@@ -1701,6 +1717,42 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)voiceOverChanged:(NSNotification *)notification { [self showControls]; }
 
+- (BOOL)canSampleAmbientFrame {
+    return self.ambientSamplingEnabled
+        && self.ambientFrameHandler != nil
+        && self.player != nil
+        && self.firstVideoFrameRendered
+        && self.playerVisible
+        && self.appActive
+        && !self.fullscreenController
+        && !self.fullscreenTransition
+        && !self.fullscreenCovered
+        && !self.finished
+        && !self.player.isPictureInPictureActive;
+}
+
+- (void)sampleAmbientFrameForce:(BOOL)force {
+    if (![self canSampleAmbientFrame]) return;
+    if (!force && !self.player.isPlaying) return;
+    NSTimeInterval now = BGMPlayerClock();
+    if (!force && (now - self.lastAmbientSampleAt) < 0.22) return;
+    id<FSVideoRenderingProtocol> renderer = (id<FSVideoRenderingProtocol>)self.player.view;
+    if (![renderer respondsToSelector:@selector(snapshot)]) return;
+    UIImage *frame = [renderer snapshot];
+    if (!frame || !frame.CGImage) return;
+    self.lastAmbientSampleAt = now;
+    self.ambientActive = YES;
+    self.ambientFrameHandler(frame);
+}
+
+- (void)clearAmbientFrame {
+    self.lastAmbientSampleAt = 0;
+    if (self.ambientActive) {
+        self.ambientActive = NO;
+        if (self.ambientFrameHandler) self.ambientFrameHandler(nil);
+    }
+}
+
 - (void)refreshProgress {
     NSTimeInterval duration = self.player.duration;
     NSTimeInterval current = self.player.currentPlaybackTime;
@@ -1711,6 +1763,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
         self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", BGMTimeString(current), seekable ? BGMTimeString(duration) : @"--:--"];
         self.seekSlider.accessibilityValue = self.timeLabel.text;
     }
+    [self sampleAmbientFrameForce:NO];
 }
 
 - (void)togglePlayback {
@@ -1743,6 +1796,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
 
 - (void)clearPlayer {
     [self logPlaybackEvent:@"clearPlayer begin"];
+    [self clearAmbientFrame];
     [self endTemporaryDoubleSpeed];
     [self cancelPlayerPanGesture];
     self.playbackGeneration += 1;
@@ -1961,6 +2015,7 @@ static NSString *BGMTimeString(NSTimeInterval seconds) {
             [self updateOrientationLayout];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [weakSelf updateOrientationLayout];
+                [weakSelf sampleAmbientFrameForce:YES];
             });
         }];
         return;

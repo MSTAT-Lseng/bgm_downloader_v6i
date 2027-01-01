@@ -63,7 +63,8 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
   playback failure), so it follows fullscreen reparenting without resizing the
   episode list.
   The title bar background reaches the host edges; its text respects safe areas and
-  uses a smaller Dynamic Type style (`Footnote`) in portrait than in landscape (`Subheadline`).
+  it is hidden in portrait, appearing only in landscape/fullscreen (using `Subheadline`
+  or `Footnote` if an inline layout is used on compact height).
 - The bridge disables FSPlayer's automatic AVAudioSession management and owns
   interruption, route-loss, visibility, and foreground policy. FSPlayer's
   `autoResumeOnForeground:` is explicitly disabled to avoid competing resume
@@ -110,6 +111,11 @@ Simulator arm64/x86_64 slices and requires iOS 12 or later.
 - Replacing or stopping playback removes per-player observers, invalidates
   timers and callback generations, removes the rendering view, and calls
   `shutdown`. Stop also exits fullscreen, including a pending presentation.
+- Optional ambient sampling (`ambientSamplingEnabled` and `ambientFrameHandler`)
+  captures throttled snapshots (~4 Hz) through `FSVideoRenderingProtocol`'s
+  ARC-managed `snapshot` method only during visible, foreground, inline playback
+  (plus immediate refreshes on first rendered frame, post-seek settle, and
+  fullscreen dismissal), and clears them on finish, fatal error, or player stop.
 
 ## Playback Timing Diagnostics
 

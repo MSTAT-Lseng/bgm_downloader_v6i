@@ -48,13 +48,12 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         let episodes: [SourceEpisode]
     }
 
-    private enum ListSection: Int, CaseIterable {
-        case line
-        case episodes
-    }
-
     private static let selectEpisodeImage: UIImage? = loadBundledImage(named: "player_select_episode")
     private static let loadFailedImage: UIImage? = loadBundledImage(named: "player_load_failed")
+    private static let bottomCanvasColor = UIColor(red: 0.086, green: 0.086, blue: 0.095, alpha: 1.0)
+    private static let episodeCardColor = UIColor(white: 1.0, alpha: 0.065)
+    private static let episodeCardHighlightedColor = UIColor(white: 1.0, alpha: 0.13)
+    private static let listSeparatorColor = UIColor.white.withAlphaComponent(0.08)
 
     private let session: SourceParserSession
     private let item: SourceSearchItem
@@ -72,7 +71,10 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     }()
     private let topBarView = PlaybackNavigationBarView()
     private let playerView = SourceNativePlayerView()
-    private let lineCell = PlaybackLineCell(style: .default, reuseIdentifier: nil)
+    private let bottomContainerView = UIView()
+    private let ambientLightView = PlaybackAmbientLightView()
+    private let ambientProcessor = PlaybackAmbientProcessor()
+    private let episodeHeaderView = PlaybackEpisodeHeader(reuseIdentifier: nil)
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var sections: [EpisodeSection] = []
     // Browsing a different group must not change the catalog paths used by playback and retries.
@@ -139,7 +141,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = Self.bottomCanvasColor
         navigationItem.largeTitleDisplayMode = .never
         topBarView.title = title
         updateTopBarLeftItem()
@@ -147,6 +149,20 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
             topBarView.rightBarButtonItem = downloadBarButton
         }
         configureViews()
+        playerView.onAmbientFrame = { [weak self] frame in
+            guard let self else { return }
+            guard let frame else {
+                self.ambientProcessor.reset()
+                self.topBarView.updateAmbientImage(nil)
+                self.ambientLightView.updateAmbientImage(nil)
+                return
+            }
+            self.ambientProcessor.process(frame: frame) { [weak self] sample in
+                guard let self, !self.hasLeft else { return }
+                self.topBarView.updateAmbientImage(sample.topBarImage)
+                self.ambientLightView.updateAmbientImage(sample.bottomGlowImage)
+            }
+        }
         playerView.onRetry = { [weak self] in self?.retry() }
         playerView.onOpenInBrowser = { [weak self] in self?.openInBrowser() }
         playerView.onFailure = { [weak self] message, errorCode in
@@ -236,19 +252,29 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     }
 
     private func configureViews() {
+        bottomContainerView.overrideUserInterfaceStyle = .dark
+        bottomContainerView.backgroundColor = Self.bottomCanvasColor
+
+        tableView.backgroundColor = .clear
+        tableView.separatorColor = Self.listSeparatorColor
+        tableView.indicatorStyle = .white
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.contentInset.bottom = view.safeAreaInsets.bottom
         tableView.sectionHeaderTopPadding = 0
         tableView.sectionHeaderHeight = UITableView.automaticDimension
-        tableView.estimatedSectionHeaderHeight = 34
+        tableView.estimatedSectionHeaderHeight = 44
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 52
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "PlaybackEpisode")
-        for subview in [topBarView, playerView, tableView] {
+        for subview in [topBarView, playerView, bottomContainerView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
+        }
+        for subview in [ambientLightView, tableView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            bottomContainerView.addSubview(subview)
         }
         // Keep episode controls reachable in short windows without distorting the video itself.
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
@@ -262,10 +288,18 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
             aspect,
-            tableView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomContainerView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
+            bottomContainerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomContainerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomContainerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ambientLightView.topAnchor.constraint(equalTo: bottomContainerView.topAnchor),
+            ambientLightView.leadingAnchor.constraint(equalTo: bottomContainerView.leadingAnchor),
+            ambientLightView.trailingAnchor.constraint(equalTo: bottomContainerView.trailingAnchor),
+            ambientLightView.heightAnchor.constraint(equalToConstant: 180),
+            tableView.topAnchor.constraint(equalTo: bottomContainerView.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: bottomContainerView.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: bottomContainerView.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: bottomContainerView.bottomAnchor),
         ])
         updateTopBarSafeAreaInset()
     }
@@ -275,41 +309,55 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     private func configureLineMenu() {
         guard let firstSection = sections.first else { return }
         displayedSection = 0
+        let hasMultipleLines = sections.count > 1
         let actions = sections.enumerated().map { section, group in
             UIAction(title: group.title, state: section == displayedSection ? .on : .off) { [weak self] action in
                 guard let self, self.displayedSection != section else { return }
+                let oldCount = self.tableView.numberOfRows(inSection: 0)
                 self.displayedSection = section
-                self.lineCell.lineButton.updateTitle(action.title)
-                // Leave the menu's source cell in place until UIKit finishes dismissing it.
-                self.tableView.reloadSections(IndexSet(integer: ListSection.episodes.rawValue), with: .none)
-                self.tableView.setContentOffset(.zero, animated: false)
+                let newCount = self.sections[section].episodes.count
+                self.episodeHeaderView.lineButton.update(
+                    title: action.title,
+                    hasMultipleLines: self.sections.count > 1
+                )
+                // Keep the header view and its menu source button intact while UIKit dismisses the menu.
+                let oldPaths = (0..<oldCount).map { IndexPath(row: $0, section: 0) }
+                let newPaths = (0..<newCount).map { IndexPath(row: $0, section: 0) }
+                UIView.performWithoutAnimation {
+                    self.tableView.performBatchUpdates {
+                        self.tableView.deleteRows(at: oldPaths, with: .none)
+                        self.tableView.insertRows(at: newPaths, with: .none)
+                    }
+                }
+                if self.tableView.contentOffset.y != 0 {
+                    self.tableView.setContentOffset(.zero, animated: false)
+                }
             }
         }
-        lineCell.lineButton.menu = UIMenu(options: .singleSelection, children: actions)
-        lineCell.lineButton.updateTitle(firstSection.title)
+        episodeHeaderView.lineButton.menu = UIMenu(options: .singleSelection, children: actions)
+        episodeHeaderView.lineButton.update(title: firstSection.title, hasMultipleLines: hasMultipleLines)
         tableView.reloadData()
         tableView.setContentOffset(.zero, animated: false)
     }
 
     public func numberOfSections(in tableView: UITableView) -> Int {
-        sections.isEmpty ? 0 : ListSection.allCases.count
+        sections.isEmpty ? 0 : 1
     }
 
     public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        section == ListSection.line.rawValue ? 16 : UITableView.automaticDimension
+        UITableView.automaticDimension
     }
 
     public func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
-        section == ListSection.line.rawValue ? .leastNormalMagnitude : UITableView.automaticDimension
+        UITableView.automaticDimension
     }
 
     public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard section == ListSection.episodes.rawValue else { return nil }
-        return PlaybackEpisodeHeader(reuseIdentifier: nil)
+        sections.isEmpty ? nil : episodeHeaderView
     }
 
     public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == ListSection.line.rawValue ? 1 : sections[displayedSection].episodes.count
+        sections[displayedSection].episodes.count
     }
 
     private func catalogPath(for row: Int) -> IndexPath {
@@ -317,7 +365,6 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     }
 
     public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if indexPath.section == ListSection.line.rawValue { return lineCell }
         let cell = tableView.dequeueReusableCell(withIdentifier: "PlaybackEpisode", for: indexPath)
         let path = catalogPath(for: indexPath.row)
         let title = sections[path.section].episodes[path.row].title
@@ -331,7 +378,15 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         content.textProperties.color = playing || pending ? .tintColor : .label
         content.directionalLayoutMargins.top = 14
         content.directionalLayoutMargins.bottom = 14
+        cell.backgroundColor = .clear
         cell.contentConfiguration = content
+        cell.configurationUpdateHandler = { cell, state in
+            var background = UIBackgroundConfiguration.listGroupedCell()
+            background.backgroundColor = (state.isHighlighted || state.isSelected)
+                ? Self.episodeCardHighlightedColor
+                : Self.episodeCardColor
+            cell.backgroundConfiguration = background
+        }
 
         if pending {
             let spinner = UIActivityIndicatorView(style: .medium)
@@ -357,7 +412,6 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
 
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section == ListSection.episodes.rawValue else { return }
         run(.episode(catalogPath(for: indexPath.row)))
     }
 
@@ -365,7 +419,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         // Update only the displayed group's episode rows, including prefetched rows.
         let rows = Set(paths.compactMap { path -> IndexPath? in
             guard let path, path.section == displayedSection else { return nil }
-            return IndexPath(row: path.row, section: ListSection.episodes.rawValue)
+            return IndexPath(row: path.row, section: 0)
         })
         guard !rows.isEmpty else { return }
         UIView.performWithoutAnimation {
@@ -407,6 +461,9 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         hasLeft = true
         task?.cancel()
         operationID = UUID()
+        ambientProcessor.reset()
+        topBarView.updateAmbientImage(nil)
+        ambientLightView.updateAmbientImage(nil)
         playerView.stop()
     }
 
@@ -636,46 +693,37 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     }
 }
 
-private final class PlaybackLineCell: UITableViewCell {
+private final class PlaybackEpisodeHeader: UITableViewHeaderFooterView {
     let lineButton = PlaybackLineButton()
 
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        selectionStyle = .none
-        isAccessibilityElement = false
-        lineButton.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(lineButton)
-        NSLayoutConstraint.activate([
-            lineButton.topAnchor.constraint(equalTo: contentView.topAnchor),
-            lineButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            lineButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            lineButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}
-
-private final class PlaybackEpisodeHeader: UITableViewHeaderFooterView {
     override init(reuseIdentifier: String?) {
         super.init(reuseIdentifier: reuseIdentifier)
         backgroundConfiguration = .clear()
         isAccessibilityElement = false
+
         let title = UILabel()
         title.text = "选择集数"
         title.font = .preferredFont(forTextStyle: .footnote)
         title.adjustsFontForContentSizeCategory = true
         title.textColor = .secondaryLabel
         title.accessibilityTraits.insert(.header)
-
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        title.setContentCompressionResistancePriority(.required, for: .horizontal)
         title.translatesAutoresizingMaskIntoConstraints = false
+
+        lineButton.translatesAutoresizingMaskIntoConstraints = false
+
         contentView.addSubview(title)
+        contentView.addSubview(lineButton)
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
+            title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
             title.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            title.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
-            title.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            title.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            lineButton.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 12),
+            lineButton.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            lineButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            lineButton.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 6),
+            lineButton.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
         ])
     }
 
@@ -684,77 +732,66 @@ private final class PlaybackEpisodeHeader: UITableViewHeaderFooterView {
 }
 
 private final class PlaybackLineButton: UIButton {
-    private let prompt = UILabel()
     private let value = UILabel()
-    private let labels = UIStackView()
+    private let chevron = UIImageView(image: UIImage(
+        systemName: "chevron.down",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+    ))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = .clear
         showsMenuAsPrimaryAction = true
 
-        prompt.text = "选择线路"
-        prompt.font = .preferredFont(forTextStyle: .headline)
-        prompt.adjustsFontForContentSizeCategory = true
-        prompt.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        prompt.setContentCompressionResistancePriority(.required, for: .horizontal)
         value.font = .preferredFont(forTextStyle: .body)
         value.adjustsFontForContentSizeCategory = true
-        value.textColor = .tintColor
-        value.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        value.numberOfLines = 2
+        value.numberOfLines = 1
         value.lineBreakMode = .byTruncatingMiddle
-        labels.addArrangedSubview(prompt)
-        labels.addArrangedSubview(value)
-        labels.isUserInteractionEnabled = false
-        labels.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(labels)
+        value.textAlignment = .right
+        value.isUserInteractionEnabled = false
+        value.setContentHuggingPriority(.required, for: .horizontal)
+        value.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        value.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(value)
 
-        let chevrons = UIImageView(image: UIImage(
-            systemName: "chevron.up.chevron.down",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        ))
-        chevrons.setContentHuggingPriority(.required, for: .horizontal)
-        chevrons.setContentCompressionResistancePriority(.required, for: .horizontal)
-        chevrons.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(chevrons)
+        chevron.isUserInteractionEnabled = false
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chevron)
+
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
-            labels.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            labels.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            labels.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            chevrons.leadingAnchor.constraint(equalTo: labels.trailingAnchor, constant: 8),
-            chevrons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            chevrons.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            value.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            value.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            value.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            chevron.leadingAnchor.constraint(equalTo: value.trailingAnchor, constant: 5),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chevron.centerYAnchor.constraint(equalTo: value.centerYAnchor),
         ])
-        updateLayout()
-        accessibilityLabel = prompt.text
-        accessibilityHint = "显示可选线路和分组"
+        accessibilityLabel = "选择线路"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func updateTitle(_ title: String) {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+    }
+
+    func update(title: String, hasMultipleLines: Bool) {
+        let color: UIColor = hasMultipleLines ? .tintColor : .white
         value.text = title
+        value.textColor = color
+        chevron.tintColor = color
         accessibilityValue = title
+        accessibilityHint = hasMultipleLines ? "显示可选线路和分组" : "当前仅有一条可用线路"
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     override var isHighlighted: Bool {
-        didSet { backgroundColor = isHighlighted ? .tertiarySystemFill : .clear }
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            updateLayout()
-        }
-    }
-
-    private func updateLayout() {
-        let stacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        labels.axis = stacked ? .vertical : .horizontal
-        labels.spacing = stacked ? 4 : 12
-        value.textAlignment = stacked ? .natural : .right
+        didSet { alpha = isHighlighted ? 0.55 : 1.0 }
     }
 }
 #endif

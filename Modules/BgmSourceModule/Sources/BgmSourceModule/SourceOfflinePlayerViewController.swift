@@ -12,6 +12,9 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         let value: String
     }
 
+    private static let bottomCanvasColor = UIColor(red: 0.086, green: 0.086, blue: 0.095, alpha: 1.0)
+    private static let listSeparatorColor = UIColor.white.withAlphaComponent(0.10)
+
     private let fileURL: URL
     private let seriesTitle: String
     private let episodeTitle: String
@@ -20,6 +23,9 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
 
     private let topBarView = PlaybackNavigationBarView()
     private let playerView = SourceNativePlayerView()
+    private let bottomContainerView = UIView()
+    private let ambientLightView = PlaybackAmbientLightView()
+    private let ambientProcessor = PlaybackAmbientProcessor()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let metadataRows: [MetadataRow]
 
@@ -80,11 +86,25 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = Self.bottomCanvasColor
         navigationItem.largeTitleDisplayMode = .never
         topBarView.title = title
         updateTopBarLeftItem()
         configureViews()
+        playerView.onAmbientFrame = { [weak self] frame in
+            guard let self else { return }
+            guard let frame else {
+                self.ambientProcessor.reset()
+                self.topBarView.updateAmbientImage(nil)
+                self.ambientLightView.updateAmbientImage(nil)
+                return
+            }
+            self.ambientProcessor.process(frame: frame) { [weak self] sample in
+                guard let self else { return }
+                self.topBarView.updateAmbientImage(sample.topBarImage)
+                self.ambientLightView.updateAmbientImage(sample.bottomGlowImage)
+            }
+        }
         playerView.onFailure = { [weak self] message, errorCode in
             guard let self else { return }
             let code = (errorCode?.isEmpty == false ? errorCode : nil) ?? "LOCAL_PLAY_ERROR"
@@ -124,6 +144,7 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         super.viewDidDisappear(animated)
         if isMovingFromParent || navigationController?.isBeingDismissed == true
             || navigationController?.viewControllers.contains(where: { $0 === self }) != true {
+            resetAmbientEffects()
             playerView.stop()
         }
     }
@@ -170,15 +191,25 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
     }
 
     private func configureViews() {
+        bottomContainerView.overrideUserInterfaceStyle = .dark
+        bottomContainerView.backgroundColor = Self.bottomCanvasColor
+
+        tableView.backgroundColor = .clear
+        tableView.separatorColor = Self.listSeparatorColor
+        tableView.indicatorStyle = .white
         tableView.dataSource = self
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 48
         tableView.allowsSelection = false
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "OfflineMetaRow")
 
-        for subview in [topBarView, playerView, tableView] {
+        for subview in [topBarView, playerView, bottomContainerView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
+        }
+        for subview in [ambientLightView, tableView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            bottomContainerView.addSubview(subview)
         }
 
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
@@ -192,12 +223,26 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
             aspect,
-            tableView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomContainerView.topAnchor.constraint(equalTo: playerView.bottomAnchor),
+            bottomContainerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomContainerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomContainerView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ambientLightView.topAnchor.constraint(equalTo: bottomContainerView.topAnchor),
+            ambientLightView.leadingAnchor.constraint(equalTo: bottomContainerView.leadingAnchor),
+            ambientLightView.trailingAnchor.constraint(equalTo: bottomContainerView.trailingAnchor),
+            ambientLightView.heightAnchor.constraint(equalToConstant: 180),
+            tableView.topAnchor.constraint(equalTo: bottomContainerView.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: bottomContainerView.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: bottomContainerView.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: bottomContainerView.bottomAnchor),
         ])
         updateTopBarSafeAreaInset()
+    }
+
+    private func resetAmbientEffects() {
+        ambientProcessor.reset()
+        topBarView.updateAmbientImage(nil)
+        ambientLightView.updateAmbientImage(nil)
     }
 
     private func startPlayback() {
@@ -211,6 +256,7 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
     }
 
     @objc private func handleClose() {
+        resetAmbientEffects()
         playerView.stop()
         dismiss(animated: true)
     }
@@ -241,6 +287,12 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         content.secondaryTextProperties.color = .label
         content.secondaryTextProperties.numberOfLines = 0
         cell.contentConfiguration = content
+        var background = UIBackgroundConfiguration.listGroupedCell()
+        background.backgroundColor = UIColor(red: 0.16, green: 0.16, blue: 0.18, alpha: 0.68)
+        background.visualEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        background.strokeColor = UIColor.white.withAlphaComponent(0.08)
+        background.strokeWidth = 0.5
+        cell.backgroundConfiguration = background
         return cell
     }
 }

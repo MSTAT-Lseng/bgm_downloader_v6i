@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^openInBrowserHandler)(void);
 @property (nonatomic) float longPressPlaybackRate;
 @property (nonatomic) NSTimeInterval doubleTapSeekInterval;
+@property (nonatomic) BOOL ambientSamplingEnabled;
+@property (nonatomic, copy, nullable) void (^ambientFrameHandler)(UIImage * _Nullable frame);
 
 - (void)playURL:(NSURL *)URL
         headers:(NSDictionary<NSString *, NSString *> *)headers
