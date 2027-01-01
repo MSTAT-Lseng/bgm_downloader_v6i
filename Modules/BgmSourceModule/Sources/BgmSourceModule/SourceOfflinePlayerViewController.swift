@@ -18,6 +18,7 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
     private let sourceInfo: String?
     private let fileSizeBytes: Int64?
 
+    private let topBarView = PlaybackNavigationBarView()
     private let playerView = SourceNativePlayerView()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let metadataRows: [MetadataRow]
@@ -67,6 +68,13 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         fatalError("init(coder:) has not been implemented")
     }
 
+    public override var title: String? {
+        didSet {
+            topBarView.title = title
+        }
+    }
+
+    public override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     public override var shouldAutorotate: Bool { false }
     public override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
@@ -74,13 +82,8 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .never
-        if navigationController?.viewControllers.first === self {
-            navigationItem.leftBarButtonItem = UIBarButtonItem(
-                barButtonSystemItem: .close,
-                target: self,
-                action: #selector(handleClose)
-            )
-        }
+        topBarView.title = title
+        updateTopBarLeftItem()
         configureViews()
         playerView.onFailure = { [weak self] message, errorCode in
             guard let self else { return }
@@ -96,12 +99,25 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: animated)
+        updateTopBarLeftItem()
+        updateTopBarSafeAreaInset()
+        setNeedsStatusBarAppearanceUpdate()
+        navigationController?.setNeedsStatusBarAppearanceUpdate()
+        navigationController?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
         playerView.setVisible(true)
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         playerView.setVisible(false)
+        if let navigationController,
+           let top = navigationController.topViewController,
+           top !== self,
+           !(top is SourcePlaybackViewController),
+           !(top is SourceOfflinePlayerViewController) {
+            navigationController.setNavigationBarHidden(false, animated: animated)
+        }
     }
 
     public override func viewDidDisappear(_ animated: Bool) {
@@ -112,6 +128,47 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         }
     }
 
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        guard isViewLoaded else { return }
+        updateTopBarSafeAreaInset()
+    }
+
+    public override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateTopBarSafeAreaInset()
+    }
+
+    private func updateTopBarLeftItem() {
+        let isRoot = navigationController == nil || navigationController?.viewControllers.first === self
+        if isRoot {
+            topBarView.leftBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close,
+                target: self,
+                action: #selector(handleClose)
+            )
+        } else {
+            topBarView.leftBarButtonItem = PlaybackNavigationBarView.makeBackBarButtonItem(
+                target: self,
+                action: #selector(handleBackTapped)
+            )
+        }
+    }
+
+    private func updateTopBarSafeAreaInset() {
+        let topInset: CGFloat
+        if let window = view.window, navigationController?.isNavigationBarHidden == false {
+            topInset = window.safeAreaInsets.top
+        } else {
+            topInset = view.safeAreaInsets.top
+        }
+        topBarView.updateTopSafeAreaInset(topInset)
+    }
+
+    @objc private func handleBackTapped() {
+        navigationController?.popViewController(animated: true)
+    }
+
     private func configureViews() {
         tableView.dataSource = self
         tableView.rowHeight = UITableView.automaticDimension
@@ -119,7 +176,7 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         tableView.allowsSelection = false
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "OfflineMetaRow")
 
-        for subview in [playerView, tableView] {
+        for subview in [topBarView, playerView, tableView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -127,7 +184,10 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
         aspect.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            playerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBarView.topAnchor.constraint(equalTo: view.topAnchor),
+            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            playerView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
             playerView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
@@ -137,6 +197,7 @@ public final class SourceOfflinePlayerViewController: UIViewController, UITableV
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        updateTopBarSafeAreaInset()
     }
 
     private func startPlayback() {

@@ -70,6 +70,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         button.isEnabled = false
         return button
     }()
+    private let topBarView = PlaybackNavigationBarView()
     private let playerView = SourceNativePlayerView()
     private let lineCell = PlaybackLineCell(style: .default, reuseIdentifier: nil)
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -126,6 +127,13 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         task?.cancel()
     }
 
+    public override var title: String? {
+        didSet {
+            topBarView.title = title
+        }
+    }
+
+    public override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     public override var shouldAutorotate: Bool { false }
     public override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
 
@@ -133,13 +141,10 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .never
-        if navigationController?.viewControllers.first === self {
-            navigationItem.leftBarButtonItem = UIBarButtonItem(
-                barButtonSystemItem: .close, target: self, action: #selector(close)
-            )
-        }
+        topBarView.title = title
+        updateTopBarLeftItem()
         if onRequestDownload != nil {
-            navigationItem.rightBarButtonItem = downloadBarButton
+            topBarView.rightBarButtonItem = downloadBarButton
         }
         configureViews()
         playerView.onRetry = { [weak self] in self?.retry() }
@@ -161,6 +166,12 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        navigationController?.setNavigationBarHidden(true, animated: animated)
+        updateTopBarLeftItem()
+        updateTopBarSafeAreaInset()
+        setNeedsStatusBarAppearanceUpdate()
+        navigationController?.setNeedsStatusBarAppearanceUpdate()
+        navigationController?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
         hasLeft = false
         playerView.setVisible(true)
     }
@@ -168,6 +179,13 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         playerView.setVisible(false)
+        if let navigationController,
+           let top = navigationController.topViewController,
+           top !== self,
+           !(top is SourcePlaybackViewController),
+           !(top is SourceOfflinePlayerViewController) {
+            navigationController.setNavigationBarHidden(false, animated: animated)
+        }
     }
 
     public override func viewDidDisappear(_ animated: Bool) {
@@ -182,6 +200,39 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         super.viewSafeAreaInsetsDidChange()
         guard isViewLoaded else { return }
         tableView.contentInset.bottom = view.safeAreaInsets.bottom
+        updateTopBarSafeAreaInset()
+    }
+
+    public override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateTopBarSafeAreaInset()
+    }
+
+    private func updateTopBarLeftItem() {
+        let isRoot = navigationController == nil || navigationController?.viewControllers.first === self
+        if isRoot {
+            topBarView.leftBarButtonItem = UIBarButtonItem(
+                barButtonSystemItem: .close, target: self, action: #selector(close)
+            )
+        } else {
+            topBarView.leftBarButtonItem = PlaybackNavigationBarView.makeBackBarButtonItem(
+                target: self, action: #selector(handleBackTapped)
+            )
+        }
+    }
+
+    private func updateTopBarSafeAreaInset() {
+        let topInset: CGFloat
+        if let window = view.window, navigationController?.isNavigationBarHidden == false {
+            topInset = window.safeAreaInsets.top
+        } else {
+            topInset = view.safeAreaInsets.top
+        }
+        topBarView.updateTopSafeAreaInset(topInset)
+    }
+
+    @objc private func handleBackTapped() {
+        navigationController?.popViewController(animated: true)
     }
 
     private func configureViews() {
@@ -195,7 +246,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "PlaybackEpisode")
-        for subview in [playerView, tableView] {
+        for subview in [topBarView, playerView, tableView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -203,7 +254,10 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
         let aspect = playerView.heightAnchor.constraint(equalTo: playerView.widthAnchor, multiplier: 9.0 / 16.0)
         aspect.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            playerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBarView.topAnchor.constraint(equalTo: view.topAnchor),
+            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            playerView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
             playerView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             playerView.heightAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.heightAnchor, multiplier: 0.45),
@@ -213,6 +267,7 @@ public final class SourcePlaybackViewController: UIViewController, UITableViewDa
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+        updateTopBarSafeAreaInset()
     }
 
     // MARK: - Line and episode selection

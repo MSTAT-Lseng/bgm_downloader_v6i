@@ -686,9 +686,10 @@ final class MainTabBarController: UITabBarController {
     }
 }
 
-/// Ensures the status bar follows the active screen and non-detail screens retain
-/// the default navigation bar tint after popping from a dark `SubjectDetailViewController`.
-private final class AdaptiveNavigationController: UINavigationController, UINavigationControllerDelegate {
+/// Ensures the status bar follows the active screen, hides the shared navigation bar for
+/// playback screens that own an isolated dark bar, and keeps non-detail screens using the
+/// default navigation bar tint after popping from a dark `SubjectDetailViewController`.
+private final class AdaptiveNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     override var childForStatusBarStyle: UIViewController? {
         nil
     }
@@ -702,6 +703,16 @@ private final class AdaptiveNavigationController: UINavigationController, UINavi
         }
         let style = view.window?.traitCollection.userInterfaceStyle ?? traitCollection.userInterfaceStyle
         return style == .dark ? .lightContent : .darkContent
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === interactivePopGestureRecognizer else { return true }
+        return viewControllers.count > 1 && transitionCoordinator == nil
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -723,26 +734,49 @@ private final class AdaptiveNavigationController: UINavigationController, UINavi
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func usesIsolatedNavigationBar(_ viewController: UIViewController?) -> Bool {
+        viewController is SourcePlaybackViewController || viewController is SourceOfflinePlayerViewController
+    }
+
     func navigationController(
         _ navigationController: UINavigationController,
         willShow viewController: UIViewController,
         animated: Bool
     ) {
-        guard !(viewController is SubjectDetailViewController) else { return }
+        let hidesSharedBar = usesIsolatedNavigationBar(viewController)
+        if navigationController.isNavigationBarHidden != hidesSharedBar {
+            navigationController.setNavigationBarHidden(hidesSharedBar, animated: animated)
+        }
+        let shouldResetTint = !(viewController is SubjectDetailViewController)
         if let coordinator = transitionCoordinator {
             coordinator.animate(alongsideTransition: { [weak self] context in
                 guard !context.isInteractive else { return }
-                self?.navigationBar.tintColor = nil
+                if shouldResetTint {
+                    self?.navigationBar.tintColor = nil
+                }
                 self?.setNeedsStatusBarAppearanceUpdate()
                 self?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
             }, completion: { [weak self] context in
-                guard !context.isCancelled else { return }
-                self?.navigationBar.tintColor = nil
-                self?.setNeedsStatusBarAppearanceUpdate()
-                self?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+                guard let self else { return }
+                if context.isCancelled {
+                    let currentHidesBar = self.usesIsolatedNavigationBar(self.topViewController)
+                    if self.isNavigationBarHidden != currentHidesBar {
+                        self.setNavigationBarHidden(currentHidesBar, animated: false)
+                    }
+                    self.setNeedsStatusBarAppearanceUpdate()
+                    self.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+                    return
+                }
+                if shouldResetTint {
+                    self.navigationBar.tintColor = nil
+                }
+                self.setNeedsStatusBarAppearanceUpdate()
+                self.tabBarController?.setNeedsStatusBarAppearanceUpdate()
             })
         } else {
-            navigationBar.tintColor = nil
+            if shouldResetTint {
+                navigationBar.tintColor = nil
+            }
             setNeedsStatusBarAppearanceUpdate()
             tabBarController?.setNeedsStatusBarAppearanceUpdate()
         }
@@ -753,8 +787,13 @@ private final class AdaptiveNavigationController: UINavigationController, UINavi
         didShow viewController: UIViewController,
         animated: Bool
     ) {
-        guard !(viewController is SubjectDetailViewController) else { return }
-        navigationBar.tintColor = nil
+        let hidesSharedBar = usesIsolatedNavigationBar(viewController)
+        if navigationController.isNavigationBarHidden != hidesSharedBar {
+            navigationController.setNavigationBarHidden(hidesSharedBar, animated: false)
+        }
+        if !(viewController is SubjectDetailViewController) {
+            navigationBar.tintColor = nil
+        }
         setNeedsStatusBarAppearanceUpdate()
         tabBarController?.setNeedsStatusBarAppearanceUpdate()
     }
