@@ -46,8 +46,8 @@ final class PlaybackNavigationBarView: UIView, UINavigationBarDelegate {
         blurEffectView.translatesAutoresizingMaskIntoConstraints = false
 
         darkScrimLayer.colors = [
-            UIColor.black.withAlphaComponent(0.96).cgColor,
-            UIColor.black.withAlphaComponent(0.94).cgColor,
+            UIColor.black.withAlphaComponent(0.84).cgColor,
+            UIColor.black.withAlphaComponent(0.76).cgColor,
         ]
         darkScrimLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
         darkScrimLayer.endPoint = CGPoint(x: 0.5, y: 1.0)

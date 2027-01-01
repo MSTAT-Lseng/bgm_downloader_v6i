@@ -578,6 +578,11 @@ private final class EpisodeGridButton: UIControl {
         updateColors()
     }
 
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateColors()
+    }
+
     private func updateColors() {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let normalTintAlpha: CGFloat = isDark ? 0.24 : 0.16
@@ -586,10 +591,10 @@ private final class EpisodeGridButton: UIControl {
 
         switch airStatus {
         case .aired:
-            let blue = UIColor.systemBlue.resolvedColor(with: traitCollection)
-            backgroundColor = blue.withAlphaComponent(isHighlighted ? highlightedTintAlpha : normalTintAlpha)
-            layer.borderColor = blue.withAlphaComponent(borderTintAlpha).cgColor
-            numberLabel.textColor = .systemBlue
+            let accent = (tintColor ?? UIColor.tintColor).resolvedColor(with: traitCollection)
+            backgroundColor = accent.withAlphaComponent(isHighlighted ? highlightedTintAlpha : normalTintAlpha)
+            layer.borderColor = accent.withAlphaComponent(borderTintAlpha).cgColor
+            numberLabel.textColor = accent
 
         case .airingToday:
             let green = UIColor.systemGreen.resolvedColor(with: traitCollection)

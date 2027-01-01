@@ -659,8 +659,14 @@ final class MainTabBarController: UITabBarController {
 
         let sheetNavigation = UINavigationController(rootViewController: sheetVC)
         sheetNavigation.modalPresentationStyle = .pageSheet
+        sheetNavigation.overrideUserInterfaceStyle = .dark
         sheetNavigation.view.backgroundColor = .systemGroupedBackground
         if let sheet = sheetNavigation.sheetPresentationController {
+            if #available(iOS 17.0, *) {
+                sheet.traitOverrides.userInterfaceStyle = .dark
+            } else {
+                sheet.overrideTraitCollection = UITraitCollection(userInterfaceStyle: .dark)
+            }
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
             if #available(iOS 26.1, *) {

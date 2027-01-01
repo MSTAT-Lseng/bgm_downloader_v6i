@@ -715,14 +715,20 @@ private final class PlaybackEpisodeHeader: UITableViewHeaderFooterView {
 
         contentView.addSubview(title)
         contentView.addSubview(lineButton)
+        let titleTop = title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 22)
+        titleTop.priority = .defaultHigh
+        let titleBottom = title.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10)
+        titleBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            title.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
+            titleTop,
+            titleBottom,
+            title.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 22),
             title.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            title.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -10),
+            title.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -10),
             lineButton.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 12),
             lineButton.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             lineButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            lineButton.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 6),
+            lineButton.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 14),
             lineButton.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
         ])
     }
@@ -761,10 +767,10 @@ private final class PlaybackLineButton: UIButton {
         addSubview(chevron)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             value.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            value.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            value.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            value.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            value.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
             chevron.leadingAnchor.constraint(equalTo: value.trailingAnchor, constant: 5),
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor),
             chevron.centerYAnchor.constraint(equalTo: value.centerYAnchor),
