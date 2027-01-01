@@ -73,7 +73,11 @@ public final class FavoriteEditorViewController: UIViewController {
 
     private let commentContainerView: UIView = {
         let container = UIView()
-        container.backgroundColor = .secondarySystemBackground
+        if #available(iOS 26.0, *) {
+            container.backgroundColor = .tertiarySystemFill
+        } else {
+            container.backgroundColor = .secondarySystemBackground
+        }
         container.layer.cornerRadius = 10
         container.layer.cornerCurve = .continuous
         container.layer.borderWidth = 1.0 / UIScreen.main.scale
@@ -167,7 +171,12 @@ public final class FavoriteEditorViewController: UIViewController {
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+            scrollView.backgroundColor = .clear
+        } else {
+            view.backgroundColor = .systemBackground
+        }
         configureNavigationBar()
         setupViews()
         populateInitialValues()
@@ -186,6 +195,15 @@ public final class FavoriteEditorViewController: UIViewController {
 
     private func configureNavigationBar() {
         title = existingEntry == nil ? "收藏番剧" : "编辑收藏"
+        if #available(iOS 26.0, *) {
+            let transparentAppearance = UINavigationBarAppearance()
+            transparentAppearance.configureWithTransparentBackground()
+            let standardAppearance = UINavigationBarAppearance()
+            standardAppearance.configureWithDefaultBackground()
+            navigationItem.scrollEdgeAppearance = transparentAppearance
+            navigationItem.standardAppearance = standardAppearance
+            navigationItem.compactAppearance = standardAppearance
+        }
         navigationItem.leftBarButtonItem = cancelBarButtonItem
         navigationItem.rightBarButtonItem = saveBarButtonItem
     }

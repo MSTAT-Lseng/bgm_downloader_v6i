@@ -313,69 +313,46 @@ enum SubjectCoverColorAnalyzer {
         return color
     }
 
-    private static func chooseHighContrastForeground(
-        for background: SubjectRGBAColor
-    ) -> (color: SubjectRGBAColor, contrast: Double) {
-        let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        let darkInk = SubjectRGBAColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
-        let whiteContrast = contrastRatio(white, background)
-        let darkContrast = contrastRatio(darkInk, background)
-        if whiteContrast >= darkContrast {
-            return (color: white, contrast: whiteContrast)
-        }
-        return (color: darkInk, contrast: darkContrast)
-    }
-
     private static func makeDarkButtonColors(
         hue: Double,
         saturation: Double,
         isAchromatic: Bool,
         pageBackground: SubjectRGBAColor
     ) -> (background: SubjectRGBAColor, foreground: SubjectRGBAColor) {
+        let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
         if isAchromatic {
-            let bg = SubjectRGBAColor(red: 0.92, green: 0.92, blue: 0.95, alpha: 1.0)
-            let fg = SubjectRGBAColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
-            return (background: bg, foreground: fg)
+            let bg = SubjectRGBAColor(red: 0.36, green: 0.38, blue: 0.42, alpha: 1.0)
+            return (background: bg, foreground: white)
         }
 
-        let buttonS = min(max(saturation * 0.80, 0.45), 0.78)
-        var buttonV = 0.62
+        let buttonS = min(max(saturation * 0.78, 0.45), 0.76)
+        var buttonV = 0.56
         var background: SubjectRGBAColor = {
             let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
             return SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
         }()
 
-        while contrastRatio(background, pageBackground) < 2.4, buttonV < 0.90 {
-            buttonV = min(buttonV + 0.04, 0.90)
+        while contrastRatio(background, pageBackground) < 2.2, buttonV < 0.85 {
+            buttonV = min(buttonV + 0.04, 0.85)
             let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
             background = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
         }
 
-        var choice = chooseHighContrastForeground(for: background)
         var iterations = 0
-        while choice.contrast < 5.2, iterations < 16 {
-            let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-            if choice.color == white, buttonV > 0.20 {
-                let candidateV = max(buttonV - 0.04, 0.20)
-                let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: candidateV)
-                let candidate = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
-                if contrastRatio(candidate, pageBackground) >= 2.2 {
-                    buttonV = candidateV
-                    background = candidate
-                } else {
-                    buttonV = min(buttonV + 0.04, 0.94)
-                    let (br, bg, bb) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
-                    background = SubjectRGBAColor(red: br, green: bg, blue: bb, alpha: 1.0)
-                }
-            } else {
-                buttonV = min(buttonV + 0.04, 0.94)
-                let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
-                background = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+        while relativeLuminance(background) > 0.23, iterations < 20 {
+            let candidate = SubjectRGBAColor(
+                red: background.red * 0.92,
+                green: background.green * 0.92,
+                blue: background.blue * 0.92,
+                alpha: 1.0
+            )
+            if contrastRatio(candidate, pageBackground) < 2.0 {
+                break
             }
-            choice = chooseHighContrastForeground(for: background)
+            background = candidate
             iterations += 1
         }
-        return (background: background, foreground: choice.color)
+        return (background: background, foreground: white)
     }
 
     private static func makeLightButtonColors(

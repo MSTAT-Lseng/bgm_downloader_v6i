@@ -37,6 +37,10 @@ final class MainTabBarController: UITabBarController {
         }
     )
 
+    override var childForStatusBarStyle: UIViewController? {
+        selectedViewController
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         downloadManager.setStreamResolver(makeDownloadStreamResolver())
@@ -352,11 +356,7 @@ final class MainTabBarController: UITabBarController {
                 watchController.onOpenWebView = { browser in
                     dismissSheetAndPush(browser)
                 }
-                sheetNavigation.modalPresentationStyle = .pageSheet
-                if let sheet = sheetNavigation.sheetPresentationController {
-                    sheet.detents = [.medium(), .large()]
-                    sheet.prefersGrabberVisible = true
-                }
+                self.configureAdaptiveGlassSheet(sheetNavigation, expandedBackgroundColor: .systemGroupedBackground)
                 detailVC.present(sheetNavigation, animated: true)
             }
         )
@@ -422,12 +422,29 @@ final class MainTabBarController: UITabBarController {
             )
 
             let sheetNavigation = UINavigationController(rootViewController: editor)
-            sheetNavigation.modalPresentationStyle = .pageSheet
-            if let sheet = sheetNavigation.sheetPresentationController {
-                sheet.detents = [.medium(), .large()]
-                sheet.prefersGrabberVisible = true
-            }
+            self.configureAdaptiveGlassSheet(sheetNavigation, expandedBackgroundColor: .systemBackground)
             detailViewController.present(sheetNavigation, animated: true)
+        }
+    }
+
+    private func configureAdaptiveGlassSheet(
+        _ sheetNavigation: UINavigationController,
+        expandedBackgroundColor: UIColor
+    ) {
+        sheetNavigation.modalPresentationStyle = .pageSheet
+        if #available(iOS 26.0, *) {
+            sheetNavigation.view.backgroundColor = .clear
+        }
+        if let sheet = sheetNavigation.sheetPresentationController {
+            let mediumDetent = UISheetPresentationController.Detent.medium()
+            let largeDetent = UISheetPresentationController.Detent.large()
+            if #available(iOS 26.1, *) {
+                mediumDetent.backgroundEffect = nil
+                largeDetent.backgroundEffect = UIColorEffect(color: expandedBackgroundColor)
+            }
+            sheet.detents = [mediumDetent, largeDetent]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
         }
     }
 
@@ -659,12 +676,86 @@ final class MainTabBarController: UITabBarController {
         title: String,
         icon: String
     ) -> UINavigationController {
-        let navigation = UINavigationController(rootViewController: rootViewController)
+        let navigation = AdaptiveNavigationController(rootViewController: rootViewController)
         navigation.tabBarItem = UITabBarItem(
             title: title,
             image: UIImage(systemName: icon),
             selectedImage: UIImage(systemName: icon)
         )
         return navigation
+    }
+}
+
+/// Ensures the status bar follows the active screen and non-detail screens retain
+/// the default navigation bar tint after popping from a dark `SubjectDetailViewController`.
+private final class AdaptiveNavigationController: UINavigationController, UINavigationControllerDelegate {
+    override var childForStatusBarStyle: UIViewController? {
+        nil
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        if let top = topViewController {
+            let preferred = top.preferredStatusBarStyle
+            if preferred != .default {
+                return preferred
+            }
+        }
+        let style = view.window?.traitCollection.userInterfaceStyle ?? traitCollection.userInterfaceStyle
+        return style == .dark ? .lightContent : .darkContent
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else {
+            return
+        }
+        setNeedsStatusBarAppearanceUpdate()
+        tabBarController?.setNeedsStatusBarAppearanceUpdate()
+    }
+
+    override init(rootViewController: UIViewController) {
+        super.init(rootViewController: rootViewController)
+        delegate = self
+    }
+
+    @available(*, unavailable)
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        willShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        guard !(viewController is SubjectDetailViewController) else { return }
+        if let coordinator = transitionCoordinator {
+            coordinator.animate(alongsideTransition: { [weak self] context in
+                guard !context.isInteractive else { return }
+                self?.navigationBar.tintColor = nil
+                self?.setNeedsStatusBarAppearanceUpdate()
+                self?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+            }, completion: { [weak self] context in
+                guard !context.isCancelled else { return }
+                self?.navigationBar.tintColor = nil
+                self?.setNeedsStatusBarAppearanceUpdate()
+                self?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+            })
+        } else {
+            navigationBar.tintColor = nil
+            setNeedsStatusBarAppearanceUpdate()
+            tabBarController?.setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        didShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        guard !(viewController is SubjectDetailViewController) else { return }
+        navigationBar.tintColor = nil
+        setNeedsStatusBarAppearanceUpdate()
+        tabBarController?.setNeedsStatusBarAppearanceUpdate()
     }
 }

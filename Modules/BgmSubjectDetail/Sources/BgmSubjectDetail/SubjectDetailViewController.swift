@@ -153,7 +153,10 @@ public final class SubjectDetailViewController: UIViewController {
     private var episodesNextOffset = 0
     private var hasMoreEpisodes = false
     private var isLoadingMoreEpisodes = false
-    private var savedNavigationBarUserInterfaceStyle: UIUserInterfaceStyle?
+    private var savedNavigationBarTintColor: UIColor?
+    private var hasSavedNavigationBarTintColor = false
+    private weak var styledNavigationController: UINavigationController?
+    private var isViewVisible = false
 
     private var heroTopConstraint: NSLayoutConstraint?
     private var placeholderAreaTopConstraint: NSLayoutConstraint?
@@ -556,46 +559,135 @@ public final class SubjectDetailViewController: UIViewController {
         BgmSubjectDetail.logger.v("SubjectDetailViewController loaded for subject \(subjectID)")
     }
 
+    public override var preferredStatusBarStyle: UIStatusBarStyle {
+        currentThemePalette?.locksToDarkMode == true ? .lightContent : .default
+    }
+
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if let navBar = navigationController?.navigationBar {
-            if savedNavigationBarUserInterfaceStyle == nil {
-                savedNavigationBarUserInterfaceStyle = navBar.overrideUserInterfaceStyle
-            }
-            navBar.overrideUserInterfaceStyle = currentThemePalette?.preferredUserInterfaceStyle ?? .unspecified
-        }
+        isViewVisible = true
+        applyNavigationBarTintAndStatusBar()
+        updateNavigationTitleForScrollOffset()
         refreshFavoriteState()
     }
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        let savedStyle = savedNavigationBarUserInterfaceStyle ?? .unspecified
-        let detailStyle = currentThemePalette?.preferredUserInterfaceStyle ?? .unspecified
+        isViewVisible = false
+        let isPopping = isMovingFromParent
+        let navController = navigationController ?? styledNavigationController
+        let savedTint = hasSavedNavigationBarTintColor ? savedNavigationBarTintColor : nil
+        let detailTint: UIColor? = currentThemePalette?.locksToDarkMode == true ? .white : savedTint
 
         if let coordinator = transitionCoordinator {
-            coordinator.notifyWhenInteractionChanges { [weak self] context in
-                guard let self, let navBar = self.navigationController?.navigationBar else { return }
+            coordinator.notifyWhenInteractionChanges { [weak self, weak navController] context in
                 if context.isCancelled {
-                    navBar.overrideUserInterfaceStyle = self.currentThemePalette?.preferredUserInterfaceStyle ?? detailStyle
+                    self?.isViewVisible = true
+                    self?.updateNavigationTitleForScrollOffset()
+                    navController?.navigationBar.tintColor = detailTint
+                    navController?.setNeedsStatusBarAppearanceUpdate()
+                    navController?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
                 } else {
-                    navBar.overrideUserInterfaceStyle = savedStyle
+                    if isPopping {
+                        self?.navigationItem.title = nil
+                    }
+                    Self.restoreNavigationBarTint(savedTint, on: navController)
                 }
             }
-            coordinator.animate(alongsideTransition: { [weak self] context in
-                guard !context.isInteractive, let navBar = self?.navigationController?.navigationBar else { return }
-                navBar.overrideUserInterfaceStyle = savedStyle
-            }, completion: { [weak self] context in
-                guard let self, let navBar = self.navigationController?.navigationBar else { return }
+            coordinator.animate(alongsideTransition: { [weak self, weak navController] context in
+                guard !context.isInteractive else { return }
+                if isPopping {
+                    self?.navigationItem.title = nil
+                }
+                Self.restoreNavigationBarTint(savedTint, on: navController)
+            }, completion: { [weak self, weak navController] context in
                 if context.isCancelled {
-                    navBar.overrideUserInterfaceStyle = self.currentThemePalette?.preferredUserInterfaceStyle ?? detailStyle
+                    self?.isViewVisible = true
+                    self?.updateNavigationTitleForScrollOffset()
+                    navController?.navigationBar.tintColor = detailTint
+                    navController?.setNeedsStatusBarAppearanceUpdate()
+                    navController?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
                 } else {
-                    navBar.overrideUserInterfaceStyle = savedStyle
-                    self.savedNavigationBarUserInterfaceStyle = nil
+                    Self.restoreNavigationBarTint(savedTint, on: navController)
+                    self?.hasSavedNavigationBarTintColor = false
+                    self?.savedNavigationBarTintColor = nil
+                    self?.styledNavigationController = nil
                 }
             })
         } else {
-            navigationController?.navigationBar.overrideUserInterfaceStyle = savedStyle
-            savedNavigationBarUserInterfaceStyle = nil
+            if isPopping {
+                navigationItem.title = nil
+            }
+            Self.restoreNavigationBarTint(savedTint, on: navController)
+            hasSavedNavigationBarTintColor = false
+            savedNavigationBarTintColor = nil
+            styledNavigationController = nil
+        }
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard !isViewVisible, hasSavedNavigationBarTintColor else { return }
+        Self.restoreNavigationBarTint(
+            savedNavigationBarTintColor,
+            on: navigationController ?? styledNavigationController
+        )
+        hasSavedNavigationBarTintColor = false
+        savedNavigationBarTintColor = nil
+        styledNavigationController = nil
+    }
+
+    private func applyNavigationBarTintAndStatusBar() {
+        setNeedsStatusBarAppearanceUpdate()
+        navigationController?.setNeedsStatusBarAppearanceUpdate()
+        navigationController?.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+
+        guard isViewVisible,
+              let navController = navigationController,
+              navController.topViewController === self
+        else {
+            return
+        }
+        if !hasSavedNavigationBarTintColor {
+            savedNavigationBarTintColor = navController.navigationBar.tintColor
+            hasSavedNavigationBarTintColor = true
+            styledNavigationController = navController
+        }
+        navController.navigationBar.tintColor = currentThemePalette?.locksToDarkMode == true
+            ? .white
+            : savedNavigationBarTintColor
+    }
+
+    private static func restoreNavigationBarTint(
+        _ tintColor: UIColor?,
+        on navController: UINavigationController?
+    ) {
+        guard let navController else { return }
+        navController.navigationBar.tintColor = tintColor
+        navController.setNeedsStatusBarAppearanceUpdate()
+        navController.tabBarController?.setNeedsStatusBarAppearanceUpdate()
+    }
+
+    public override func present(
+        _ viewControllerToPresent: UIViewController,
+        animated flag: Bool,
+        completion: (() -> Void)? = nil
+    ) {
+        applyDarkSheetStyleIfNeeded(to: viewControllerToPresent)
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    private func applyDarkSheetStyleIfNeeded(to viewController: UIViewController) {
+        guard currentThemePalette?.locksToDarkMode == true,
+              let sheet = viewController.sheetPresentationController
+        else {
+            return
+        }
+        viewController.overrideUserInterfaceStyle = .dark
+        if #available(iOS 17.0, *) {
+            sheet.traitOverrides.userInterfaceStyle = .dark
+        } else {
+            sheet.overrideTraitCollection = UITraitCollection(userInterfaceStyle: .dark)
         }
     }
 
@@ -661,19 +753,28 @@ public final class SubjectDetailViewController: UIViewController {
         transparentAppearance.titleTextAttributes = [.foregroundColor: primaryText]
 
         let standardAppearance = UINavigationBarAppearance()
-        standardAppearance.configureWithDefaultBackground()
-        standardAppearance.titleTextAttributes = [.foregroundColor: primaryText]
-        if let palette = currentThemePalette {
-            standardAppearance.backgroundEffect = UIBlurEffect(
-                style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight
-            )
-            standardAppearance.backgroundColor = palette.backgroundColor.resolvedColor(with: traitCollection)
-                .withAlphaComponent(0.72)
+        if #available(iOS 26.0, *) {
+            // Keep the bar background transparent on iOS 26+ without overriding
+            // `UINavigationBar`/`UIBarAppearance` interface styles, preventing the shared
+            // bar from latching dark after popping from a scrolled state.
+            standardAppearance.configureWithTransparentBackground()
+            standardAppearance.titleTextAttributes = [.foregroundColor: primaryText]
+        } else {
+            standardAppearance.configureWithDefaultBackground()
+            standardAppearance.titleTextAttributes = [.foregroundColor: primaryText]
+            if let palette = currentThemePalette {
+                standardAppearance.backgroundEffect = UIBlurEffect(
+                    style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight
+                )
+                standardAppearance.backgroundColor = palette.backgroundColor.resolvedColor(with: traitCollection)
+                    .withAlphaComponent(0.72)
+            }
         }
 
         navigationItem.scrollEdgeAppearance = transparentAppearance
         navigationItem.standardAppearance = standardAppearance
         navigationItem.compactAppearance = standardAppearance
+        navigationItem.rightBarButtonItem?.tintColor = currentThemePalette?.locksToDarkMode == true ? .white : nil
     }
 
     private func setupViews() {
@@ -1451,8 +1552,9 @@ public final class SubjectDetailViewController: UIViewController {
 
         let userInterfaceStyle = palette?.preferredUserInterfaceStyle ?? .unspecified
         overrideUserInterfaceStyle = userInterfaceStyle
-        if navigationController?.topViewController === self {
-            navigationController?.navigationBar.overrideUserInterfaceStyle = userInterfaceStyle
+        applyNavigationBarTintAndStatusBar()
+        if let presented = presentedViewController {
+            applyDarkSheetStyleIfNeeded(to: presented)
         }
 
         let background = palette?.backgroundColor ?? .systemBackground
@@ -1546,7 +1648,6 @@ public final class SubjectDetailViewController: UIViewController {
 
     private func makeWatchButtonConfiguration() -> UIButton.Configuration {
         let background = currentThemePalette?.watchButtonBackgroundColor ?? .tintColor
-        let foreground = currentThemePalette?.watchButtonForegroundColor ?? .white
 
         var config: UIButton.Configuration
         if #available(iOS 26.0, *) {
@@ -1555,19 +1656,26 @@ public final class SubjectDetailViewController: UIViewController {
             config = .filled()
         }
         config.baseBackgroundColor = background
-        config.baseForegroundColor = foreground
+        config.baseForegroundColor = .white
         config.cornerStyle = .capsule
         config.image = UIImage(
             systemName: "play.fill",
             withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        )
+        )?.withTintColor(.white, renderingMode: .alwaysOriginal)
+        config.imageColorTransformer = UIConfigurationColorTransformer { _ in .white }
         config.imagePadding = 7
         config.titleLineBreakMode = .byTruncatingTail
         config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
 
         var titleAttributes = AttributeContainer()
         titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        titleAttributes.foregroundColor = UIColor.white
         config.attributedTitle = AttributedString("开始观看", attributes: titleAttributes)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.foregroundColor = UIColor.white
+            return outgoing
+        }
         return config
     }
 

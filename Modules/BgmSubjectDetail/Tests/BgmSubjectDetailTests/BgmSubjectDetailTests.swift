@@ -319,9 +319,13 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
             4.5
         )
+        XCTAssertEqual(
+            palette.darkButtonForeground,
+            SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonForeground, palette.darkButtonBackground),
-            4.5
+            3.7
         )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonBackground, palette.darkBackground),
@@ -351,9 +355,13 @@ final class BgmSubjectDetailTests: XCTestCase {
                 SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
                 4.5
             )
+            XCTAssertEqual(
+                palette.darkButtonForeground,
+                SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            )
             XCTAssertGreaterThanOrEqual(
                 SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonForeground, palette.darkButtonBackground),
-                4.5
+                3.7
             )
             XCTAssertGreaterThanOrEqual(
                 SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonBackground, palette.darkBackground),
@@ -423,9 +431,13 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkAccent, lightPalette.darkBackground),
             4.5
         )
+        XCTAssertEqual(
+            lightPalette.darkButtonForeground,
+            SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkButtonForeground, lightPalette.darkButtonBackground),
-            4.5
+            3.7
         )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkButtonBackground, lightPalette.darkBackground),
@@ -451,9 +463,13 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkAccent, darkPalette.darkBackground),
             4.5
         )
+        XCTAssertEqual(
+            darkPalette.darkButtonForeground,
+            SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkButtonForeground, darkPalette.darkButtonBackground),
-            4.5
+            3.7
         )
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkButtonBackground, darkPalette.darkBackground),

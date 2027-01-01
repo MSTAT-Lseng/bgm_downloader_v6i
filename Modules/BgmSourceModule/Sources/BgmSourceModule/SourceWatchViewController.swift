@@ -69,7 +69,20 @@ public final class SourceWatchViewController: UIViewController, UITableViewDataS
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+            tableView.backgroundColor = .clear
+            searchBar.backgroundColor = .clear
+            let transparentAppearance = UINavigationBarAppearance()
+            transparentAppearance.configureWithTransparentBackground()
+            let standardAppearance = UINavigationBarAppearance()
+            standardAppearance.configureWithDefaultBackground()
+            navigationItem.scrollEdgeAppearance = transparentAppearance
+            navigationItem.standardAppearance = standardAppearance
+            navigationItem.compactAppearance = standardAppearance
+        } else {
+            view.backgroundColor = .systemGroupedBackground
+        }
         tableView.dataSource = self
         tableView.delegate = self
         tableView.translatesAutoresizingMaskIntoConstraints = false

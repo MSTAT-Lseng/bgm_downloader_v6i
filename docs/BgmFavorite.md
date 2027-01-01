@@ -49,7 +49,7 @@ lazily via an injected `MetadataLoader` closure from the App target.
   - `removeFavorite(subjectID:) throws -> Bool` — delete; returns whether an entry existed.
 - `FavoriteImportSummary: Equatable, Sendable` — `inserted`, `overwritten`, `keptLocal` counts returned by `importFavorites(_:)`.
 - `FavoritesViewController` — entry view controller for the favorites tab; accepts `store`, optional `metadataLoader`, `onSelectFavorite`, and optional `onOpenDownloads` (shows a top-right download bar button when provided), and exposes `reloadFavorites()` and `updateCachedMetadata(_:forSubjectID:)`.
-- `FavoriteEditorViewController` — modal editor sheet; accepts `subjectID`, optional `subjectTitle`, `existingEntry`, `store`, `onDidSave`, and `onDidRemove`.
+- `FavoriteEditorViewController` — modal editor sheet; accepts `subjectID`, optional `subjectTitle`, `existingEntry`, `store`, `onDidSave`, and `onDidRemove`. On iOS 26+, uses transparent sheet backgrounds and `.tertiarySystemFill` comment container styling so the App target's `.medium()` Liquid Glass transitions cleanly to a solid `.systemBackground` at `.large()` (via `UIColorEffect` on iOS 26.1+).
 
 ## Persistence details
 
