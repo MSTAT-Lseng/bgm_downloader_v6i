@@ -37,7 +37,7 @@ final class PresetModuleIconLoader: @unchecked Sendable {
             cachePolicy: .returnCacheDataElseLoad,
             timeoutInterval: 15
         )
-        request.setValue("BgmDownloader/6.0.2 (m20.bgm.downloader.v5; iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("BgmDownloader/6.0.3 (m20.bgm.downloader.v5; iOS)", forHTTPHeaderField: "User-Agent")
 
         guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse,
