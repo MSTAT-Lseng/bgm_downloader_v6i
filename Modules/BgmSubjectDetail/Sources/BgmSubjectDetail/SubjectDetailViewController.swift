@@ -156,10 +156,12 @@ public final class SubjectDetailViewController: UIViewController {
     private var savedNavigationBarUserInterfaceStyle: UIUserInterfaceStyle?
 
     private var heroTopConstraint: NSLayoutConstraint?
+    private var placeholderAreaTopConstraint: NSLayoutConstraint?
     private var backdropTopConstraint: NSLayoutConstraint?
     private var contentBottomConstraint: NSLayoutConstraint?
     private var tabContentTopConstraint: NSLayoutConstraint?
     private var isCommentsViewportCheckScheduled = false
+    private let placeholderAreaGuide = UILayoutGuide()
 
     // MARK: - Scroll & Full-Bleed Backdrop
 
@@ -686,6 +688,7 @@ public final class SubjectDetailViewController: UIViewController {
         backdropContainerView.addSubview(backdropGradientView)
 
         contentView.addSubview(backdropContainerView)
+        contentView.addLayoutGuide(placeholderAreaGuide)
         contentView.addSubview(heroHeaderStackView)
         contentView.addSubview(actionButtonsStackView)
         contentView.addSubview(tabBarView)
@@ -726,6 +729,12 @@ public final class SubjectDetailViewController: UIViewController {
         )
         heroTopConstraint = heroTop
 
+        let placeholderAreaTop = placeholderAreaGuide.topAnchor.constraint(
+            equalTo: contentView.topAnchor,
+            constant: view.safeAreaInsets.top
+        )
+        placeholderAreaTopConstraint = placeholderAreaTop
+
         let backdropTop = backdropContainerView.topAnchor.constraint(equalTo: contentView.topAnchor)
         backdropTopConstraint = backdropTop
 
@@ -758,11 +767,13 @@ public final class SubjectDetailViewController: UIViewController {
             backdropContainerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             backdropContainerView.bottomAnchor.constraint(equalTo: tabBarView.topAnchor),
 
-            backdropPlaceholderIconView.centerXAnchor.constraint(equalTo: backdropContainerView.centerXAnchor),
-            backdropPlaceholderIconView.topAnchor.constraint(
-                equalTo: contentView.topAnchor,
-                constant: 112
-            ),
+            placeholderAreaTop,
+            placeholderAreaGuide.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            placeholderAreaGuide.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            placeholderAreaGuide.bottomAnchor.constraint(equalTo: heroHeaderStackView.topAnchor),
+
+            backdropPlaceholderIconView.centerXAnchor.constraint(equalTo: placeholderAreaGuide.centerXAnchor),
+            backdropPlaceholderIconView.centerYAnchor.constraint(equalTo: placeholderAreaGuide.centerYAnchor),
 
             backdropImageView.topAnchor.constraint(equalTo: backdropContainerView.topAnchor),
             backdropImageView.leadingAnchor.constraint(equalTo: backdropContainerView.leadingAnchor),
@@ -783,8 +794,8 @@ public final class SubjectDetailViewController: UIViewController {
                 equalTo: contentView.trailingAnchor,
                 constant: -Self.horizontalInset
             ),
-            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: heroHeaderStackView.widthAnchor),
-            metadataPillsView.widthAnchor.constraint(lessThanOrEqualTo: heroHeaderStackView.widthAnchor),
+            titleLabel.widthAnchor.constraint(equalTo: heroHeaderStackView.widthAnchor),
+            metadataPillsView.widthAnchor.constraint(equalTo: heroHeaderStackView.widthAnchor),
 
             actionButtonsStackView.topAnchor.constraint(equalTo: heroHeaderStackView.bottomAnchor, constant: 16),
             actionButtonsStackView.leadingAnchor.constraint(
@@ -837,6 +848,7 @@ public final class SubjectDetailViewController: UIViewController {
         let topInset = view.safeAreaInsets.top
         let bottomInset = view.safeAreaInsets.bottom
         let width = view.bounds.width > 0 ? view.bounds.width : 390
+        placeholderAreaTopConstraint?.constant = topInset
         heroTopConstraint?.constant = topInset + heroArtworkRevealHeight(forWidth: width)
         contentBottomConstraint?.constant = -(bottomInset + Self.bottomContentPadding)
         scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(
@@ -1528,49 +1540,68 @@ public final class SubjectDetailViewController: UIViewController {
     // MARK: - Action Buttons (Liquid Glass)
 
     private func applyActionButtonConfigurations() {
-        watchButton.configuration = makeLiquidGlassConfiguration(
-            title: "开始观看",
-            fontWeight: .semibold,
-            symbolName: "play.fill",
-            symbolPointSize: 13,
-            symbolWeight: .semibold,
-            favoriteAccent: nil
-        )
+        watchButton.configuration = makeWatchButtonConfiguration()
         applyFavoriteState(favoriteState)
     }
 
-    private func makeLiquidGlassConfiguration(
-        title: String,
-        fontWeight: UIFont.Weight,
-        symbolName: String,
-        symbolPointSize: CGFloat,
-        symbolWeight: UIImage.SymbolWeight,
-        favoriteAccent: UIColor?
-    ) -> UIButton.Configuration {
+    private func makeWatchButtonConfiguration() -> UIButton.Configuration {
+        let background = currentThemePalette?.watchButtonBackgroundColor ?? .tintColor
+        let foreground = currentThemePalette?.watchButtonForegroundColor ?? .white
+
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .prominentGlass()
+        } else {
+            config = .filled()
+        }
+        config.baseBackgroundColor = background
+        config.baseForegroundColor = foreground
+        config.cornerStyle = .capsule
+        config.image = UIImage(
+            systemName: "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        config.imagePadding = 7
+        config.titleLineBreakMode = .byTruncatingTail
+        config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+
+        var titleAttributes = AttributeContainer()
+        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        config.attributedTitle = AttributedString("开始观看", attributes: titleAttributes)
+        return config
+    }
+
+    private func makeFavoriteButtonConfiguration(for state: SubjectFavoriteButtonState) -> UIButton.Configuration {
+        let defaultSymbol = state.isFavorited ? "heart.fill" : "heart"
+        let symbolName = state.symbolName ?? defaultSymbol
+        let symbolWeight: UIImage.SymbolWeight = state.isFavorited ? .semibold : .medium
+        let favoriteAccent: UIColor?
+        if state.isFavorited {
+            favoriteAccent = state.accent == .tint ? (currentThemePalette?.accentColor ?? .tintColor) : state.accent.uiColor
+        } else {
+            favoriteAccent = nil
+        }
+
         let primaryText = currentThemePalette?.primaryTextColor ?? .label
         let isDark = resolvedIsDarkAppearance
+        let foreground = favoriteAccent ?? primaryText
 
         var config: UIButton.Configuration
         if #available(iOS 26.0, *) {
             config = .clearGlass()
-            config.baseForegroundColor = favoriteAccent ?? primaryText
-            if let favoriteAccent {
-                config.baseBackgroundColor = favoriteAccent.withAlphaComponent(0.18)
-            } else {
-                config.baseBackgroundColor = nil
-            }
+            config.baseForegroundColor = foreground
+            config.baseBackgroundColor = nil
         } else {
             config = .plain()
-            config.baseForegroundColor = favoriteAccent ?? primaryText
+            config.baseForegroundColor = foreground
             config.background.visualEffect = UIBlurEffect(
                 style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight
             )
+            config.background.backgroundColor = currentThemePalette?.glassFallbackFillColor
+                ?? (isDark ? UIColor(white: 1.0, alpha: 0.10) : UIColor(white: 1.0, alpha: 0.45))
             if let favoriteAccent {
-                config.background.backgroundColor = favoriteAccent.withAlphaComponent(0.18)
                 config.background.strokeColor = favoriteAccent.withAlphaComponent(0.45)
             } else {
-                config.background.backgroundColor = currentThemePalette?.glassFallbackFillColor
-                    ?? (isDark ? UIColor(white: 1.0, alpha: 0.10) : UIColor(white: 1.0, alpha: 0.45))
                 config.background.strokeColor = currentThemePalette?.glassFallbackBorderColor
                     ?? (isDark ? UIColor(white: 1.0, alpha: 0.24) : UIColor(white: 0.0, alpha: 0.14))
             }
@@ -1580,15 +1611,18 @@ public final class SubjectDetailViewController: UIViewController {
         config.cornerStyle = .capsule
         config.image = UIImage(
             systemName: symbolName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: symbolPointSize, weight: symbolWeight)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: symbolWeight)
         )
         config.imagePadding = 7
         config.titleLineBreakMode = .byTruncatingTail
         config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
 
         var titleAttributes = AttributeContainer()
-        titleAttributes.font = UIFont.systemFont(ofSize: 15, weight: fontWeight)
-        config.attributedTitle = AttributedString(title, attributes: titleAttributes)
+        titleAttributes.font = UIFont.systemFont(
+            ofSize: 15,
+            weight: state.isFavorited ? .semibold : .medium
+        )
+        config.attributedTitle = AttributedString(state.title, attributes: titleAttributes)
         return config
     }
 
@@ -1607,24 +1641,7 @@ public final class SubjectDetailViewController: UIViewController {
     }
 
     private func applyFavoriteState(_ state: SubjectFavoriteButtonState) {
-        let defaultSymbol = state.isFavorited ? "heart.fill" : "heart"
-        let symbolName = state.symbolName ?? defaultSymbol
-        let symbolWeight: UIImage.SymbolWeight = state.isFavorited ? .semibold : .medium
-        let accent: UIColor?
-        if state.isFavorited {
-            accent = state.accent == .tint ? (currentThemePalette?.accentColor ?? .tintColor) : state.accent.uiColor
-        } else {
-            accent = nil
-        }
-
-        favoriteButton.configuration = makeLiquidGlassConfiguration(
-            title: state.title,
-            fontWeight: state.isFavorited ? .semibold : .medium,
-            symbolName: symbolName,
-            symbolPointSize: 14,
-            symbolWeight: symbolWeight,
-            favoriteAccent: accent
-        )
+        favoriteButton.configuration = makeFavoriteButtonConfiguration(for: state)
         favoriteButton.accessibilityValue = state.isFavorited ? state.title : "未收藏"
     }
 
@@ -2065,6 +2082,8 @@ private final class MetadataPillView: UIView {
         if let symbolName = item.symbolName {
             let config = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
             iconView.image = UIImage(systemName: symbolName, withConfiguration: config)
+            iconView.setContentHuggingPriority(.required, for: .horizontal)
+            iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
             iconView.isHidden = false
             stackView.addArrangedSubview(iconView)
         }
@@ -2117,12 +2136,16 @@ private final class MetadataPillView: UIView {
     }
 
     func preferredSize(maxWidth: CGFloat) -> CGSize {
-        let fitting = systemLayoutSizeFitting(
-            CGSize(width: maxWidth, height: UIView.noIntrinsicMetric),
-            withHorizontalFittingPriority: .fittingSizeLevel,
-            verticalFittingPriority: .fittingSizeLevel
+        let iconSize = iconView.isHidden ? .zero : iconView.intrinsicContentSize
+        let iconTotalWidth = iconView.isHidden ? 0 : (ceil(iconSize.width) + Self.contentSpacing)
+        let availableTextWidth = max(maxWidth - Self.horizontalPadding * 2 - iconTotalWidth, 0)
+        let textSize = label.sizeThatFits(
+            CGSize(width: availableTextWidth, height: .greatestFiniteMagnitude)
         )
-        return CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
+        return CGSize(
+            width: ceil(textSize.width) + iconTotalWidth + Self.horizontalPadding * 2,
+            height: max(ceil(textSize.height), ceil(iconSize.height)) + Self.verticalPadding * 2
+        )
     }
 
     private func updateBorderColor() {

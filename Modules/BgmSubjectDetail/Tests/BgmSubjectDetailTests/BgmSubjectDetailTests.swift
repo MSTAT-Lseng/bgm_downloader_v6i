@@ -319,6 +319,14 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
             4.5
         )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonForeground, palette.darkButtonBackground),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonBackground, palette.darkBackground),
+            2.0
+        )
     }
 
     func testColorAnalyzerBuildsDualThemesForLightChromaticCovers() throws {
@@ -343,6 +351,22 @@ final class BgmSubjectDetailTests: XCTestCase {
                 SubjectCoverColorAnalyzer.contrastRatio(palette.darkAccent, palette.darkBackground),
                 4.5
             )
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonForeground, palette.darkButtonBackground),
+                4.5
+            )
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonBackground, palette.darkBackground),
+                2.0
+            )
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.lightButtonForeground, palette.lightButtonBackground),
+                4.5
+            )
+            XCTAssertGreaterThanOrEqual(
+                SubjectCoverColorAnalyzer.contrastRatio(palette.lightButtonBackground, palette.lightBackground),
+                4.5
+            )
         }
     }
 
@@ -359,6 +383,22 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkAccent, lightPalette.darkBackground),
             4.5
         )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkButtonForeground, lightPalette.darkButtonBackground),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkButtonBackground, lightPalette.darkBackground),
+            2.0
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.lightButtonForeground, lightPalette.lightButtonBackground),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.lightButtonBackground, lightPalette.lightBackground),
+            4.5
+        )
 
         let darkBytes = makeSolidRGBA(r: 20, g: 20, b: 20, width: 12, height: 12)
         let darkPalette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: darkBytes, width: 12, height: 12))
@@ -367,6 +407,14 @@ final class BgmSubjectDetailTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkAccent, darkPalette.darkBackground),
             4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkButtonForeground, darkPalette.darkButtonBackground),
+            4.5
+        )
+        XCTAssertGreaterThanOrEqual(
+            SubjectCoverColorAnalyzer.contrastRatio(darkPalette.darkButtonBackground, darkPalette.darkBackground),
+            2.0
         )
     }
 

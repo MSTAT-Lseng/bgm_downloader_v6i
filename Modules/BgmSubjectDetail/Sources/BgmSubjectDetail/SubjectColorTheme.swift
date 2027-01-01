@@ -30,6 +30,10 @@ struct SubjectThemePalette: Equatable, Sendable {
     let darkBackground: SubjectRGBAColor
     let lightAccent: SubjectRGBAColor
     let darkAccent: SubjectRGBAColor
+    let lightButtonBackground: SubjectRGBAColor
+    let lightButtonForeground: SubjectRGBAColor
+    let darkButtonBackground: SubjectRGBAColor
+    let darkButtonForeground: SubjectRGBAColor
 }
 
 /// Extracts dominant cover colors and builds accessible light/dark palettes.
@@ -151,13 +155,27 @@ enum SubjectCoverColorAnalyzer {
             isAchromatic: isAchromatic,
             background: lightBackground
         )
+        let darkButton = makeDarkButtonColors(
+            hue: h,
+            saturation: s,
+            isAchromatic: isAchromatic,
+            pageBackground: darkBackground
+        )
+        let lightButton = makeLightButtonColors(
+            lightAccent: lightAccent,
+            pageBackground: lightBackground
+        )
 
         return SubjectThemePalette(
             locksToDarkMode: locksToDarkMode,
             lightBackground: lightBackground,
             darkBackground: darkBackground,
             lightAccent: lightAccent,
-            darkAccent: darkAccent
+            darkAccent: darkAccent,
+            lightButtonBackground: lightButton.background,
+            lightButtonForeground: lightButton.foreground,
+            darkButtonBackground: darkButton.background,
+            darkButtonForeground: darkButton.foreground
         )
     }
 
@@ -291,6 +309,80 @@ enum SubjectCoverColorAnalyzer {
             iterations += 1
         } while iterations < 20
         return color
+    }
+
+    private static func chooseHighContrastForeground(
+        for background: SubjectRGBAColor
+    ) -> (color: SubjectRGBAColor, contrast: Double) {
+        let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        let darkInk = SubjectRGBAColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
+        let whiteContrast = contrastRatio(white, background)
+        let darkContrast = contrastRatio(darkInk, background)
+        if whiteContrast >= darkContrast {
+            return (color: white, contrast: whiteContrast)
+        }
+        return (color: darkInk, contrast: darkContrast)
+    }
+
+    private static func makeDarkButtonColors(
+        hue: Double,
+        saturation: Double,
+        isAchromatic: Bool,
+        pageBackground: SubjectRGBAColor
+    ) -> (background: SubjectRGBAColor, foreground: SubjectRGBAColor) {
+        if isAchromatic {
+            let bg = SubjectRGBAColor(red: 0.92, green: 0.92, blue: 0.95, alpha: 1.0)
+            let fg = SubjectRGBAColor(red: 0.08, green: 0.08, blue: 0.10, alpha: 1.0)
+            return (background: bg, foreground: fg)
+        }
+
+        let buttonS = min(max(saturation * 0.80, 0.45), 0.78)
+        var buttonV = 0.62
+        var background: SubjectRGBAColor = {
+            let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
+            return SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+        }()
+
+        while contrastRatio(background, pageBackground) < 2.4, buttonV < 0.90 {
+            buttonV = min(buttonV + 0.04, 0.90)
+            let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
+            background = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+        }
+
+        var choice = chooseHighContrastForeground(for: background)
+        var iterations = 0
+        while choice.contrast < 5.2, iterations < 16 {
+            let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            if choice.color == white, buttonV > 0.20 {
+                let candidateV = max(buttonV - 0.04, 0.20)
+                let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: candidateV)
+                let candidate = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+                if contrastRatio(candidate, pageBackground) >= 2.2 {
+                    buttonV = candidateV
+                    background = candidate
+                } else {
+                    buttonV = min(buttonV + 0.04, 0.94)
+                    let (br, bg, bb) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
+                    background = SubjectRGBAColor(red: br, green: bg, blue: bb, alpha: 1.0)
+                }
+            } else {
+                buttonV = min(buttonV + 0.04, 0.94)
+                let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
+                background = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+            }
+            choice = chooseHighContrastForeground(for: background)
+            iterations += 1
+        }
+        return (background: background, foreground: choice.color)
+    }
+
+    private static func makeLightButtonColors(
+        lightAccent: SubjectRGBAColor,
+        pageBackground: SubjectRGBAColor
+    ) -> (background: SubjectRGBAColor, foreground: SubjectRGBAColor) {
+        _ = pageBackground
+        let choice = chooseHighContrastForeground(for: lightAccent)
+        return (background: lightAccent, foreground: choice.color)
     }
 
     // MARK: - Color Space Helpers
@@ -451,6 +543,28 @@ extension SubjectThemePalette {
             return dark
         }
         let light = lightAccent.uiColor
+        return UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        }
+    }
+
+    var watchButtonBackgroundColor: UIColor {
+        let dark = darkButtonBackground.uiColor
+        if locksToDarkMode {
+            return dark
+        }
+        let light = lightButtonBackground.uiColor
+        return UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
+        }
+    }
+
+    var watchButtonForegroundColor: UIColor {
+        let dark = darkButtonForeground.uiColor
+        if locksToDarkMode {
+            return dark
+        }
+        let light = lightButtonForeground.uiColor
         return UIColor { traits in
             traits.userInterfaceStyle == .dark ? dark : light
         }
