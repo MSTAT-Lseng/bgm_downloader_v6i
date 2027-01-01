@@ -359,13 +359,53 @@ final class BgmSubjectDetailTests: XCTestCase {
                 SubjectCoverColorAnalyzer.contrastRatio(palette.darkButtonBackground, palette.darkBackground),
                 2.0
             )
+            XCTAssertEqual(
+                palette.lightButtonForeground,
+                SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            )
+            let lightButtonLuminance = SubjectCoverColorAnalyzer.relativeLuminance(palette.lightButtonBackground)
+            XCTAssertGreaterThanOrEqual(lightButtonLuminance, 0.15)
+            XCTAssertLessThanOrEqual(lightButtonLuminance, 0.24)
             XCTAssertGreaterThanOrEqual(
                 SubjectCoverColorAnalyzer.contrastRatio(palette.lightButtonForeground, palette.lightButtonBackground),
-                4.5
+                3.7
             )
+        }
+    }
+
+    func testColorAnalyzerLightensDarkDominantColorForLightModeButton() throws {
+        // Light overall image (white background) with a 25% deep crimson/navy chromatic patch.
+        let width = 16
+        let height = 16
+        let patches: [(UInt8, UInt8, UInt8)] = [
+            (92, 18, 28),  // deep crimson
+            (18, 28, 86),  // deep navy
+        ]
+
+        for (pr, pg, pb) in patches {
+            var bytes = makeSolidRGBA(r: 250, g: 250, b: 250, width: width, height: height)
+            for y in 0..<8 {
+                for x in 0..<8 {
+                    let offset = (y * width + x) * 4
+                    bytes[offset] = pr
+                    bytes[offset + 1] = pg
+                    bytes[offset + 2] = pb
+                    bytes[offset + 3] = 255
+                }
+            }
+            let palette = try XCTUnwrap(SubjectCoverColorAnalyzer.analyze(rgbaBytes: bytes, width: width, height: height))
+
+            XCTAssertFalse(palette.locksToDarkMode)
+            XCTAssertEqual(
+                palette.lightButtonForeground,
+                SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            )
+            let lightButtonLuminance = SubjectCoverColorAnalyzer.relativeLuminance(palette.lightButtonBackground)
+            XCTAssertGreaterThanOrEqual(lightButtonLuminance, 0.15)
+            XCTAssertLessThanOrEqual(lightButtonLuminance, 0.24)
             XCTAssertGreaterThanOrEqual(
-                SubjectCoverColorAnalyzer.contrastRatio(palette.lightButtonBackground, palette.lightBackground),
-                4.5
+                SubjectCoverColorAnalyzer.contrastRatio(palette.lightButtonForeground, palette.lightButtonBackground),
+                3.7
             )
         }
     }
@@ -391,13 +431,16 @@ final class BgmSubjectDetailTests: XCTestCase {
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.darkButtonBackground, lightPalette.darkBackground),
             2.0
         )
+        XCTAssertEqual(
+            lightPalette.lightButtonForeground,
+            SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        )
+        let monochromeLightButtonLuminance = SubjectCoverColorAnalyzer.relativeLuminance(lightPalette.lightButtonBackground)
+        XCTAssertGreaterThanOrEqual(monochromeLightButtonLuminance, 0.15)
+        XCTAssertLessThanOrEqual(monochromeLightButtonLuminance, 0.24)
         XCTAssertGreaterThanOrEqual(
             SubjectCoverColorAnalyzer.contrastRatio(lightPalette.lightButtonForeground, lightPalette.lightButtonBackground),
-            4.5
-        )
-        XCTAssertGreaterThanOrEqual(
-            SubjectCoverColorAnalyzer.contrastRatio(lightPalette.lightButtonBackground, lightPalette.lightBackground),
-            4.5
+            3.7
         )
 
         let darkBytes = makeSolidRGBA(r: 20, g: 20, b: 20, width: 12, height: 12)

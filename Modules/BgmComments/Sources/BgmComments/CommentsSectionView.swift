@@ -173,12 +173,27 @@ public final class CommentsSectionView: UIView {
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
+        guard window != nil else { return }
+        updateFilterButtons()
         // Load once when the panel first joins a window (i.e. when the 吐槽 tab
         // is installed into the visible host view hierarchy).
-        if window != nil && !didLoad {
+        if !didLoad {
             didLoad = true
             load(reset: true)
         }
+    }
+
+    public override func tintColorDidChange() {
+        super.tintColorDidChange()
+        updateFilterButtons()
+    }
+
+    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else {
+            return
+        }
+        updateFilterButtons()
     }
 
     // MARK: - Setup
@@ -207,10 +222,11 @@ public final class CommentsSectionView: UIView {
     }
 
     private func updateFilterButtons() {
+        let accent = (tintColor ?? .tintColor).resolvedColor(with: traitCollection)
         for button in filterStackView.arrangedSubviews.compactMap({ $0 as? UIButton }) {
             let selected = button.tag == filter.filterIndex
-            button.tintColor = selected ? .systemBlue : .secondaryLabel
-            button.backgroundColor = selected ? UIColor.systemBlue.withAlphaComponent(0.12) : .clear
+            button.tintColor = selected ? accent : .secondaryLabel
+            button.backgroundColor = selected ? accent.withAlphaComponent(0.14) : .clear
             button.layer.cornerRadius = 10
         }
     }

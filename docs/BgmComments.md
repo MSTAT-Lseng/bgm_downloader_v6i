@@ -88,6 +88,9 @@ report in `/Users/gmengxin/Downloads/bgm_comments_parser/`.
   `onCommentsViewportChanged` to `loadMoreIfNeeded(in:)`.
 - Like-emoji images are loaded from `https://bgm.tv/img/smiles/tv/{id}.gif` and
   cached in memory via `NSCache`.
+- Filter chip selection colors inherit the host view's `tintColor` (updating via
+  `tintColorDidChange` and `traitCollectionDidChange`) so injected hosts such as
+  `BgmSubjectDetail` can theme the bar without a module dependency.
 
 ## Validation policy
 

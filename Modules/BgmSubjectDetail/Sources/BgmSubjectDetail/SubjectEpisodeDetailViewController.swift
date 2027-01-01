@@ -42,8 +42,17 @@ final class SubjectEpisodeDetailViewController: UIViewController {
         let detailVC = SubjectEpisodeDetailViewController(episode: episode)
         let nav = UINavigationController(rootViewController: detailVC)
         nav.modalPresentationStyle = .pageSheet
+        if #available(iOS 26.0, *) {
+            nav.view.backgroundColor = .clear
+        }
         if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
+            let mediumDetent = UISheetPresentationController.Detent.medium()
+            let largeDetent = UISheetPresentationController.Detent.large()
+            if #available(iOS 26.1, *) {
+                mediumDetent.backgroundEffect = nil
+                largeDetent.backgroundEffect = UIColorEffect(color: .systemBackground)
+            }
+            sheet.detents = [mediumDetent, largeDetent]
             sheet.prefersGrabberVisible = true
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
         }
@@ -52,7 +61,12 @@ final class SubjectEpisodeDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+            scrollView.backgroundColor = .clear
+        } else {
+            view.backgroundColor = .systemBackground
+        }
         configureNavigationBar()
         setupViews()
     }
@@ -60,6 +74,15 @@ final class SubjectEpisodeDetailViewController: UIViewController {
     private func configureNavigationBar() {
         navigationItem.title = episode.episodeLabel
         navigationItem.largeTitleDisplayMode = .never
+        if #available(iOS 26.0, *) {
+            let transparentAppearance = UINavigationBarAppearance()
+            transparentAppearance.configureWithTransparentBackground()
+            let standardAppearance = UINavigationBarAppearance()
+            standardAppearance.configureWithDefaultBackground()
+            navigationItem.scrollEdgeAppearance = transparentAppearance
+            navigationItem.standardAppearance = standardAppearance
+            navigationItem.compactAppearance = standardAppearance
+        }
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close,
             target: self,
@@ -136,7 +159,11 @@ final class SubjectEpisodeDetailViewController: UIViewController {
 
     private func makeMetadataCard() -> UIView {
         let card = UIView()
-        card.backgroundColor = .secondarySystemBackground
+        if #available(iOS 26.0, *) {
+            card.backgroundColor = .tertiarySystemFill
+        } else {
+            card.backgroundColor = .secondarySystemBackground
+        }
         card.layer.cornerRadius = 12
         card.layer.cornerCurve = .continuous
 

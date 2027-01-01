@@ -114,12 +114,11 @@ final class TopAlignedAvatarImageView: UIView {
             originX = -(scaledWidth - viewWidth) / 2.0
             originY = 0
         } else {
-            // Portrait or taller than frame: bias toward the top to keep faces visible.
+            // Portrait or taller than frame: align flush with the top edge to show the full head.
             scaledWidth = viewWidth
             scaledHeight = viewWidth / imageAspect
             originX = 0
-            let excessHeight = scaledHeight - viewHeight
-            originY = -min(excessHeight * 0.12, excessHeight)
+            originY = 0
         }
 
         imageView.frame = CGRect(x: originX, y: originY, width: scaledWidth, height: scaledHeight)
@@ -399,7 +398,7 @@ extension SubjectCharacterSectionView: UICollectionViewDataSource, UICollectionV
 
 private final class CharacterCell: UICollectionViewCell {
     private static let avatarSize: CGFloat = 64
-    private static let targetAvatarPixelPointSize = CGSize(width: 96, height: 96)
+    private static let targetAvatarPixelPointSize = CGSize(width: 192, height: 192)
 
     private var imageTask: Task<Void, Never>?
     private var currentImageURL: URL?

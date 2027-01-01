@@ -162,8 +162,10 @@ enum SubjectCoverColorAnalyzer {
             pageBackground: darkBackground
         )
         let lightButton = makeLightButtonColors(
-            lightAccent: lightAccent,
-            pageBackground: lightBackground
+            hue: h,
+            saturation: s,
+            brightness: v,
+            isAchromatic: isAchromatic
         )
 
         return SubjectThemePalette(
@@ -377,12 +379,40 @@ enum SubjectCoverColorAnalyzer {
     }
 
     private static func makeLightButtonColors(
-        lightAccent: SubjectRGBAColor,
-        pageBackground: SubjectRGBAColor
+        hue: Double,
+        saturation: Double,
+        brightness: Double,
+        isAchromatic: Bool
     ) -> (background: SubjectRGBAColor, foreground: SubjectRGBAColor) {
-        _ = pageBackground
-        let choice = chooseHighContrastForeground(for: lightAccent)
-        return (background: lightAccent, foreground: choice.color)
+        let white = SubjectRGBAColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        if isAchromatic {
+            let background = SubjectRGBAColor(red: 0.42, green: 0.44, blue: 0.48, alpha: 1.0)
+            return (background: background, foreground: white)
+        }
+
+        let buttonS = min(max(saturation * 0.72, 0.45), 0.68)
+        let buttonV = min(max(brightness * 0.92, 0.64), 0.82)
+        let (r, g, b) = hsbToRGB(h: hue, s: buttonS, v: buttonV)
+        var background = SubjectRGBAColor(red: r, green: g, blue: b, alpha: 1.0)
+
+        var iterations = 0
+        while relativeLuminance(background) < 0.16, iterations < 16 {
+            background = blend(background, toward: white, factor: 0.10)
+            iterations += 1
+        }
+
+        iterations = 0
+        while relativeLuminance(background) > 0.23, iterations < 20 {
+            background = SubjectRGBAColor(
+                red: background.red * 0.92,
+                green: background.green * 0.92,
+                blue: background.blue * 0.92,
+                alpha: 1.0
+            )
+            iterations += 1
+        }
+
+        return (background: background, foreground: white)
     }
 
     // MARK: - Color Space Helpers
